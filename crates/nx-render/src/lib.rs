@@ -427,6 +427,28 @@ pub fn grade_preview_log2_histogram(
     ))
 }
 
+pub fn grade_preview_log2_rgb_histogram(
+    source: &Image,
+    exposure: Exposure,
+    size: OutputSize,
+    brightness: i32,
+    contrast: i32,
+    saturation: i32,
+    highlights: i32,
+    shadows: i32,
+    black: u8,
+    white: u8,
+) -> ([u32; 256], [u32; 256], [u32; 256]) {
+    let (red, green, blue) = grade_preview_rgb_histogram(
+        source, exposure, size, brightness, contrast, saturation, highlights, shadows, black, white,
+    );
+    (
+        log2_histogram(red),
+        log2_histogram(green),
+        log2_histogram(blue),
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
     Red,
