@@ -1000,6 +1000,42 @@ fn lowering_the_frame_cap_to_a_taken_count_stops_the_interval() {
 }
 
 #[test]
+fn recalling_a_met_frame_cap_stops_the_interval_and_an_unmet_cap_leaves_it_running() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    objects.set_interval(Interval::Seconds(2)).expect("2");
+    objects.set_frame_cap(FrameCap::Frames(1)).expect("1");
+    objects.save_preset("tight").expect("tight");
+
+    objects.set_frame_cap(FrameCap::Frames(4)).expect("4");
+    objects.start_interval().expect("start");
+    objects.count_interval_frame().expect("one");
+    assert_eq!(objects.interval_run(), IntervalRun::Running);
+    assert_eq!(objects.interval_frames(), 1);
+
+    objects.recall_preset("tight").expect("tight");
+    assert_eq!(objects.frame_cap(), FrameCap::Frames(1));
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
+    assert_eq!(objects.interval_frames(), 1);
+    assert_eq!(objects.interval(), Interval::Seconds(2));
+
+    let mut fresh = Objects::open(&paired);
+    fresh.set_interval(Interval::Seconds(2)).expect("2");
+    fresh.set_frame_cap(FrameCap::Frames(4)).expect("4");
+    fresh.save_preset("loose").expect("loose");
+    fresh.start_interval().expect("start");
+    fresh.count_interval_frame().expect("one");
+    assert_eq!(fresh.interval_run(), IntervalRun::Running);
+    assert_eq!(fresh.interval_frames(), 1);
+
+    fresh.recall_preset("loose").expect("loose");
+    assert_eq!(fresh.frame_cap(), FrameCap::Frames(4));
+    assert_eq!(fresh.interval_run(), IntervalRun::Running);
+    assert_eq!(fresh.interval_frames(), 1);
+    assert_eq!(fresh.interval(), Interval::Seconds(2));
+}
+
+#[test]
 fn self_timer_after_pairing_stores_off_or_a_delay() {
     let paired = finish_pairing("cam", &config(1, 2, 1));
     let mut objects = Objects::open(&paired);
