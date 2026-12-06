@@ -23,6 +23,7 @@ pub struct AlbumId(u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlbumRule {
     RatingAtLeast(Rating),
+    Label(Label),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -528,6 +529,7 @@ fn matches_rule(file: &File, rule: AlbumRule) -> bool {
         AlbumRule::RatingAtLeast(min) => file
             .rating
             .is_some_and(|rating| rating.value() >= min.value()),
+        AlbumRule::Label(label) => file.label == Some(label),
     }
 }
 
