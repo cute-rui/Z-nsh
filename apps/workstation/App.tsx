@@ -1,8 +1,9 @@
-import { ExposurePreview, ManualAlbum, ScannedRating, TaskError, TaskProgress } from "workstation-render";
+import { ExposurePreview, ManualAlbum, ScannedRating, StoredShutter, TaskError, TaskProgress } from "workstation-render";
 import { Text, View, mount } from "nsh";
 import { Window } from "nsh/desktop";
 
 const preview = new ExposurePreview();
+const shutterSpeed = new StoredShutter().text();
 const rating = new ScannedRating().text();
 const albumNames = new ManualAlbum().text();
 const taskProgress = new TaskProgress().text();
@@ -25,6 +26,7 @@ function App() {
         <View class="w-72 border-l border-border p-3" role="region">
           <Text class="text-sm font-medium text-foreground">Edit</Text>
           <Text class="text-sm text-foreground">{channel}</Text>
+          <Text class="text-sm text-foreground">{shutterSpeed}</Text>
           <Text class="text-sm text-foreground">{rating}</Text>
           <Text class="text-sm text-foreground">{taskProgress}</Text>
           <Text class="text-sm text-foreground">{taskError}</Text>

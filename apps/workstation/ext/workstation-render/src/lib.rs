@@ -2,7 +2,8 @@ use std::env;
 use std::fs;
 
 use nsh_core::prelude::*;
-use nx_contract::Nxa;
+use nx_camera::{CameraId, Objects, Pairing, Radio, ShutterSpeed};
+use nx_contract::{NetworkConfig, Nxa, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_library::{Library, TaskState};
 use nx_render::{Image, OutputSize, render_nxa};
 
@@ -10,6 +11,7 @@ const MID_GRAY: u8 = 118;
 const SIDECAR_STARS: i64 = 4;
 const TASK_PROGRESS: u8 = 40;
 const TASK_ERROR: &str = "NETWORK";
+const SHUTTER_DENOMINATOR: u16 = 125;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 /// One rendered pixel for the workstation home.
@@ -163,6 +165,47 @@ impl TaskError {
     }
 }
 
+/// The shutter speed stored on the paired camera.
+#[class]
+pub struct StoredShutter;
+
+#[class]
+impl StoredShutter {
+    /// The home's shutter speed.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, stores a reciprocal of 125, and returns that stored speed as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        objects
+            .set_shutter_speed(ShutterSpeed::Reciprocal(SHUTTER_DENOMINATOR))
+            .map_err(|err| err.to_string())?;
+        Ok(match objects.shutter_speed() {
+            ShutterSpeed::Auto => "Auto".to_owned(),
+            ShutterSpeed::Reciprocal(denominator) => format!("1/{denominator}"),
+        })
+    }
+}
+
+fn open_objects() -> Result<Objects, String> {
+    let radio = Radio::ready();
+    let camera_id = CameraId::new("workstation").expect("camera id");
+    let network = NetworkConfig {
+        ssid: [1; SSID_OCTETS],
+        passphrase: [2; PASSPHRASE_OCTETS],
+        mode: 1,
+    };
+    let mut pairing = Pairing::start(camera_id);
+    pairing.auth(&radio).map_err(|err| err.to_string())?;
+    pairing
+        .network(&network, &network.passphrase)
+        .map_err(|err| err.to_string())?;
+    let paired = pairing.confirm().map_err(|err| err.to_string())?;
+    Ok(Objects::open(&paired))
+}
+
 #[native_module("workstation-render")]
 fn native(registry: &mut Registry) {
     registry.class::<ExposurePreview>();
@@ -170,4 +213,5 @@ fn native(registry: &mut Registry) {
     registry.class::<ManualAlbum>();
     registry.class::<TaskProgress>();
     registry.class::<TaskError>();
+    registry.class::<StoredShutter>();
 }
