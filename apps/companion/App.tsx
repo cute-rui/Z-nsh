@@ -10,6 +10,7 @@ function App() {
   const cameras = createNavStack(["cameras"]);
   const camera = signal("");
   const activity = signal("");
+  const elapsedSeconds = signal("");
   const shot = signal("");
   const frames = signal("");
   const compensation = signal("");
@@ -26,6 +27,7 @@ function App() {
     if (camera() === "") {
       camera.set(link.pair());
       activity.set(link.startRecording());
+      elapsedSeconds.set(link.setElapsedSeconds());
       compensation.set(link.setCompensation());
       iso.set(link.setIso());
       shutterSpeed.set(link.setShutterSpeed());
@@ -68,6 +70,9 @@ function App() {
             )}
             {activity() === "" ? null : (
               <Text class="text-base text-foreground">{activity()}</Text>
+            )}
+            {elapsedSeconds() === "" ? null : (
+              <Text class="text-base text-foreground">{elapsedSeconds()}</Text>
             )}
             {compensation() === "" ? null : (
               <Text class="text-base text-foreground">{compensation()}</Text>
