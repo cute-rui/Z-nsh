@@ -650,3 +650,70 @@ fn a_duplicate_upload_keeps_the_first_body() {
     assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
     assert!(queue.attempts().is_empty());
 }
+
+#[test]
+fn an_upload_is_the_same_object_only_when_the_name_and_the_sha_match() {
+    let mut queue = UploadQueue::default();
+    let first = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 600,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let first_body = vec![b'a'; 600];
+    let stored = queue.put(&first, &first_body);
+    assert!(stored.wrote);
+
+    let same_name = PutMeta {
+        size: 100,
+        sha256: "b".to_string(),
+        ..first.clone()
+    };
+    let same_name_body = vec![b'b'; 100];
+    let other_sha = queue.put(&same_name, &same_name_body);
+    assert!(other_sha.wrote);
+    assert_ne!(other_sha.handle, stored.handle);
+    assert_eq!(queue.queued_bytes(), 700);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+    assert_eq!(
+        queue.body(other_sha.handle),
+        Some(same_name_body.as_slice())
+    );
+
+    let same_sha = PutMeta {
+        name: "b.jpg".to_string(),
+        size: 50,
+        ..first.clone()
+    };
+    let same_sha_body = vec![b'c'; 50];
+    let other_name = queue.put(&same_sha, &same_sha_body);
+    assert!(other_name.wrote);
+    assert_ne!(other_name.handle, stored.handle);
+    assert_ne!(other_name.handle, other_sha.handle);
+    assert_eq!(queue.queued_bytes(), 750);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+    assert_eq!(
+        queue.body(other_sha.handle),
+        Some(same_name_body.as_slice())
+    );
+    assert_eq!(
+        queue.body(other_name.handle),
+        Some(same_sha_body.as_slice())
+    );
+
+    let repeat_body = vec![b'z'; 600];
+    let again = queue.put(&first, &repeat_body);
+    assert!(!again.wrote);
+    assert_eq!(again.handle, stored.handle);
+    assert_eq!(queue.queued_bytes(), 750);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+    assert_eq!(
+        queue.body(other_sha.handle),
+        Some(same_name_body.as_slice())
+    );
+    assert_eq!(
+        queue.body(other_name.handle),
+        Some(same_sha_body.as_slice())
+    );
+}
