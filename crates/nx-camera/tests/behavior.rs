@@ -3,8 +3,9 @@ use std::collections::HashSet;
 use nx_camera::{
     handoff, put_meta, Advertisement, Aperture, ApertureError, CameraId, CaptureError,
     CompensationError, Discovery, FocusMode, FocusModeError, Iso, IsoError, LinkFailure, ObjectId,
-    Objects, PairError, Paired, Pairing, PairingStore, PtpSession, Radio, SessionConfig,
-    ShutterSpeed, ShutterSpeedError, WhiteBalance, WhiteBalanceError, RECONNECT_LIMIT,
+    Objects, PairError, Paired, Pairing, PairingStore, PtpSession, Radio, SelfTimer,
+    SelfTimerError, SessionConfig, ShutterSpeed, ShutterSpeedError, WhiteBalance,
+    WhiteBalanceError, RECONNECT_LIMIT,
 };
 use nx_contract::{
     ConfigCharacteristic, NetworkConfig, Retry, UploadErrorCode, BLE_CONFIG_BASE, BLE_DEVICE_INFO,
@@ -416,6 +417,48 @@ fn focus_mode_after_pairing_stores_a_known_label() {
     assert_eq!(objects.focus_mode(), FocusMode::Mf);
     objects.set_focus_mode("AF-S").expect("AF-S");
     assert_eq!(objects.focus_mode(), FocusMode::AfS);
+}
+
+#[test]
+fn self_timer_after_pairing_stores_off_or_a_delay() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    assert_eq!(objects.self_timer(), SelfTimer::Off);
+    objects.set_self_timer(SelfTimer::Seconds(2)).expect("2");
+    assert_eq!(objects.self_timer(), SelfTimer::Seconds(2));
+    for seconds in [0, 1, 3, 4, 6, 9, 11, 15] {
+        assert_eq!(
+            objects.set_self_timer(SelfTimer::Seconds(seconds)),
+            Err(SelfTimerError::Unsupported)
+        );
+        assert_eq!(objects.self_timer(), SelfTimer::Seconds(2));
+    }
+    objects.set_self_timer(SelfTimer::Seconds(5)).expect("5");
+    assert_eq!(objects.self_timer(), SelfTimer::Seconds(5));
+    objects.set_self_timer(SelfTimer::Seconds(10)).expect("10");
+    assert_eq!(objects.self_timer(), SelfTimer::Seconds(10));
+    objects.set_self_timer(SelfTimer::Off).expect("off");
+    assert_eq!(objects.self_timer(), SelfTimer::Off);
+
+    assert_eq!(objects.compensation(), 0.0);
+    assert_eq!(objects.iso(), Iso::Auto);
+    assert_eq!(objects.aperture(), Aperture::Auto);
+    assert_eq!(objects.shutter_speed(), ShutterSpeed::Auto);
+    assert_eq!(objects.white_balance(), WhiteBalance::Auto);
+    assert_eq!(objects.focus_mode(), FocusMode::AfS);
+
+    let session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("open");
+    objects
+        .set_self_timer(SelfTimer::Seconds(10))
+        .expect("10 again");
+    let shot = objects.shutter(&session).expect("shutter");
+    assert!(!shot.body().is_empty());
+    let shots = objects.burst(&session).expect("burst");
+    let ids: HashSet<ObjectId> = shots.iter().map(|shot| shot.id()).collect();
+    assert_eq!(ids.len(), 3);
+    assert_eq!(objects.self_timer(), SelfTimer::Seconds(10));
+    assert_eq!(objects.iso(), Iso::Auto);
+    assert_eq!(objects.shutter_speed(), ShutterSpeed::Auto);
 }
 
 #[test]

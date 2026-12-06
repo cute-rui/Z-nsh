@@ -195,6 +195,27 @@ impl fmt::Display for FocusModeError {
 impl std::error::Error for FocusModeError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelfTimer {
+    Off,
+    Seconds(u16),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelfTimerError {
+    Unsupported,
+}
+
+impl fmt::Display for SelfTimerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SelfTimerError::Unsupported => f.write_str("self-timer is not a supported delay"),
+        }
+    }
+}
+
+impl std::error::Error for SelfTimerError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Compensation(i8);
 
 impl Compensation {
@@ -230,6 +251,7 @@ pub struct Objects {
     shutter_speed: ShutterSpeed,
     white_balance: WhiteBalance,
     focus_mode: FocusMode,
+    self_timer: SelfTimer,
 }
 
 impl Objects {
@@ -244,6 +266,7 @@ impl Objects {
             shutter_speed: ShutterSpeed::Auto,
             white_balance: WhiteBalance::Auto,
             focus_mode: FocusMode::AfS,
+            self_timer: SelfTimer::Off,
         }
     }
 
@@ -324,6 +347,18 @@ impl Objects {
             "AF-C" => FocusMode::AfC,
             "MF" => FocusMode::Mf,
             _ => return Err(FocusModeError::Unknown),
+        };
+        Ok(())
+    }
+
+    pub fn self_timer(&self) -> SelfTimer {
+        self.self_timer
+    }
+
+    pub fn set_self_timer(&mut self, timer: SelfTimer) -> Result<(), SelfTimerError> {
+        self.self_timer = match timer {
+            SelfTimer::Off | SelfTimer::Seconds(2 | 5 | 10) => timer,
+            SelfTimer::Seconds(_) => return Err(SelfTimerError::Unsupported),
         };
         Ok(())
     }
