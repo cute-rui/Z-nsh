@@ -393,6 +393,23 @@ pub fn grade_preview_histogram(
     ))
 }
 
+pub fn grade_preview_rgb_histogram(
+    source: &Image,
+    exposure: Exposure,
+    size: OutputSize,
+    brightness: i32,
+    contrast: i32,
+    saturation: i32,
+    highlights: i32,
+    shadows: i32,
+    black: u8,
+    white: u8,
+) -> ([u32; 256], [u32; 256], [u32; 256]) {
+    rgb_histogram(&grade_preview(
+        source, exposure, size, brightness, contrast, saturation, highlights, shadows, black, white,
+    ))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
     Red,
