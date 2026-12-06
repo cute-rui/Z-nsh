@@ -680,6 +680,31 @@ fn shooting_preset_after_pairing_recalls_the_saved_exposure_and_leaves_the_inter
 }
 
 #[test]
+fn shooting_preset_after_pairing_recalls_the_saved_focus_mode() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    objects.set_focus_mode("AF-S").expect("AF-S");
+    objects.set_iso(Iso::Stop(3200)).expect("3200");
+    objects
+        .set_white_balance(WhiteBalance::Daylight)
+        .expect("daylight");
+    assert_eq!(objects.save_preset(""), Err(ShootingPresetError::EmptyName));
+    assert_eq!(objects.focus_mode(), FocusMode::AfS);
+    assert_eq!(objects.iso(), Iso::Stop(3200));
+    assert_eq!(objects.white_balance(), WhiteBalance::Daylight);
+    objects.save_preset("day").expect("day");
+    objects.set_focus_mode("MF").expect("MF");
+    objects.set_iso(Iso::Stop(100)).expect("100");
+    objects.set_white_balance(WhiteBalance::Auto).expect("auto");
+    objects.recall_preset("day").expect("recall");
+    assert_eq!(objects.focus_mode(), FocusMode::AfS);
+    assert_eq!(objects.white_balance(), WhiteBalance::Daylight);
+    assert_eq!(objects.iso(), Iso::Stop(3200));
+    assert_eq!(objects.interval(), Interval::Off);
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
+}
+
+#[test]
 fn interval_run_starts_after_an_interval_is_set_and_stops_back_to_idle() {
     let paired = finish_pairing("cam", &config(1, 2, 1));
     let mut objects = Objects::open(&paired);
