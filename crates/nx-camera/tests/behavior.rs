@@ -5,7 +5,7 @@ use nx_camera::{
     CompensationError, Discovery, FocusMode, FocusModeError, Iso, IsoError, LinkFailure, ObjectId,
     Objects, PairError, Paired, Pairing, PairingStore, PtpSession, Radio, SelfTimer,
     SelfTimerError, SessionConfig, ShutterSpeed, ShutterSpeedError, WhiteBalance,
-    WhiteBalanceError, RECONNECT_LIMIT,
+    WhiteBalanceError, WhiteBalanceFineTune, WhiteBalanceFineTuneError, RECONNECT_LIMIT,
 };
 use nx_contract::{
     ConfigCharacteristic, NetworkConfig, Retry, UploadErrorCode, BLE_CONFIG_BASE, BLE_DEVICE_INFO,
@@ -438,6 +438,39 @@ fn white_balance_after_pairing_stores_auto_a_preset_or_kelvin() {
         objects.set_white_balance(preset).expect("preset");
         assert_eq!(objects.white_balance(), preset);
     }
+}
+
+#[test]
+fn white_balance_fine_tune_after_pairing_stores_amber_and_green() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    assert_eq!(
+        objects.white_balance_fine_tune(),
+        WhiteBalanceFineTune { amber: 0, green: 0 }
+    );
+    assert_eq!(objects.white_balance(), WhiteBalance::Auto);
+    objects
+        .set_white_balance_fine_tune(3, -2)
+        .expect("fine tune");
+    assert_eq!(
+        objects.white_balance_fine_tune(),
+        WhiteBalanceFineTune {
+            amber: 3,
+            green: -2
+        }
+    );
+    assert_eq!(
+        objects.set_white_balance_fine_tune(7, 4),
+        Err(WhiteBalanceFineTuneError::OutOfRange)
+    );
+    assert_eq!(
+        objects.white_balance_fine_tune(),
+        WhiteBalanceFineTune {
+            amber: 3,
+            green: -2
+        }
+    );
+    assert_eq!(objects.white_balance(), WhiteBalance::Auto);
 }
 
 #[test]
