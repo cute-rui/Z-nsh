@@ -195,7 +195,16 @@ fn open_mock() -> Result<OpenCamera, String> {
     })
 }
 
-/// The star rating read back from a scanned jpeg sidecar.
+/// Rating text and protect text from one library scan.
+#[derive(JsObject)]
+pub struct ScannedRatingText {
+    /// The star count as text.
+    pub rating: String,
+    /// Empty unless the stored protect bit is true.
+    pub protect: String,
+}
+
+/// The star rating and protect bit read back from a scanned jpeg sidecar.
 #[class]
 pub struct ScannedRating;
 
@@ -206,21 +215,31 @@ impl ScannedRating {
         Self
     }
 
-    /// Returns the scanned rating as text.
-    pub fn text(&self) -> Result<String, String> {
+    /// Returns the rating text and the protect text from one scan.
+    pub fn text(&self) -> Result<ScannedRatingText, String> {
         let dir = env::temp_dir().join("companion-scanned-rating");
         fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
         let jpeg = dir.join("photo.jpg");
         fs::write(&jpeg, JPEG).map_err(|err| err.to_string())?;
         Library::set_rating(&jpeg, SIDECAR_STARS).map_err(|err| err.to_string())?;
+        Library::set_protect(&jpeg, true).map_err(|err| err.to_string())?;
         let mut library = Library::new();
         library.scan(&dir).map_err(|err| err.to_string())?;
-        let rating = library
+        let file = library
             .files()
             .find(|file| file.name == "photo.jpg")
-            .and_then(|file| file.rating)
             .ok_or_else(|| "scan returned no rating".to_owned())?;
-        Ok(rating.value().to_string())
+        let rating = file
+            .rating
+            .ok_or_else(|| "scan returned no rating".to_owned())?;
+        let protect = match file.protect {
+            Some(true) => "protected".to_owned(),
+            Some(false) | None => String::new(),
+        };
+        Ok(ScannedRatingText {
+            rating: rating.value().to_string(),
+            protect,
+        })
     }
 }
 
