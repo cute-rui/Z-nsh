@@ -913,3 +913,41 @@ fn a_canceled_upload_can_be_stored_again() {
     assert_eq!(queue.body(again.handle), Some(second_body.as_slice()));
     assert_eq!(queue.body(stored.handle), None);
 }
+
+#[test]
+fn a_paused_queue_still_refuses_a_put_after_cancel_frees_the_name() {
+    let mut queue = UploadQueue::default();
+    let meta = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 100,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let first_body = vec![b'a'; 100];
+    let stored = queue.put(&meta, &first_body);
+    assert!(stored.wrote);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+
+    queue.cancel(stored.handle);
+    assert_eq!(queue.queued_bytes(), 0);
+    assert_eq!(queue.body(stored.handle), None);
+
+    queue.pause();
+    let second_body = vec![b'b'; 200];
+    assert!(queue
+        .put_leaving_reserve(&meta, &second_body, 1000, 200)
+        .is_none());
+    assert_eq!(queue.queued_bytes(), 0);
+    assert_eq!(queue.body(stored.handle), None);
+
+    queue.resume();
+    let accepted = queue
+        .put_leaving_reserve(&meta, &second_body, 1000, 200)
+        .expect("accepted");
+    assert!(accepted.wrote);
+    assert_ne!(accepted.handle, stored.handle);
+    assert_eq!(queue.queued_bytes(), 200);
+    assert_eq!(queue.body(accepted.handle), Some(second_body.as_slice()));
+    assert_eq!(queue.body(stored.handle), None);
+}
