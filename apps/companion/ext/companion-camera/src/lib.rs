@@ -3,8 +3,8 @@ use std::fs;
 
 use nsh_core::prelude::*;
 use nx_camera::{
-    Aperture, CameraId, FocusMode, Interval, Iso, Objects, Pairing, PtpSession, Radio, Recording,
-    SelfTimer, SessionConfig, ShutterSpeed, WhiteBalance, handoff,
+    Aperture, CameraId, FocusMode, FrameCap, Interval, Iso, Objects, Pairing, PtpSession, Radio,
+    Recording, SelfTimer, SessionConfig, ShutterSpeed, WhiteBalance, handoff,
 };
 use nx_contract::{NetworkConfig, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_core::UploadQueue;
@@ -24,6 +24,7 @@ const FOCUS_POINT_X: u16 = 250;
 const FOCUS_POINT_Y: u16 = 750;
 const ELAPSED_SECONDS: u64 = 12;
 const INTERVAL_SECONDS: u32 = 2;
+const FRAME_CAP: u32 = 24;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 struct OpenCamera {
@@ -225,6 +226,20 @@ impl MockCamera {
         Ok(match open.objects.interval() {
             Interval::Off => "off".to_owned(),
             Interval::Seconds(seconds) => format!("every {seconds}s"),
+        })
+    }
+
+    /// Sets the frame cap and returns the stored cap.
+    pub fn set_frame_cap(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        open.objects
+            .set_frame_cap(FrameCap::Frames(FRAME_CAP))
+            .map_err(|err| err.to_string())?;
+        Ok(match open.objects.frame_cap() {
+            FrameCap::None => String::new(),
+            FrameCap::Frames(frames) => format!("cap {frames}"),
         })
     }
 
