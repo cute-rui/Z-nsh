@@ -148,6 +148,31 @@ impl fmt::Display for ShutterSpeedError {
 impl std::error::Error for ShutterSpeedError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhiteBalance {
+    Auto,
+    Daylight,
+    Cloudy,
+    Tungsten,
+    Fluorescent,
+    Custom(u16),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhiteBalanceError {
+    OutOfRange,
+}
+
+impl fmt::Display for WhiteBalanceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WhiteBalanceError::OutOfRange => f.write_str("white balance kelvin is out of range"),
+        }
+    }
+}
+
+impl std::error::Error for WhiteBalanceError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Compensation(i8);
 
 impl Compensation {
@@ -181,6 +206,7 @@ pub struct Objects {
     iso: Iso,
     aperture: Aperture,
     shutter_speed: ShutterSpeed,
+    white_balance: WhiteBalance,
 }
 
 impl Objects {
@@ -193,6 +219,7 @@ impl Objects {
             iso: Iso::Auto,
             aperture: Aperture::Auto,
             shutter_speed: ShutterSpeed::Auto,
+            white_balance: WhiteBalance::Auto,
         }
     }
 
@@ -239,6 +266,26 @@ impl Objects {
                 speed
             }
             ShutterSpeed::Reciprocal(_) => return Err(ShutterSpeedError::Unsupported),
+        };
+        Ok(())
+    }
+
+    pub fn white_balance(&self) -> WhiteBalance {
+        self.white_balance
+    }
+
+    pub fn set_white_balance(
+        &mut self,
+        white_balance: WhiteBalance,
+    ) -> Result<(), WhiteBalanceError> {
+        self.white_balance = match white_balance {
+            WhiteBalance::Auto
+            | WhiteBalance::Daylight
+            | WhiteBalance::Cloudy
+            | WhiteBalance::Tungsten
+            | WhiteBalance::Fluorescent
+            | WhiteBalance::Custom(2500..=10000) => white_balance,
+            WhiteBalance::Custom(_) => return Err(WhiteBalanceError::OutOfRange),
         };
         Ok(())
     }

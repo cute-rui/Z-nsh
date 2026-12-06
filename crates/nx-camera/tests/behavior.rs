@@ -4,7 +4,7 @@ use nx_camera::{
     handoff, put_meta, Advertisement, Aperture, ApertureError, CameraId, CaptureError,
     CompensationError, Discovery, Iso, IsoError, LinkFailure, ObjectId, Objects, PairError, Paired,
     Pairing, PairingStore, PtpSession, Radio, SessionConfig, ShutterSpeed, ShutterSpeedError,
-    RECONNECT_LIMIT,
+    WhiteBalance, WhiteBalanceError, RECONNECT_LIMIT,
 };
 use nx_contract::{
     ConfigCharacteristic, NetworkConfig, Retry, UploadErrorCode, BLE_CONFIG_BASE, BLE_DEVICE_INFO,
@@ -353,6 +353,49 @@ fn shutter_speed_after_pairing_stores_auto_or_a_reciprocal() {
             objects.shutter_speed(),
             ShutterSpeed::Reciprocal(denominator)
         );
+    }
+}
+
+#[test]
+fn white_balance_after_pairing_stores_auto_a_preset_or_kelvin() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    assert_eq!(objects.white_balance(), WhiteBalance::Auto);
+    objects
+        .set_white_balance(WhiteBalance::Daylight)
+        .expect("daylight");
+    assert_eq!(objects.white_balance(), WhiteBalance::Daylight);
+    objects
+        .set_white_balance(WhiteBalance::Custom(5200))
+        .expect("5200");
+    assert_eq!(objects.white_balance(), WhiteBalance::Custom(5200));
+    assert_eq!(
+        objects.set_white_balance(WhiteBalance::Custom(2000)),
+        Err(WhiteBalanceError::OutOfRange)
+    );
+    assert_eq!(objects.white_balance(), WhiteBalance::Custom(5200));
+    objects
+        .set_white_balance(WhiteBalance::Custom(10000))
+        .expect("10000");
+    assert_eq!(objects.white_balance(), WhiteBalance::Custom(10000));
+    assert_eq!(
+        objects.set_white_balance(WhiteBalance::Custom(10001)),
+        Err(WhiteBalanceError::OutOfRange)
+    );
+    assert_eq!(objects.white_balance(), WhiteBalance::Custom(10000));
+    objects
+        .set_white_balance(WhiteBalance::Custom(2500))
+        .expect("2500");
+    assert_eq!(objects.white_balance(), WhiteBalance::Custom(2500));
+    objects.set_white_balance(WhiteBalance::Auto).expect("auto");
+    assert_eq!(objects.white_balance(), WhiteBalance::Auto);
+    for preset in [
+        WhiteBalance::Cloudy,
+        WhiteBalance::Tungsten,
+        WhiteBalance::Fluorescent,
+    ] {
+        objects.set_white_balance(preset).expect("preset");
+        assert_eq!(objects.white_balance(), preset);
     }
 }
 
