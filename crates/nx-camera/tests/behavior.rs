@@ -533,6 +533,38 @@ fn recording_after_pairing_starts_stopped_and_keeps_the_focus_point() {
 }
 
 #[test]
+fn recording_stores_elapsed_seconds_the_caller_sets() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    assert_eq!(objects.elapsed_seconds(), 0);
+    assert_eq!(objects.focus_point(), FocusPoint { x: 500, y: 500 });
+    objects.start_recording().expect("start");
+    assert_eq!(objects.recording(), Recording::Recording);
+    assert_eq!(objects.elapsed_seconds(), 0);
+    objects.set_elapsed_seconds(12).expect("set");
+    assert_eq!(objects.elapsed_seconds(), 12);
+    assert_eq!(
+        objects.start_recording(),
+        Err(RecordingError::AlreadyRecording)
+    );
+    assert_eq!(objects.recording(), Recording::Recording);
+    assert_eq!(objects.elapsed_seconds(), 12);
+    objects.stop_recording().expect("stop");
+    assert_eq!(objects.recording(), Recording::Stopped);
+    assert_eq!(objects.elapsed_seconds(), 12);
+    assert_eq!(
+        objects.set_elapsed_seconds(13),
+        Err(RecordingError::NotRecording)
+    );
+    assert_eq!(objects.recording(), Recording::Stopped);
+    assert_eq!(objects.elapsed_seconds(), 12);
+    objects.start_recording().expect("later start");
+    assert_eq!(objects.recording(), Recording::Recording);
+    assert_eq!(objects.elapsed_seconds(), 0);
+    assert_eq!(objects.focus_point(), FocusPoint { x: 500, y: 500 });
+}
+
+#[test]
 fn self_timer_after_pairing_stores_off_or_a_delay() {
     let paired = finish_pairing("cam", &config(1, 2, 1));
     let mut objects = Objects::open(&paired);

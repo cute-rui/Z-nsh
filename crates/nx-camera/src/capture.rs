@@ -286,6 +286,7 @@ pub enum Recording {
 pub enum RecordingError {
     AlreadyRecording,
     AlreadyStopped,
+    NotRecording,
 }
 
 impl fmt::Display for RecordingError {
@@ -293,6 +294,7 @@ impl fmt::Display for RecordingError {
         let text = match self {
             RecordingError::AlreadyRecording => "camera is already recording",
             RecordingError::AlreadyStopped => "camera is already stopped",
+            RecordingError::NotRecording => "camera is not recording",
         };
         f.write_str(text)
     }
@@ -341,6 +343,7 @@ pub struct Objects {
     focus_point: FocusPoint,
     self_timer: SelfTimer,
     recording: Recording,
+    elapsed_seconds: u64,
 }
 
 impl Objects {
@@ -360,6 +363,7 @@ impl Objects {
             focus_point: FocusPoint { x: 500, y: 500 },
             self_timer: SelfTimer::Off,
             recording: Recording::Stopped,
+            elapsed_seconds: 0,
         }
     }
 
@@ -497,10 +501,25 @@ impl Objects {
         self.recording
     }
 
+    pub fn elapsed_seconds(&self) -> u64 {
+        self.elapsed_seconds
+    }
+
+    pub fn set_elapsed_seconds(&mut self, seconds: u64) -> Result<(), RecordingError> {
+        match self.recording {
+            Recording::Recording => {
+                self.elapsed_seconds = seconds;
+                Ok(())
+            }
+            Recording::Stopped => Err(RecordingError::NotRecording),
+        }
+    }
+
     pub fn start_recording(&mut self) -> Result<(), RecordingError> {
         match self.recording {
             Recording::Stopped => {
                 self.recording = Recording::Recording;
+                self.elapsed_seconds = 0;
                 Ok(())
             }
             Recording::Recording => Err(RecordingError::AlreadyRecording),
