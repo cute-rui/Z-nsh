@@ -602,16 +602,9 @@ impl StoredSelfTimer {
     /// Pairs the camera, stores 10 seconds, and returns that stored self-timer as text.
     pub fn text(&self) -> Result<String, String> {
         let mut objects = open_objects()?;
-        if let Err(err) = objects.set_self_timer(SelfTimer::Seconds(SELF_TIMER_SECONDS)) {
-            if format!("{err:?}") == "NotRecording" {
-                objects.start_recording().map_err(|err| err.to_string())?;
-                objects
-                    .set_self_timer(SelfTimer::Seconds(SELF_TIMER_SECONDS))
-                    .map_err(|err| err.to_string())?;
-            } else {
-                return Err(err.to_string());
-            }
-        }
+        objects
+            .set_self_timer(SelfTimer::Seconds(SELF_TIMER_SECONDS))
+            .map_err(|err| err.to_string())?;
         Ok(match objects.self_timer() {
             SelfTimer::Off => "off".to_owned(),
             SelfTimer::Seconds(seconds) => format!("{seconds}s"),
