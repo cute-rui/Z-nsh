@@ -2,9 +2,9 @@ use std::collections::HashSet;
 
 use nx_camera::{
     handoff, put_meta, Advertisement, Aperture, ApertureError, CameraId, CaptureError,
-    CompensationError, Discovery, Iso, IsoError, LinkFailure, ObjectId, Objects, PairError, Paired,
-    Pairing, PairingStore, PtpSession, Radio, SessionConfig, ShutterSpeed, ShutterSpeedError,
-    WhiteBalance, WhiteBalanceError, RECONNECT_LIMIT,
+    CompensationError, Discovery, FocusMode, FocusModeError, Iso, IsoError, LinkFailure, ObjectId,
+    Objects, PairError, Paired, Pairing, PairingStore, PtpSession, Radio, SessionConfig,
+    ShutterSpeed, ShutterSpeedError, WhiteBalance, WhiteBalanceError, RECONNECT_LIMIT,
 };
 use nx_contract::{
     ConfigCharacteristic, NetworkConfig, Retry, UploadErrorCode, BLE_CONFIG_BASE, BLE_DEVICE_INFO,
@@ -397,6 +397,25 @@ fn white_balance_after_pairing_stores_auto_a_preset_or_kelvin() {
         objects.set_white_balance(preset).expect("preset");
         assert_eq!(objects.white_balance(), preset);
     }
+}
+
+#[test]
+fn focus_mode_after_pairing_stores_a_known_label() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    assert_eq!(objects.focus_mode(), FocusMode::AfS);
+    objects.set_focus_mode("AF-C").expect("AF-C");
+    assert_eq!(objects.focus_mode(), FocusMode::AfC);
+    for label in ["af-c", "", "AF", "MF "] {
+        assert_eq!(objects.set_focus_mode(label), Err(FocusModeError::Unknown));
+        assert_eq!(objects.focus_mode(), FocusMode::AfC);
+    }
+    objects.set_focus_mode("MF").expect("MF");
+    assert_eq!(objects.focus_mode(), FocusMode::Mf);
+    assert_eq!(objects.set_focus_mode("mf"), Err(FocusModeError::Unknown));
+    assert_eq!(objects.focus_mode(), FocusMode::Mf);
+    objects.set_focus_mode("AF-S").expect("AF-S");
+    assert_eq!(objects.focus_mode(), FocusMode::AfS);
 }
 
 #[test]
