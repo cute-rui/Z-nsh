@@ -274,3 +274,49 @@ fn a_write_must_leave_the_free_byte_reserve() {
     assert!(write_leaves_reserve(200, 200, 0));
     assert!(write_leaves_reserve(1000, 100, 0));
 }
+
+#[test]
+fn a_put_that_breaks_the_reserve_is_refused() {
+    let mut queue = UploadQueue::default();
+    let queued = PutMeta {
+        name: "queued.jpg".to_string(),
+        size: 4,
+        sha256: "queued".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let first = queue.put(&queued, b"keep");
+    assert!(first.wrote);
+    assert_eq!(queue.len(), 1);
+    assert!(queue.attempts().is_empty());
+
+    let wide = PutMeta {
+        name: "wide.jpg".to_string(),
+        size: 900,
+        sha256: "wide".to_string(),
+        ..queued.clone()
+    };
+    let wide_body = vec![b'a'; 900];
+    assert!(queue
+        .put_leaving_reserve(&wide, &wide_body, 1000, 200)
+        .is_none());
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue.body(first.handle), Some(b"keep".as_slice()));
+    assert!(queue.attempts().is_empty());
+
+    let small = PutMeta {
+        name: "small.jpg".to_string(),
+        size: 100,
+        sha256: "small".to_string(),
+        ..queued
+    };
+    let small_body = vec![b'b'; 100];
+    let accepted = queue
+        .put_leaving_reserve(&small, &small_body, 1000, 200)
+        .expect("accepted");
+    assert!(accepted.wrote);
+    assert_eq!(queue.len(), 2);
+    assert_eq!(queue.body(accepted.handle), Some(small_body.as_slice()));
+    assert_eq!(queue.body(first.handle), Some(b"keep".as_slice()));
+    assert!(queue.attempts().is_empty());
+}

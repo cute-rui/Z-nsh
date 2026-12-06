@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use nx_contract::{PutMeta, Retry, UploadErrorCode};
 
+use crate::reserve::write_leaves_reserve;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Handle(u64);
 
@@ -32,27 +34,33 @@ pub struct UploadQueue {
 }
 
 impl UploadQueue {
+    pub fn len(&self) -> usize {
+        self.objects.len()
+    }
+
     pub fn put(&mut self, meta: &PutMeta, body: &[u8]) -> PutResult {
         let key = (meta.name.clone(), meta.sha256.clone());
-        if let Some(stored) = self.objects.get(&key) {
-            return PutResult {
-                handle: stored.handle,
-                wrote: false,
-            };
+        if let Some(result) = self.already_stored(&key) {
+            return result;
         }
-        self.next_handle += 1;
-        let handle = Handle(self.next_handle);
-        self.objects.insert(
-            key,
-            Stored {
-                handle,
-                body: body.to_vec(),
-            },
-        );
-        PutResult {
-            handle,
-            wrote: true,
+        self.insert(key, body)
+    }
+
+    pub fn put_leaving_reserve(
+        &mut self,
+        meta: &PutMeta,
+        body: &[u8],
+        free: u64,
+        reserve: u64,
+    ) -> Option<PutResult> {
+        let key = (meta.name.clone(), meta.sha256.clone());
+        if let Some(result) = self.already_stored(&key) {
+            return Some(result);
         }
+        if !write_leaves_reserve(free, body.len() as u64, reserve) {
+            return None;
+        }
+        Some(self.insert(key, body))
     }
 
     pub fn body(&self, handle: Handle) -> Option<&[u8]> {
@@ -70,6 +78,29 @@ impl UploadQueue {
 
     pub fn attempts(&self) -> &[AttemptAction] {
         &self.attempts
+    }
+
+    fn already_stored(&self, key: &(String, String)) -> Option<PutResult> {
+        self.objects.get(key).map(|stored| PutResult {
+            handle: stored.handle,
+            wrote: false,
+        })
+    }
+
+    fn insert(&mut self, key: (String, String), body: &[u8]) -> PutResult {
+        self.next_handle += 1;
+        let handle = Handle(self.next_handle);
+        self.objects.insert(
+            key,
+            Stored {
+                handle,
+                body: body.to_vec(),
+            },
+        );
+        PutResult {
+            handle,
+            wrote: true,
+        }
     }
 }
 
