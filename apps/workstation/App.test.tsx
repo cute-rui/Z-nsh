@@ -48,4 +48,5 @@ test("shows folders, grid, and edit", async () => {
   expect(app.texts()).toContain("recording");
   expect(app.texts()).toContain("running");
   expect(app.texts()).toContain("frames 1");
+  expect(app.texts()).toContain("frames 2");
 });
