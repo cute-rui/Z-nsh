@@ -1,12 +1,14 @@
 use nsh_core::prelude::*;
-use nx_camera::{CameraId, ObjectId, Objects, Pairing, PtpSession, Radio, SessionConfig};
+use nx_camera::{handoff, CameraId, Objects, Pairing, PtpSession, Radio, SessionConfig};
 use nx_contract::{NetworkConfig, PASSPHRASE_OCTETS, SSID_OCTETS};
+use nx_core::UploadQueue;
 
 const MOCK_ID: &str = "mock";
 
 struct OpenCamera {
     camera: String,
     objects: Objects,
+    queue: UploadQueue,
     session: PtpSession,
 }
 
@@ -34,7 +36,7 @@ impl MockCamera {
         Ok(camera)
     }
 
-    /// Releases the shutter and returns the new object id.
+    /// Returns the debug text of the put handle.
     pub fn shutter(&mut self) -> Result<String, String> {
         let Some(open) = self.open.as_mut() else {
             return Err("no camera is paired".to_owned());
@@ -43,7 +45,9 @@ impl MockCamera {
             .objects
             .shutter(&open.session)
             .map_err(|err| err.to_string())?;
-        Ok(display_object_id(shot.id()))
+        let put = handoff(&mut open.queue, &shot, |_meta, _body| Ok(()))
+            .map_err(|retry| format!("{retry:?}"))?;
+        Ok(format!("{:?}", put.handle))
     }
 }
 
@@ -67,21 +71,9 @@ fn open_mock() -> Result<OpenCamera, String> {
     Ok(OpenCamera {
         camera: paired.id().as_str().to_owned(),
         objects,
+        queue: UploadQueue::default(),
         session,
     })
-}
-
-fn display_object_id(id: ObjectId) -> String {
-    let mut raw = 0u64;
-    loop {
-        if ObjectId::from_raw(raw) == id {
-            return raw.to_string();
-        }
-        raw = match raw.checked_add(1) {
-            Some(next) => next,
-            None => return format!("{id:?}"),
-        };
-    }
 }
 
 #[native_module("companion-camera")]
