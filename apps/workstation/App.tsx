@@ -15,6 +15,7 @@ const task = new FailedTask();
 const taskProgress = task.progress();
 const taskBytes = task.bytes();
 const taskRetries = task.retries();
+const taskElapsed = task.elapsed();
 const taskError = task.error();
 
 function App() {
@@ -43,6 +44,7 @@ function App() {
           <Text class="text-sm text-foreground">{taskProgress}</Text>
           <Text class="text-sm text-foreground">{taskBytes}</Text>
           <Text class="text-sm text-foreground">{taskRetries}</Text>
+          <Text class="text-sm text-foreground">{taskElapsed}</Text>
           <Text class="text-sm text-foreground">{taskError}</Text>
         </View>
       </View>
