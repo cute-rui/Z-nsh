@@ -57,7 +57,10 @@ impl UploadQueue {
         if let Some(result) = self.already_stored(&key) {
             return Some(result);
         }
-        if !write_leaves_reserve(free, body.len() as u64, reserve) {
+        let queued = self.objects.values().fold(0u64, |total, stored| {
+            total.saturating_add(stored.body.len() as u64)
+        });
+        if !write_leaves_reserve(free.saturating_sub(queued), body.len() as u64, reserve) {
             return None;
         }
         Some(self.insert(key, body))

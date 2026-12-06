@@ -320,3 +320,59 @@ fn a_put_that_breaks_the_reserve_is_refused() {
     assert_eq!(queue.body(first.handle), Some(b"keep".as_slice()));
     assert!(queue.attempts().is_empty());
 }
+
+#[test]
+fn bytes_already_queued_count_against_the_reserve() {
+    let mut queue = UploadQueue::default();
+    let first = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 600,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let first_body = vec![b'a'; 600];
+    let stored = queue
+        .put_leaving_reserve(&first, &first_body, 1000, 200)
+        .expect("accepted");
+    assert!(stored.wrote);
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+
+    let second = PutMeta {
+        name: "b.jpg".to_string(),
+        size: 600,
+        sha256: "b".to_string(),
+        ..first.clone()
+    };
+    let second_body = vec![b'b'; 600];
+    assert!(queue
+        .put_leaving_reserve(&second, &second_body, 1000, 200)
+        .is_none());
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+
+    let third = PutMeta {
+        name: "c.jpg".to_string(),
+        size: 100,
+        sha256: "c".to_string(),
+        ..first.clone()
+    };
+    let third_body = vec![b'c'; 100];
+    let accepted = queue
+        .put_leaving_reserve(&third, &third_body, 1000, 200)
+        .expect("accepted");
+    assert!(accepted.wrote);
+    assert_eq!(queue.len(), 2);
+    assert_eq!(queue.body(accepted.handle), Some(third_body.as_slice()));
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+
+    let again = queue
+        .put_leaving_reserve(&first, &first_body, 1000, 200)
+        .expect("stored");
+    assert!(!again.wrote);
+    assert_eq!(again.handle, stored.handle);
+    assert_eq!(queue.len(), 2);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+    assert!(queue.attempts().is_empty());
+}
