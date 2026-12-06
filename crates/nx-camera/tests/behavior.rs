@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use nx_camera::{
     handoff, put_meta, Advertisement, CameraId, CaptureError, CompensationError, Discovery, Iso,
     IsoError, LinkFailure, ObjectId, Objects, PairError, Paired, Pairing, PairingStore, PtpSession,
-    Radio, SessionConfig, RECONNECT_LIMIT,
+    Radio, SessionConfig, ShutterSpeed, ShutterSpeedError, RECONNECT_LIMIT,
 };
 use nx_contract::{
     ConfigCharacteristic, NetworkConfig, Retry, UploadErrorCode, BLE_CONFIG_BASE, BLE_DEVICE_INFO,
@@ -292,6 +292,37 @@ fn iso_after_pairing_stores_auto_or_a_stop() {
     for stop in [200, 400, 800, 1600] {
         objects.set_iso(Iso::Stop(stop)).expect("stop");
         assert_eq!(objects.iso(), Iso::Stop(stop));
+    }
+}
+
+#[test]
+fn shutter_speed_after_pairing_stores_auto_or_a_reciprocal() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    assert_eq!(objects.shutter_speed(), ShutterSpeed::Auto);
+    objects
+        .set_shutter_speed(ShutterSpeed::Reciprocal(125))
+        .expect("125");
+    assert_eq!(objects.shutter_speed(), ShutterSpeed::Reciprocal(125));
+    objects
+        .set_shutter_speed(ShutterSpeed::Reciprocal(1000))
+        .expect("1000");
+    assert_eq!(objects.shutter_speed(), ShutterSpeed::Reciprocal(1000));
+    assert_eq!(
+        objects.set_shutter_speed(ShutterSpeed::Reciprocal(40)),
+        Err(ShutterSpeedError::Unsupported)
+    );
+    assert_eq!(objects.shutter_speed(), ShutterSpeed::Reciprocal(1000));
+    objects.set_shutter_speed(ShutterSpeed::Auto).expect("auto");
+    assert_eq!(objects.shutter_speed(), ShutterSpeed::Auto);
+    for denominator in [30, 60, 250, 500] {
+        objects
+            .set_shutter_speed(ShutterSpeed::Reciprocal(denominator))
+            .expect("reciprocal");
+        assert_eq!(
+            objects.shutter_speed(),
+            ShutterSpeed::Reciprocal(denominator)
+        );
     }
 }
 

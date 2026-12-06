@@ -104,6 +104,29 @@ impl fmt::Display for IsoError {
 impl std::error::Error for IsoError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShutterSpeed {
+    Auto,
+    Reciprocal(u16),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShutterSpeedError {
+    Unsupported,
+}
+
+impl fmt::Display for ShutterSpeedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ShutterSpeedError::Unsupported => {
+                f.write_str("shutter speed is not a supported reciprocal")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ShutterSpeedError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Compensation(i8);
 
 impl Compensation {
@@ -135,6 +158,7 @@ pub struct Objects {
     shots: BTreeMap<ObjectId, Vec<u8>>,
     compensation: Compensation,
     iso: Iso,
+    shutter_speed: ShutterSpeed,
 }
 
 impl Objects {
@@ -145,6 +169,7 @@ impl Objects {
             shots: BTreeMap::new(),
             compensation: Compensation(0),
             iso: Iso::Auto,
+            shutter_speed: ShutterSpeed::Auto,
         }
     }
 
@@ -165,6 +190,20 @@ impl Objects {
         self.iso = match iso {
             Iso::Auto | Iso::Stop(100 | 200 | 400 | 800 | 1600 | 3200) => iso,
             Iso::Stop(_) => return Err(IsoError::Unsupported),
+        };
+        Ok(())
+    }
+
+    pub fn shutter_speed(&self) -> ShutterSpeed {
+        self.shutter_speed
+    }
+
+    pub fn set_shutter_speed(&mut self, speed: ShutterSpeed) -> Result<(), ShutterSpeedError> {
+        self.shutter_speed = match speed {
+            ShutterSpeed::Auto | ShutterSpeed::Reciprocal(30 | 60 | 125 | 250 | 500 | 1000) => {
+                speed
+            }
+            ShutterSpeed::Reciprocal(_) => return Err(ShutterSpeedError::Unsupported),
         };
         Ok(())
     }
