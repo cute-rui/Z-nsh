@@ -175,6 +175,14 @@ impl MockCamera {
         Ok(format!("a{:+} g{:+}", tune.amber, tune.green))
     }
 
+    pub fn white_balance_fine_tune(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_ref() else {
+            return Err("no camera is paired".to_owned());
+        };
+        let tune = open.objects.white_balance_fine_tune();
+        Ok(format!("a{:+} g{:+}", tune.amber, tune.green))
+    }
+
     /// Sets the focus mode and returns the stored mode.
     pub fn set_focus_mode(&mut self) -> Result<String, String> {
         let Some(open) = self.open.as_mut() else {
