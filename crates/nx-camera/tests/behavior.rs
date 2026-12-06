@@ -843,6 +843,32 @@ fn shooting_preset_after_pairing_recalls_the_saved_frame_cap_and_leaves_the_run_
 }
 
 #[test]
+fn shooting_preset_after_pairing_recalls_the_saved_frame_cap_and_leaves_recording_and_elapsed_seconds(
+) {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    objects.start_recording().expect("start");
+    assert_eq!(objects.recording(), Recording::Recording);
+    assert_eq!(objects.elapsed_seconds(), 0);
+    objects.set_elapsed_seconds(12).expect("set");
+    objects.set_frame_cap(FrameCap::Frames(24)).expect("24");
+    assert_eq!(objects.save_preset(""), Err(ShootingPresetError::EmptyName));
+    assert_eq!(objects.recording(), Recording::Recording);
+    assert_eq!(objects.elapsed_seconds(), 12);
+    assert_eq!(objects.frame_cap(), FrameCap::Frames(24));
+    objects.save_preset("day").expect("day");
+    objects.stop_recording().expect("stop");
+    assert_eq!(objects.recording(), Recording::Stopped);
+    assert_eq!(objects.elapsed_seconds(), 12);
+    objects.set_frame_cap(FrameCap::None).expect("none");
+    assert_eq!(objects.frame_cap(), FrameCap::None);
+    objects.recall_preset("day").expect("recall");
+    assert_eq!(objects.frame_cap(), FrameCap::Frames(24));
+    assert_eq!(objects.recording(), Recording::Stopped);
+    assert_eq!(objects.elapsed_seconds(), 12);
+}
+
+#[test]
 fn interval_run_starts_after_an_interval_is_set_and_stops_back_to_idle() {
     let paired = finish_pairing("cam", &config(1, 2, 1));
     let mut objects = Objects::open(&paired);
