@@ -17,6 +17,7 @@ const AUTHOR: &str = "Ada";
 const HEADLINE: &str = "Harbor";
 const RIGHTS: &str = "CC-BY";
 const SUBJECT: &str = "bird";
+const LABEL: &str = "red";
 const TASK_PROGRESS: u8 = 40;
 const TASK_BYTES: u64 = 4096;
 const TASK_RETRIES: u32 = 2;
@@ -54,7 +55,7 @@ impl ExposurePreview {
     }
 }
 
-/// The star rating, style id, caption, author, headline, rights, subject, and protect flag read back from one scanned jpeg.
+/// The star rating, style id, caption, author, headline, rights, subject, protect flag, and color label read back from one scanned jpeg.
 #[class]
 pub struct ScannedRating {
     rating: String,
@@ -65,11 +66,12 @@ pub struct ScannedRating {
     rights: String,
     subject: String,
     protect: String,
+    label: String,
 }
 
 #[class]
 impl ScannedRating {
-    /// Stores a rating, a style id, a caption, an author, a headline, rights, one subject keyword, and a protect flag, scans the jpeg, and keeps all eight.
+    /// The home's scanned rating.
     pub fn new() -> Result<Self, String> {
         let dir = env::temp_dir().join("workstation-scanned-rating");
         fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
@@ -83,6 +85,7 @@ impl ScannedRating {
         Library::set_rights(&jpeg, RIGHTS).map_err(|err| err.to_string())?;
         Library::set_subject(&jpeg, &[SUBJECT]).map_err(|err| err.to_string())?;
         Library::set_protect(&jpeg, true).map_err(|err| err.to_string())?;
+        Library::set_label(&jpeg, LABEL).map_err(|err| err.to_string())?;
         let mut library = Library::new();
         library.scan(&dir).map_err(|err| err.to_string())?;
         let file = library.files().find(|file| file.name == "photo.jpg");
@@ -111,6 +114,9 @@ impl ScannedRating {
             Some(true) => "protected".to_owned(),
             Some(false) | None => return Err("scan returned no protect".to_owned()),
         };
+        let label = file
+            .and_then(|file| file.label)
+            .ok_or_else(|| "scan returned no label".to_owned())?;
         Ok(Self {
             rating: rating.value().to_string(),
             style_id,
@@ -120,6 +126,7 @@ impl ScannedRating {
             rights,
             subject,
             protect,
+            label: label.as_str().to_owned(),
         })
     }
 
@@ -161,6 +168,11 @@ impl ScannedRating {
     /// Returns the stored protect flag as text.
     pub fn protect(&self) -> String {
         self.protect.clone()
+    }
+
+    /// Returns the stored color label as text.
+    pub fn label(&self) -> String {
+        self.label.clone()
     }
 }
 

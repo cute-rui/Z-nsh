@@ -16,6 +16,7 @@ const headline = scanned.headline();
 const rights = scanned.rights();
 const subject = scanned.subject();
 const protect = scanned.protect();
+const label = scanned.label();
 const albumNames = new ManualAlbum().text();
 const task = new FailedTask();
 const taskProgress = task.progress();
@@ -54,6 +55,7 @@ function App() {
           <Text class="text-sm text-foreground">{rights}</Text>
           <Text class="text-sm text-foreground">{subject}</Text>
           <Text class="text-sm text-foreground">{protect}</Text>
+          <Text class="text-sm text-foreground">{label}</Text>
           <Text class="text-sm text-foreground">{taskProgress}</Text>
           <Text class="text-sm text-foreground">{taskBytes}</Text>
           <Text class="text-sm text-foreground">{taskRetries}</Text>
