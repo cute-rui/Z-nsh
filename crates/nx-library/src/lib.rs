@@ -25,6 +25,7 @@ pub enum AlbumRule {
     RatingAtLeast(Rating),
     Label(Label),
     SubjectIncludes(String),
+    Format(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -621,6 +622,7 @@ fn matches_rule(file: &File, rule: &AlbumRule) -> bool {
             .subject
             .iter()
             .any(|keyword| keyword.eq_ignore_ascii_case(word)),
+        AlbumRule::Format(format) => file.format == *format,
     }
 }
 

@@ -1105,6 +1105,17 @@ fn keyword_album_keeps_only_files_whose_subject_includes_that_word() {
 }
 
 #[test]
+fn format_album_keeps_only_files_of_that_format() {
+    let scratch = Scratch::new();
+    fs::write(scratch.path.join("photo.jpg"), b"jpeg").unwrap();
+    fs::write(scratch.path.join("photo.nef"), b"nef").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    library.add_album("jpegs", AlbumRule::Format("jpeg".to_owned()));
+    assert_eq!(album_file_names(&library, "jpegs"), ["photo.jpg"]);
+}
+
+#[test]
 fn manual_album_lists_both_added_jpegs() {
     let scratch = Scratch::new();
     let one = scratch.path.join("one.jpg");
