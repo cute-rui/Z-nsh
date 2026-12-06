@@ -117,7 +117,7 @@ fn nested_folder_links_to_its_parent() {
     assert!(file.shot_at.is_none());
     assert!(file.width.is_none());
     assert!(file.height.is_none());
-    assert!(file.sha1_head.is_none());
+    assert_eq!(file.sha1_head, "ce15802a8c5e8e9db0ffaf10130ef265296e9ea4");
     let folder = library
         .folders()
         .find(|folder| folder.id == file.folder_id)
@@ -130,6 +130,46 @@ fn nested_folder_links_to_its_parent() {
         .unwrap();
     assert_eq!(parent.path, root);
     assert!(parent.parent_id.is_none());
+}
+
+#[test]
+fn short_file_keeps_sha1_of_its_bytes() {
+    let scratch = Scratch::new();
+    fs::write(scratch.path.join("note.txt"), b"abc").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    let file = named(&library, "note.txt");
+    assert_eq!(file.size, 3);
+    assert!(file.shot_at.is_none());
+    assert!(file.width.is_none());
+    assert!(file.height.is_none());
+    assert_eq!(file.sha1_head, "a9993e364706816aba3e25717850c26c9cd0d89d");
+
+    library.scan(&scratch.path).unwrap();
+    let again = named(&library, "note.txt");
+    assert_eq!(again.sha1_head, "a9993e364706816aba3e25717850c26c9cd0d89d");
+    assert!(again.shot_at.is_none());
+    assert!(again.width.is_none());
+    assert!(again.height.is_none());
+}
+
+#[test]
+fn sha1_head_ignores_bytes_past_64_kib() {
+    let scratch = Scratch::new();
+    let mut bytes = vec![b'a'; 64 * 1024];
+    bytes.push(b'b');
+    fs::write(scratch.path.join("long.bin"), &bytes).unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(
+        named(&library, "long.bin").sha1_head,
+        "79db5888b5d38e10afbdbd14a19cd1caa9044c65"
+    );
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(
+        named(&library, "long.bin").sha1_head,
+        "79db5888b5d38e10afbdbd14a19cd1caa9044c65"
+    );
 }
 
 #[test]
