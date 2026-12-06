@@ -13,6 +13,7 @@ const MID_GRAY: u8 = 118;
 const SIDECAR_STARS: i64 = 4;
 const STYLE_ID: &str = "standard";
 const TASK_PROGRESS: u8 = 40;
+const TASK_BYTES: u64 = 4096;
 const TASK_ERROR: &str = "NETWORK";
 const APERTURE_TENTHS: u16 = 28;
 const SHUTTER_DENOMINATOR: u16 = 125;
@@ -126,49 +127,26 @@ impl ManualAlbum {
     }
 }
 
-/// The progress of one queued library task.
+/// The progress, transferred bytes, and error of one failed library task.
 #[class]
-pub struct TaskProgress;
+pub struct FailedTask {
+    progress: String,
+    bytes: String,
+    error: String,
+}
 
 #[class]
-impl TaskProgress {
-    /// The home's task progress.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// Enqueues a task, sets its progress, and returns that progress as text.
-    pub fn text(&self) -> Result<String, String> {
+impl FailedTask {
+    /// Sets progress and bytes, fails the task, and keeps the stored values.
+    pub fn new() -> Result<Self, String> {
         let mut library = Library::new();
         let id = library.enqueue_task("export");
         library
             .set_task_progress(id, TASK_PROGRESS)
             .map_err(|err| err.to_string())?;
-        let progress = library
-            .tasks()
-            .find(|task| task.id == id)
-            .expect("enqueued task")
-            .progress
-            .value();
-        Ok(progress.to_string())
-    }
-}
-
-/// The error code of one failed library task.
-#[class]
-pub struct TaskError;
-
-#[class]
-impl TaskError {
-    /// The home's failed task.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// Enqueues a task, fails it, and returns the stored error code as text.
-    pub fn text(&self) -> Result<String, String> {
-        let mut library = Library::new();
-        let id = library.enqueue_task("export");
+        library
+            .set_task_bytes(id, TASK_BYTES)
+            .map_err(|err| err.to_string())?;
         library
             .fail_task(id, TASK_ERROR)
             .map_err(|err| err.to_string())?;
@@ -176,10 +154,30 @@ impl TaskError {
             .tasks()
             .find(|task| task.id == id)
             .expect("enqueued task");
-        match &task.state {
-            TaskState::Failed { error_code } => Ok(error_code.clone()),
-            TaskState::Queued => Err("task is still queued".to_owned()),
-        }
+        let error = match &task.state {
+            TaskState::Failed { error_code } => error_code.clone(),
+            TaskState::Queued => return Err("task is still queued".to_owned()),
+        };
+        Ok(Self {
+            progress: task.progress.value().to_string(),
+            bytes: task.bytes.to_string(),
+            error,
+        })
+    }
+
+    /// Returns the stored progress as text.
+    pub fn progress(&self) -> String {
+        self.progress.clone()
+    }
+
+    /// Returns the stored byte count as text.
+    pub fn bytes(&self) -> String {
+        self.bytes.clone()
+    }
+
+    /// Returns the stored error code as text.
+    pub fn error(&self) -> String {
+        self.error.clone()
     }
 }
 
@@ -306,8 +304,7 @@ fn native(registry: &mut Registry) {
     registry.class::<ExposurePreview>();
     registry.class::<ScannedRating>();
     registry.class::<ManualAlbum>();
-    registry.class::<TaskProgress>();
-    registry.class::<TaskError>();
+    registry.class::<FailedTask>();
     registry.class::<StoredShutter>();
     registry.class::<StoredAperture>();
     registry.class::<StoredWhiteBalance>();
