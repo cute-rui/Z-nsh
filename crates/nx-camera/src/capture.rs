@@ -173,6 +173,28 @@ impl fmt::Display for WhiteBalanceError {
 impl std::error::Error for WhiteBalanceError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusMode {
+    AfS,
+    AfC,
+    Mf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusModeError {
+    Unknown,
+}
+
+impl fmt::Display for FocusModeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FocusModeError::Unknown => f.write_str("focus mode is not a known label"),
+        }
+    }
+}
+
+impl std::error::Error for FocusModeError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Compensation(i8);
 
 impl Compensation {
@@ -207,6 +229,7 @@ pub struct Objects {
     aperture: Aperture,
     shutter_speed: ShutterSpeed,
     white_balance: WhiteBalance,
+    focus_mode: FocusMode,
 }
 
 impl Objects {
@@ -220,6 +243,7 @@ impl Objects {
             aperture: Aperture::Auto,
             shutter_speed: ShutterSpeed::Auto,
             white_balance: WhiteBalance::Auto,
+            focus_mode: FocusMode::AfS,
         }
     }
 
@@ -286,6 +310,20 @@ impl Objects {
             | WhiteBalance::Fluorescent
             | WhiteBalance::Custom(2500..=10000) => white_balance,
             WhiteBalance::Custom(_) => return Err(WhiteBalanceError::OutOfRange),
+        };
+        Ok(())
+    }
+
+    pub fn focus_mode(&self) -> FocusMode {
+        self.focus_mode
+    }
+
+    pub fn set_focus_mode(&mut self, mode: &str) -> Result<(), FocusModeError> {
+        self.focus_mode = match mode {
+            "AF-S" => FocusMode::AfS,
+            "AF-C" => FocusMode::AfC,
+            "MF" => FocusMode::Mf,
+            _ => return Err(FocusModeError::Unknown),
         };
         Ok(())
     }
