@@ -1,4 +1,4 @@
-import { ExposurePreview, FailedTask, ManualAlbum, ScannedRating, StoredAperture, StoredFocusMode, StoredShutter, StoredWhiteBalance } from "workstation-render";
+import { ExposurePreview, FailedTask, ManualAlbum, ScannedRating, StoredAperture, StoredFocusMode, StoredIso, StoredShutter, StoredWhiteBalance } from "workstation-render";
 import { Text, View, mount } from "nsh";
 import { Window } from "nsh/desktop";
 
@@ -7,6 +7,7 @@ const shutterSpeed = new StoredShutter().text();
 const aperture = new StoredAperture().text();
 const whiteBalance = new StoredWhiteBalance().text();
 const focusMode = new StoredFocusMode().text();
+const iso = new StoredIso().text();
 const scanned = new ScannedRating();
 const rating = scanned.text();
 const styleId = scanned.styleId();
@@ -51,6 +52,7 @@ function App() {
           <Text class="text-sm text-foreground">{aperture}</Text>
           <Text class="text-sm text-foreground">{whiteBalance}</Text>
           <Text class="text-sm text-foreground">{focusMode}</Text>
+          <Text class="text-sm text-foreground">{iso}</Text>
           <Text class="text-sm text-foreground">{rating}</Text>
           <Text class="text-sm text-foreground">{styleId}</Text>
           <Text class="text-sm text-foreground">{caption}</Text>
