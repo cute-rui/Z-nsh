@@ -3157,3 +3157,8 @@ fn precision_gate_fails_a_negative_infinity_psnr_with_rmse_0_015() {
 fn precision_gate_fails_an_infinite_rmse_with_psnr_37() {
     assert!(!passes_precision_gate(f64::INFINITY, 37.0));
 }
+
+#[test]
+fn precision_gate_passes_an_in_range_rmse_with_psnr_37() {
+    assert!(passes_precision_gate(0.014, 37.0));
+}
