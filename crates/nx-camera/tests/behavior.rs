@@ -2,9 +2,9 @@ use std::collections::HashSet;
 
 use nx_camera::{
     handoff, put_meta, Advertisement, Aperture, ApertureError, CameraId, CaptureError,
-    CompensationError, Discovery, FocusMode, FocusModeError, Iso, IsoError, LinkFailure, ObjectId,
-    Objects, PairError, Paired, Pairing, PairingStore, PtpSession, Radio, SelfTimer,
-    SelfTimerError, SessionConfig, ShutterSpeed, ShutterSpeedError, WhiteBalance,
+    CompensationError, Discovery, FocusMode, FocusModeError, FocusPoint, FocusPointError, Iso,
+    IsoError, LinkFailure, ObjectId, Objects, PairError, Paired, Pairing, PairingStore, PtpSession,
+    Radio, SelfTimer, SelfTimerError, SessionConfig, ShutterSpeed, ShutterSpeedError, WhiteBalance,
     WhiteBalanceError, WhiteBalanceFineTune, WhiteBalanceFineTuneError, RECONNECT_LIMIT,
 };
 use nx_contract::{
@@ -489,6 +489,22 @@ fn focus_mode_after_pairing_stores_a_known_label() {
     assert_eq!(objects.set_focus_mode("mf"), Err(FocusModeError::Unknown));
     assert_eq!(objects.focus_mode(), FocusMode::Mf);
     objects.set_focus_mode("AF-S").expect("AF-S");
+    assert_eq!(objects.focus_mode(), FocusMode::AfS);
+}
+
+#[test]
+fn focus_point_after_pairing_stores_thousandths_and_keeps_af_s() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    assert_eq!(objects.focus_point(), FocusPoint { x: 500, y: 500 });
+    assert_eq!(objects.focus_mode(), FocusMode::AfS);
+    objects.set_focus_point(250, 750).expect("point");
+    assert_eq!(objects.focus_point(), FocusPoint { x: 250, y: 750 });
+    assert_eq!(
+        objects.set_focus_point(1001, 0),
+        Err(FocusPointError::OutOfRange)
+    );
+    assert_eq!(objects.focus_point(), FocusPoint { x: 250, y: 750 });
     assert_eq!(objects.focus_mode(), FocusMode::AfS);
 }
 
