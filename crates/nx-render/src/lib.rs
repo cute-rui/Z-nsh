@@ -421,6 +421,24 @@ pub fn lift_shadows(rgb: [u8; 3], thousandths: i32) -> Option<[u8; 3]> {
     }))
 }
 
+/// Applies brightness, contrast, and saturation, then pulls highlights, then lifts shadows.
+///
+/// `brightness` is an offset on every channel. `contrast`, `saturation`,
+/// `highlights`, and `shadows` are thousandths.
+/// Returns `None` when `contrast`, `saturation`, `highlights`, or `shadows` is negative.
+pub fn apply_brightness_contrast_saturation_highlights_shadows(
+    rgb: [u8; 3],
+    brightness: i32,
+    contrast: i32,
+    saturation: i32,
+    highlights: i32,
+    shadows: i32,
+) -> Option<[u8; 3]> {
+    let graded = apply_brightness_contrast_saturation(rgb, brightness, contrast, saturation)?;
+    let pulled = pull_highlights(graded, highlights)?;
+    lift_shadows(pulled, shadows)
+}
+
 /// Stretches each channel from `black` to `white` onto 0..=255.
 ///
 /// A channel at or below `black` becomes 0. A channel at or above `white` becomes 255.
