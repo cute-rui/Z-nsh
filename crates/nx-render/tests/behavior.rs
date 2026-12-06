@@ -1,7 +1,7 @@
 use nx_contract::{ColorProfile, Exposure, Nxa};
 use nx_render::{
-    export, luminance_histogram, passes_precision_gate, preview, render, render_nxa, rgb_histogram,
-    thumbnail, ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
+    export, log2_histogram, luminance_histogram, passes_precision_gate, preview, render,
+    render_nxa, rgb_histogram, thumbnail, ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -106,6 +106,47 @@ fn gray_118_increments_bin_118_on_every_channel_and_luminance() {
     bins[118] = 1;
     assert_eq!(rgb_histogram(&[118, 118, 118]), (bins, bins, bins));
     assert_eq!(luminance_histogram(&[118, 118, 118]), bins);
+}
+
+#[test]
+fn log2_histogram_keeps_zero_and_one_and_maps_three_to_two() {
+    let mut counts = [0u32; 256];
+    counts[1] = 1;
+    counts[3] = 3;
+    let mut expected = [0u32; 256];
+    expected[1] = 1;
+    expected[3] = 2;
+    assert_eq!(log2_histogram(counts), expected);
+}
+
+#[test]
+fn log2_histogram_maps_floor_log2_of_count_plus_one() {
+    let mut counts = [0u32; 256];
+    counts[2] = 2;
+    counts[4] = 4;
+    counts[7] = 7;
+    counts[8] = 8;
+    counts[15] = 15;
+    counts[255] = u32::MAX;
+    let mut expected = [0u32; 256];
+    expected[2] = 1;
+    expected[4] = 2;
+    expected[7] = 3;
+    expected[8] = 3;
+    expected[15] = 4;
+    expected[255] = 32;
+    assert_eq!(log2_histogram(counts), expected);
+}
+
+#[test]
+fn two_gray_pixels_scale_to_one_in_the_same_bin() {
+    let linear = luminance_histogram(&[118, 118, 118, 118, 118, 118]);
+    let mut expected_linear = [0u32; 256];
+    expected_linear[118] = 2;
+    assert_eq!(linear, expected_linear);
+    let mut expected = [0u32; 256];
+    expected[118] = 1;
+    assert_eq!(log2_histogram(linear), expected);
 }
 
 #[test]
