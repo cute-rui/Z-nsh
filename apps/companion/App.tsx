@@ -45,8 +45,8 @@ function App() {
       interval.set(link.setInterval());
       frameCap.set(link.setFrameCap());
       intervalFrames.set(link.startAndCountIntervalFrame());
-      intervalRun.set(link.intervalRun());
       preset.set(link.saveAndRecallPreset());
+      intervalRun.set(link.intervalRun());
       flashCompensation.set(link.setFlashCompensation());
       frames.set(link.burst());
       return;
