@@ -85,6 +85,10 @@ impl UploadQueue {
             .map(|stored| stored.body.as_slice())
     }
 
+    pub fn cancel(&mut self, handle: Handle) {
+        self.objects.retain(|_, stored| stored.handle != handle);
+    }
+
     pub fn record(&mut self, code: UploadErrorCode) -> AttemptAction {
         let action = action_for(code);
         self.attempts.push(action);

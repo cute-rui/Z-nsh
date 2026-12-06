@@ -412,3 +412,52 @@ fn a_paused_queue_refuses_a_put_that_fits_the_reserve() {
     assert_eq!(queue.body(first.handle), Some(b"keep".as_slice()));
     assert_eq!(queue.body(accepted.handle), Some(body.as_slice()));
 }
+
+#[test]
+fn dropping_one_queued_object_frees_its_bytes() {
+    let mut queue = UploadQueue::default();
+    let first = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 600,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let first_body = vec![b'a'; 600];
+    let stored = queue
+        .put_leaving_reserve(&first, &first_body, 1000, 200)
+        .expect("accepted");
+    assert!(stored.wrote);
+    assert_eq!(queue.len(), 1);
+
+    let second = PutMeta {
+        name: "b.jpg".to_string(),
+        size: 600,
+        sha256: "b".to_string(),
+        ..first
+    };
+    let second_body = vec![b'b'; 600];
+    assert!(queue
+        .put_leaving_reserve(&second, &second_body, 1000, 200)
+        .is_none());
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+
+    queue.cancel(stored.handle);
+    assert_eq!(queue.len(), 0);
+    assert_eq!(queue.body(stored.handle), None);
+
+    let accepted = queue
+        .put_leaving_reserve(&second, &second_body, 1000, 200)
+        .expect("accepted");
+    assert!(accepted.wrote);
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue.body(accepted.handle), Some(second_body.as_slice()));
+    assert_eq!(queue.body(stored.handle), None);
+
+    queue.cancel(stored.handle);
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue.body(accepted.handle), Some(second_body.as_slice()));
+    assert_eq!(queue.body(stored.handle), None);
+    assert!(queue.attempts().is_empty());
+}
