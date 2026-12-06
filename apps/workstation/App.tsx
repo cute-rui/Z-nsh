@@ -1,4 +1,4 @@
-import { ExposurePreview, FailedTask, ManualAlbum, ScannedRating, StoredAperture, StoredElapsed, StoredExposure, StoredFineTune, StoredFlash, StoredFocusMode, StoredFocusPoint, StoredFrameCap, StoredInterval, StoredIntervalFrames, StoredIntervalRun, StoredIntervalThreeFrames, StoredIntervalTwoFrames, StoredIso, StoredRecording, StoredSelfTimer, StoredShutter, StoredWhiteBalance } from "workstation-render";
+import { ExposurePreview, FailedTask, ManualAlbum, ScannedRating, StoredAperture, StoredElapsed, StoredExposure, StoredFineTune, StoredFlash, StoredFocusMode, StoredFocusPoint, StoredFrameCap, StoredInterval, StoredIntervalFourFrames, StoredIntervalFrames, StoredIntervalRun, StoredIntervalThreeFrames, StoredIntervalTwoFrames, StoredIso, StoredRecording, StoredSelfTimer, StoredShutter, StoredWhiteBalance } from "workstation-render";
 import { Text, View, mount } from "nsh";
 import { Window } from "nsh/desktop";
 
@@ -21,6 +21,7 @@ const intervalRun = new StoredIntervalRun().text();
 const intervalFrames = new StoredIntervalFrames().text();
 const intervalTwoFrames = new StoredIntervalTwoFrames().text();
 const intervalThreeFrames = new StoredIntervalThreeFrames().text();
+const intervalFourFrames = new StoredIntervalFourFrames().text();
 const scanned = new ScannedRating();
 const rating = scanned.text();
 const styleId = scanned.styleId();
@@ -79,6 +80,7 @@ function App() {
           <Text class="text-sm text-foreground">{intervalFrames}</Text>
           <Text class="text-sm text-foreground">{intervalTwoFrames}</Text>
           <Text class="text-sm text-foreground">{intervalThreeFrames}</Text>
+          <Text class="text-sm text-foreground">{intervalFourFrames}</Text>
           <Text class="text-sm text-foreground">{rating}</Text>
           <Text class="text-sm text-foreground">{styleId}</Text>
           <Text class="text-sm text-foreground">{caption}</Text>
