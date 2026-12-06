@@ -3,7 +3,7 @@ import { Text, View, mount, signal } from "nsh";
 import { NavPage, NavStack, createNavStack } from "nsh/base";
 
 const link = new MockCamera();
-const rating = new ScannedRating().text();
+const scanned = new ScannedRating().text();
 const albumNames = new ManualAlbum().text();
 
 function App() {
@@ -44,7 +44,10 @@ function App() {
           title="Camera list"
         >
           <View class="flex-1 items-center justify-center gap-3 px-6">
-            <Text class="text-base text-foreground">{rating}</Text>
+            <Text class="text-base text-foreground">{scanned.rating}</Text>
+            {scanned.protect === "" ? null : (
+              <Text class="text-base text-foreground">{scanned.protect}</Text>
+            )}
             {albumNames.map((name) => (
               <Text class="text-base text-foreground">{name}</Text>
             ))}
