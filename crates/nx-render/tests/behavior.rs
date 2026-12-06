@@ -3132,3 +3132,8 @@ fn precision_gate_fails_a_negative_infinity_rmse_with_psnr_37() {
 fn precision_gate_fails_a_finite_negative_rmse_with_psnr_37() {
     assert!(!passes_precision_gate(-0.001, 37.0));
 }
+
+#[test]
+fn precision_gate_passes_a_zero_rmse_with_psnr_37() {
+    assert!(passes_precision_gate(0.0, 37.0));
+}
