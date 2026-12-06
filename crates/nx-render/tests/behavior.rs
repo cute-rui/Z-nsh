@@ -3117,3 +3117,8 @@ fn precision_gate_fails_an_in_range_rmse_with_psnr_under_37() {
 fn precision_gate_fails_a_non_finite_rmse_with_psnr_37() {
     assert!(!passes_precision_gate(f64::NAN, 37.0));
 }
+
+#[test]
+fn precision_gate_fails_a_non_finite_psnr_with_rmse_0_015() {
+    assert!(!passes_precision_gate(0.015, f64::NAN));
+}
