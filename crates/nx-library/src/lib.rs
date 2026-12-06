@@ -5,7 +5,7 @@ use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use nx_contract::{Adjust, Crop, Gps, Label, Rating};
+use nx_contract::{Adjust, CaptureTime, Crop, Gps, Label, Rating};
 use nx_core::{read_sidecar, write_sidecar, SidecarError};
 use serde_json::Value;
 
@@ -71,6 +71,7 @@ pub struct File {
     pub rights: Option<String>,
     pub subject: Vec<String>,
     pub gps: Option<Gps>,
+    pub capture_time: Option<CaptureTime>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,6 +141,7 @@ struct ObservedFile {
     rights: Option<String>,
     subject: Vec<String>,
     gps: Option<Gps>,
+    capture_time: Option<CaptureTime>,
 }
 
 struct Snapshot {
@@ -448,6 +450,18 @@ impl Library {
         write_jpeg_field(jpeg, Gps::KEY, Value::from(gps.to_string()))
     }
 
+    pub fn set_capture_time(jpeg: &Path, seconds: u64) -> Result<(), LibraryError> {
+        if format_of(jpeg) != "jpeg" {
+            return Err(LibraryError::NotAJpeg);
+        }
+        let capture_time = CaptureTime::new(seconds);
+        write_jpeg_field(
+            jpeg,
+            CaptureTime::KEY,
+            Value::from(capture_time.to_string()),
+        )
+    }
+
     pub fn set_label(jpeg: &Path, name: &str) -> Result<(), LibraryError> {
         if format_of(jpeg) != "jpeg" {
             return Err(LibraryError::NotAJpeg);
@@ -572,6 +586,7 @@ impl Library {
                 file.rights = observed.rights;
                 file.subject = observed.subject;
                 file.gps = observed.gps;
+                file.capture_time = observed.capture_time;
             } else {
                 self.next_file += 1;
                 self.files.insert(
@@ -597,6 +612,7 @@ impl Library {
                         rights: observed.rights,
                         subject: observed.subject,
                         gps: observed.gps,
+                        capture_time: observed.capture_time,
                     },
                 );
             }
@@ -663,6 +679,7 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
                 rights: fields.rights,
                 subject: fields.subject,
                 gps: fields.gps,
+                capture_time: fields.capture_time,
             });
         }
     }
@@ -774,6 +791,7 @@ struct JpegFields {
     rights: Option<String>,
     subject: Vec<String>,
     gps: Option<Gps>,
+    capture_time: Option<CaptureTime>,
 }
 
 fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
@@ -781,6 +799,9 @@ fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
         Ok(document) => {
             let gps = document
                 .gps()
+                .map_err(|err| io::Error::new(ErrorKind::InvalidData, err))?;
+            let capture_time = document
+                .capture_time()
                 .map_err(|err| io::Error::new(ErrorKind::InvalidData, err))?;
             Ok(JpegFields {
                 rating: document.rating,
@@ -793,6 +814,7 @@ fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
                 rights: document.rights,
                 subject: document.subject,
                 gps,
+                capture_time,
             })
         }
         Err(SidecarError::Io(err)) if err.kind() == ErrorKind::NotFound => {
