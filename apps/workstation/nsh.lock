@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "workstation-render",
+      "version": "0.1.0",
+      "path": "ext/workstation-render",
+      "module": "workstation-render"
+    }
+  ]
+}

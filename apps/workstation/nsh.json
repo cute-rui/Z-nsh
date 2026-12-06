@@ -2,5 +2,10 @@
   "name": "Imaging workstation",
   "id": "com.example.imagingworkstation",
   "version": "1.0.0",
-  "build": 1
+  "build": 1,
+  "dependencies": {
+    "workstation-render": {
+      "path": "ext/workstation-render"
+    }
+  }
 }

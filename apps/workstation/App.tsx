@@ -1,7 +1,11 @@
+import { ExposurePreview } from "workstation-render";
 import { Text, View, mount } from "nsh";
 import { Window } from "nsh/desktop";
 
+const preview = new ExposurePreview();
+
 function App() {
+  const channel = String(preview.channel());
   return (
     <Window id="main" title="Imaging workstation">
       <View class="flex-1 flex-row bg-background">
@@ -13,6 +17,7 @@ function App() {
         </View>
         <View class="w-72 border-l border-border p-3" role="region">
           <Text class="text-sm font-medium text-foreground">Edit</Text>
+          <Text class="text-sm text-foreground">{channel}</Text>
         </View>
       </View>
     </Window>
