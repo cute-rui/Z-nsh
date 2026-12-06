@@ -52,4 +52,5 @@ test("shows folders, grid, and edit", async () => {
   expect(app.texts()).toContain("frames 3");
   expect(app.texts()).toContain("frames 4");
   expect(app.texts()).toContain("frames 5");
+  expect(app.texts()).toContain("frames 6");
 });
