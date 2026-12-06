@@ -3,8 +3,8 @@ use std::fs;
 
 use nsh_core::prelude::*;
 use nx_camera::{
-    Aperture, CameraId, FocusMode, Iso, Objects, Pairing, PtpSession, Radio, SessionConfig,
-    ShutterSpeed, WhiteBalance, handoff,
+    Aperture, CameraId, FocusMode, Iso, Objects, Pairing, PtpSession, Radio, SelfTimer,
+    SessionConfig, ShutterSpeed, WhiteBalance, handoff,
 };
 use nx_contract::{NetworkConfig, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_core::UploadQueue;
@@ -16,6 +16,7 @@ const COMPENSATION_STOPS: f64 = 5.0;
 const ISO_STOP: u16 = 3200;
 const SHUTTER_DENOMINATOR: u16 = 125;
 const APERTURE_TENTHS: u16 = 28;
+const SELF_TIMER_SECONDS: u16 = 10;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 struct OpenCamera {
@@ -140,6 +141,20 @@ impl MockCamera {
             FocusMode::AfS => "AF-S".to_owned(),
             FocusMode::AfC => "AF-C".to_owned(),
             FocusMode::Mf => "MF".to_owned(),
+        })
+    }
+
+    /// Sets the self-timer and returns the stored delay.
+    pub fn set_self_timer(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        open.objects
+            .set_self_timer(SelfTimer::Seconds(SELF_TIMER_SECONDS))
+            .map_err(|err| err.to_string())?;
+        Ok(match open.objects.self_timer() {
+            SelfTimer::Off => "off".to_owned(),
+            SelfTimer::Seconds(seconds) => format!("{seconds}s"),
         })
     }
 
