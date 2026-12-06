@@ -3,8 +3,8 @@ use std::fs;
 
 use nsh_core::prelude::*;
 use nx_camera::{
-    Aperture, CameraId, FocusMode, Iso, Objects, Pairing, PtpSession, Radio, Recording, SelfTimer,
-    SessionConfig, ShutterSpeed, WhiteBalance, handoff,
+    Aperture, CameraId, FocusMode, Interval, Iso, Objects, Pairing, PtpSession, Radio, Recording,
+    SelfTimer, SessionConfig, ShutterSpeed, WhiteBalance, handoff,
 };
 use nx_contract::{NetworkConfig, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_core::UploadQueue;
@@ -23,6 +23,7 @@ const SELF_TIMER_SECONDS: u16 = 10;
 const FOCUS_POINT_X: u16 = 250;
 const FOCUS_POINT_Y: u16 = 750;
 const ELAPSED_SECONDS: u64 = 12;
+const INTERVAL_SECONDS: u32 = 2;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 struct OpenCamera {
@@ -210,6 +211,20 @@ impl MockCamera {
         Ok(match open.objects.self_timer() {
             SelfTimer::Off => "off".to_owned(),
             SelfTimer::Seconds(seconds) => format!("{seconds}s"),
+        })
+    }
+
+    /// Sets the interval and returns the stored spacing.
+    pub fn set_interval(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        open.objects
+            .set_interval(Interval::Seconds(INTERVAL_SECONDS))
+            .map_err(|err| err.to_string())?;
+        Ok(match open.objects.interval() {
+            Interval::Off => "off".to_owned(),
+            Interval::Seconds(seconds) => format!("every {seconds}s"),
         })
     }
 
