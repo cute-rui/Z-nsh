@@ -25,6 +25,12 @@ pub enum AlbumRule {
     RatingAtLeast(Rating),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AlbumKind {
+    Manual(Vec<FileId>),
+    Rule(AlbumRule),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Relation {
     pub a_id: FileId,
@@ -67,7 +73,7 @@ pub struct File {
 pub struct Album {
     pub id: AlbumId,
     pub name: String,
-    pub rule: AlbumRule,
+    pub kind: AlbumKind,
 }
 
 struct ObservedFolder {
@@ -122,6 +128,9 @@ pub enum LibraryError {
     Subject,
     NotAJpeg,
     Document,
+    NotInLibrary,
+    MissingAlbum,
+    NotManual,
     Io(io::Error),
     Sidecar(SidecarError),
 }
@@ -139,6 +148,9 @@ impl fmt::Display for LibraryError {
             LibraryError::Subject => f.write_str("subject is empty"),
             LibraryError::NotAJpeg => f.write_str("only a jpeg stores a sidecar"),
             LibraryError::Document => f.write_str("sidecar document cannot be updated"),
+            LibraryError::NotInLibrary => f.write_str("file is not in the library"),
+            LibraryError::MissingAlbum => f.write_str("album is missing"),
+            LibraryError::NotManual => f.write_str("album is not manual"),
             LibraryError::Io(err) => write!(f, "{err}"),
             LibraryError::Sidecar(err) => write!(f, "{err}"),
         }
@@ -159,7 +171,10 @@ impl std::error::Error for LibraryError {
             | LibraryError::Rights
             | LibraryError::Subject
             | LibraryError::NotAJpeg
-            | LibraryError::Document => None,
+            | LibraryError::Document
+            | LibraryError::NotInLibrary
+            | LibraryError::MissingAlbum
+            | LibraryError::NotManual => None,
         }
     }
 }
@@ -206,14 +221,38 @@ impl Library {
     }
 
     pub fn add_album(&mut self, name: &str, rule: AlbumRule) -> AlbumId {
+        self.push_album(name, AlbumKind::Rule(rule))
+    }
+
+    pub fn add_manual_album(&mut self, name: &str) -> AlbumId {
+        self.push_album(name, AlbumKind::Manual(Vec::new()))
+    }
+
+    fn push_album(&mut self, name: &str, kind: AlbumKind) -> AlbumId {
         self.next_album += 1;
         let id = AlbumId(self.next_album);
         self.albums.push(Album {
             id,
             name: name.to_owned(),
-            rule,
+            kind,
         });
         id
+    }
+
+    pub fn add_album_file(&mut self, id: AlbumId, path: &Path) -> Result<(), LibraryError> {
+        let file_id = self.file_id_at(path).ok_or(LibraryError::NotInLibrary)?;
+        let Some(album) = self.albums.iter_mut().find(|album| album.id == id) else {
+            return Err(LibraryError::MissingAlbum);
+        };
+        match &mut album.kind {
+            AlbumKind::Manual(ids) => {
+                if !ids.contains(&file_id) {
+                    ids.push(file_id);
+                }
+                Ok(())
+            }
+            AlbumKind::Rule(_) => Err(LibraryError::NotManual),
+        }
     }
 
     pub fn albums(&self) -> impl Iterator<Item = &Album> {
@@ -221,14 +260,23 @@ impl Library {
     }
 
     pub fn album_files(&self, id: AlbumId) -> impl Iterator<Item = &File> {
-        let rule = self
+        let kind = self
             .albums
             .iter()
             .find(|album| album.id == id)
-            .map(|album| album.rule);
-        self.files
-            .values()
-            .filter(move |file| rule.is_some_and(|rule| matches_rule(file, rule)))
+            .map(|album| album.kind.clone());
+        self.files.values().filter(move |file| match &kind {
+            Some(AlbumKind::Rule(rule)) => matches_rule(file, *rule),
+            Some(AlbumKind::Manual(ids)) => ids.contains(&file.id),
+            None => false,
+        })
+    }
+
+    fn file_id_at(&self, path: &Path) -> Option<FileId> {
+        let canonical = fs::canonicalize(path).ok()?;
+        let name = canonical.file_name()?.to_string_lossy().into_owned();
+        let folder = canonical.parent()?.to_path_buf();
+        self.files.get(&(folder, name)).map(|file| file.id)
     }
 
     pub fn set_rating(jpeg: &Path, stars: i64) -> Result<(), LibraryError> {
@@ -392,6 +440,12 @@ impl Library {
         }
         self.files.retain(|key, _| seen_files.contains(key));
         self.relations = pair_raw_jpeg(self.files.values());
+        let live: HashSet<FileId> = self.files.values().map(|file| file.id).collect();
+        for album in &mut self.albums {
+            if let AlbumKind::Manual(ids) = &mut album.kind {
+                ids.retain(|id| live.contains(id));
+            }
+        }
     }
 }
 

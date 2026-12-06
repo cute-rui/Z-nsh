@@ -1068,6 +1068,57 @@ fn rating_at_least_keeps_files_at_or_above_the_threshold() {
     assert_eq!(album_file_names(&library, "more"), ["five.jpg", "two.jpg"]);
 }
 
+#[test]
+fn manual_album_lists_both_added_jpegs() {
+    let scratch = Scratch::new();
+    let one = scratch.path.join("one.jpg");
+    let two = scratch.path.join("two.jpg");
+    fs::write(&one, b"one").unwrap();
+    fs::write(&two, b"two").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    let id = library.add_manual_album("roll");
+    library.add_album_file(id, &one).unwrap();
+    library.add_album_file(id, &two).unwrap();
+    assert_eq!(album_file_names(&library, "roll"), ["one.jpg", "two.jpg"]);
+    library.add_album_file(id, &one).unwrap();
+    assert_eq!(album_file_names(&library, "roll"), ["one.jpg", "two.jpg"]);
+}
+
+#[test]
+fn adding_an_unscanned_jpeg_leaves_the_manual_album_unchanged() {
+    let scratch = Scratch::new();
+    let one = scratch.path.join("one.jpg");
+    fs::write(&one, b"one").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    let id = library.add_manual_album("roll");
+    library.add_album_file(id, &one).unwrap();
+    let extra = scratch.path.join("extra.jpg");
+    fs::write(&extra, b"extra").unwrap();
+    let error = library.add_album_file(id, &extra).unwrap_err();
+    assert!(matches!(error, LibraryError::NotInLibrary));
+    assert_eq!(library.files().count(), 1);
+    assert_eq!(album_file_names(&library, "roll"), ["one.jpg"]);
+}
+
+#[test]
+fn rescan_drops_a_deleted_jpeg_from_the_manual_album() {
+    let scratch = Scratch::new();
+    let one = scratch.path.join("one.jpg");
+    let two = scratch.path.join("two.jpg");
+    fs::write(&one, b"one").unwrap();
+    fs::write(&two, b"two").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    let id = library.add_manual_album("roll");
+    library.add_album_file(id, &one).unwrap();
+    library.add_album_file(id, &two).unwrap();
+    fs::remove_file(&two).unwrap();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(album_file_names(&library, "roll"), ["one.jpg"]);
+}
+
 fn album_file_names(library: &Library, name: &str) -> Vec<String> {
     let album = library
         .albums()
