@@ -885,3 +885,31 @@ fn a_duplicate_upload_skips_the_reserve() {
     assert_eq!(queue.queued_bytes(), 100);
     assert_eq!(queue.body(stored.handle), Some(stored_body.as_slice()));
 }
+
+#[test]
+fn a_canceled_upload_can_be_stored_again() {
+    let mut queue = UploadQueue::default();
+    let meta = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 100,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let first_body = vec![b'a'; 100];
+    let stored = queue.put(&meta, &first_body);
+    assert!(stored.wrote);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+
+    queue.cancel(stored.handle);
+    assert_eq!(queue.body(stored.handle), None);
+    assert_eq!(queue.queued_bytes(), 0);
+
+    let second_body = vec![b'b'; 200];
+    let again = queue.put(&meta, &second_body);
+    assert!(again.wrote);
+    assert_ne!(again.handle, stored.handle);
+    assert_eq!(queue.queued_bytes(), 200);
+    assert_eq!(queue.body(again.handle), Some(second_body.as_slice()));
+    assert_eq!(queue.body(stored.handle), None);
+}
