@@ -3,7 +3,8 @@ use std::fs;
 
 use nsh_core::prelude::*;
 use nx_camera::{
-    Aperture, CameraId, FocusMode, Iso, Objects, Pairing, Radio, ShutterSpeed, WhiteBalance,
+    Aperture, CameraId, FocusMode, Iso, Objects, Pairing, Radio, SelfTimer, ShutterSpeed,
+    WhiteBalance,
 };
 use nx_contract::{NetworkConfig, Nxa, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_library::{Library, TaskState};
@@ -38,6 +39,7 @@ const FOCUS_POINT_Y: u16 = 750;
 const COMPENSATION_STOPS: f64 = 5.0;
 const FLASH_COMPENSATION_STOPS: f64 = 1.0;
 const ELAPSED_SECONDS: u64 = 12;
+const SELF_TIMER_SECONDS: u16 = 10;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 /// One rendered pixel for the workstation home.
@@ -586,6 +588,37 @@ impl StoredElapsed {
     }
 }
 
+/// The self-timer stored on the paired camera.
+#[class]
+pub struct StoredSelfTimer;
+
+#[class]
+impl StoredSelfTimer {
+    /// The home's self-timer.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, stores 10 seconds, and returns that stored self-timer as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        if let Err(err) = objects.set_self_timer(SelfTimer::Seconds(SELF_TIMER_SECONDS)) {
+            if format!("{err:?}") == "NotRecording" {
+                objects.start_recording().map_err(|err| err.to_string())?;
+                objects
+                    .set_self_timer(SelfTimer::Seconds(SELF_TIMER_SECONDS))
+                    .map_err(|err| err.to_string())?;
+            } else {
+                return Err(err.to_string());
+            }
+        }
+        Ok(match objects.self_timer() {
+            SelfTimer::Off => "off".to_owned(),
+            SelfTimer::Seconds(seconds) => format!("{seconds}s"),
+        })
+    }
+}
+
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -619,4 +652,5 @@ fn native(registry: &mut Registry) {
     registry.class::<StoredExposure>();
     registry.class::<StoredFlash>();
     registry.class::<StoredElapsed>();
+    registry.class::<StoredSelfTimer>();
 }
