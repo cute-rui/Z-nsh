@@ -1519,6 +1519,28 @@ fn grade_preview_log2_rgb_histogram_white_at_or_below_black_is_three_zero_arrays
 }
 
 #[test]
+fn grade_preview_log2_rgb_histogram_black_200_puts_one_in_bin_0() {
+    let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
+    let mut bins = [0; 256];
+    bins[0] = 1;
+    assert_eq!(
+        grade_preview_log2_rgb_histogram(
+            &image,
+            Exposure::new(1.0).unwrap(),
+            frame(1, 1),
+            0,
+            1000,
+            1000,
+            0,
+            0,
+            200,
+            255,
+        ),
+        (bins, bins, bins)
+    );
+}
+
+#[test]
 fn nxa_exposure_plus_one_previews_mid_gray_at_162() {
     let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
     let nxa = Nxa::from_json(r#"{"schema":1,"name":"grade","adjust":{"exposure":1}}"#).unwrap();
