@@ -14,12 +14,14 @@ function App() {
   const compensation = signal("");
   const iso = signal("");
   const shutterSpeed = signal("");
+  const aperture = signal("");
   const press = () => {
     if (camera() === "") {
       camera.set(link.pair());
       compensation.set(link.setCompensation());
       iso.set(link.setIso());
       shutterSpeed.set(link.setShutterSpeed());
+      aperture.set(link.setAperture());
       frames.set(link.burst());
       return;
     }
@@ -53,6 +55,9 @@ function App() {
             {iso() === "" ? null : <Text class="text-base text-foreground">{iso()}</Text>}
             {shutterSpeed() === "" ? null : (
               <Text class="text-base text-foreground">{shutterSpeed()}</Text>
+            )}
+            {aperture() === "" ? null : (
+              <Text class="text-base text-foreground">{aperture()}</Text>
             )}
             {frames() === "" ? null : <Text class="text-base text-foreground">{frames()}</Text>}
             {shot() === "" ? null : <Text class="text-base text-foreground">{shot()}</Text>}

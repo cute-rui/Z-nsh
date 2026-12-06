@@ -3,7 +3,8 @@ use std::fs;
 
 use nsh_core::prelude::*;
 use nx_camera::{
-    CameraId, Iso, Objects, Pairing, PtpSession, Radio, SessionConfig, ShutterSpeed, handoff,
+    Aperture, CameraId, Iso, Objects, Pairing, PtpSession, Radio, SessionConfig, ShutterSpeed,
+    handoff,
 };
 use nx_contract::{NetworkConfig, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_core::UploadQueue;
@@ -14,6 +15,7 @@ const SIDECAR_STARS: i64 = 4;
 const COMPENSATION_STOPS: f64 = 5.0;
 const ISO_STOP: u16 = 3200;
 const SHUTTER_DENOMINATOR: u16 = 125;
+const APERTURE_TENTHS: u16 = 28;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 struct OpenCamera {
@@ -83,6 +85,28 @@ impl MockCamera {
         Ok(match open.objects.shutter_speed() {
             ShutterSpeed::Auto => "Auto".to_owned(),
             ShutterSpeed::Reciprocal(denominator) => format!("1/{denominator}"),
+        })
+    }
+
+    /// Sets the aperture and returns the stored value.
+    pub fn set_aperture(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        open.objects
+            .set_aperture(Aperture::Stop(APERTURE_TENTHS))
+            .map_err(|err| err.to_string())?;
+        Ok(match open.objects.aperture() {
+            Aperture::Auto => "Auto".to_owned(),
+            Aperture::Stop(tenths) => {
+                let whole = tenths / 10;
+                let tenth = tenths % 10;
+                if tenth == 0 {
+                    whole.to_string()
+                } else {
+                    format!("{whole}.{tenth}")
+                }
+            }
         })
     }
 
