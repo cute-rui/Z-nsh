@@ -123,6 +123,16 @@ impl MockCamera {
         })
     }
 
+    pub fn shutter_speed(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_ref() else {
+            return Err("no camera is paired".to_owned());
+        };
+        Ok(match open.objects.shutter_speed() {
+            ShutterSpeed::Auto => "Auto".to_owned(),
+            ShutterSpeed::Reciprocal(denominator) => format!("1/{denominator}"),
+        })
+    }
+
     /// Sets the aperture and returns the stored value.
     pub fn set_aperture(&mut self) -> Result<String, String> {
         let Some(open) = self.open.as_mut() else {
