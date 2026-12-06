@@ -17,6 +17,7 @@ const taskBytes = task.bytes();
 const taskRetries = task.retries();
 const taskElapsed = task.elapsed();
 const taskError = task.error();
+const taskLine = task.line();
 
 function App() {
   const channel = String(preview.channel());
@@ -46,6 +47,7 @@ function App() {
           <Text class="text-sm text-foreground">{taskRetries}</Text>
           <Text class="text-sm text-foreground">{taskElapsed}</Text>
           <Text class="text-sm text-foreground">{taskError}</Text>
+          <Text class="text-sm text-foreground">{taskLine}</Text>
         </View>
       </View>
     </Window>
