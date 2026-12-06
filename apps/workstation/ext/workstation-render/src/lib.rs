@@ -33,6 +33,8 @@ const SHUTTER_DENOMINATOR: u16 = 125;
 const ISO_STOP: u16 = 3200;
 const FINE_TUNE_AMBER: i8 = 3;
 const FINE_TUNE_GREEN: i8 = -2;
+const FOCUS_POINT_X: u16 = 250;
+const FOCUS_POINT_Y: u16 = 750;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 /// One rendered pixel for the workstation home.
@@ -495,6 +497,28 @@ impl StoredFineTune {
     }
 }
 
+/// The focus point stored on the paired camera.
+#[class]
+pub struct StoredFocusPoint;
+
+#[class]
+impl StoredFocusPoint {
+    /// The home's focus point.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, stores x 250 and y 750, and returns that stored point as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        objects
+            .set_focus_point(FOCUS_POINT_X, FOCUS_POINT_Y)
+            .map_err(|err| err.to_string())?;
+        let point = objects.focus_point();
+        Ok(format!("{},{}", point.x, point.y))
+    }
+}
+
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -524,4 +548,5 @@ fn native(registry: &mut Registry) {
     registry.class::<StoredFocusMode>();
     registry.class::<StoredIso>();
     registry.class::<StoredFineTune>();
+    registry.class::<StoredFocusPoint>();
 }
