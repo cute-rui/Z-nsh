@@ -73,6 +73,16 @@ impl MockCamera {
         })
     }
 
+    pub fn recording(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_ref() else {
+            return Err("no camera is paired".to_owned());
+        };
+        Ok(match open.objects.recording() {
+            Recording::Recording => "recording".to_owned(),
+            Recording::Stopped => String::new(),
+        })
+    }
+
     /// Sets the elapsed seconds and returns the stored count.
     pub fn set_elapsed_seconds(&mut self) -> Result<String, String> {
         let Some(open) = self.open.as_mut() else {
