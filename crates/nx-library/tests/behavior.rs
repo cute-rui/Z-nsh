@@ -891,6 +891,64 @@ fn empty_headline_does_not_replace_the_sidecar() {
     assert_eq!(exposure_stops(&file.adjust), Some(1.0));
 }
 
+#[test]
+fn jpeg_rights_comes_back_on_the_next_scan() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    Library::set_headline(&jpeg, "vows at dusk").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    let id = named(&library, "photo.jpg").id;
+    assert!(named(&library, "photo.jpg").rights.is_none());
+    assert_eq!(
+        named(&library, "photo.jpg").headline.as_deref(),
+        Some("vows at dusk")
+    );
+
+    Library::set_rights(&jpeg, "studio 2026").unwrap();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.files().count(), 1);
+    assert_eq!(named(&library, "photo.jpg").id, id);
+    let file = named(&library, "photo.jpg");
+    assert_eq!(file.rights.as_deref(), Some("studio 2026"));
+    assert_eq!(file.headline.as_deref(), Some("vows at dusk"));
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg", "photo.nxs"]);
+
+    let document = read_sidecar(&scratch.path.join("photo.nxs")).unwrap();
+    assert_eq!(document.rights.as_deref(), Some("studio 2026"));
+    assert_eq!(document.headline.as_deref(), Some("vows at dusk"));
+}
+
+#[test]
+fn empty_rights_does_not_replace_the_sidecar() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    let error = Library::set_rights(&jpeg, "").unwrap_err();
+    assert!(matches!(error, LibraryError::Rights));
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg"]);
+
+    let sidecar = scratch.path.join("photo.nxs");
+    write_sidecar(
+        &sidecar,
+        br#"{"schema":1,"editor":"Native Shell/1.0","headline":"kept","rights":"studio"}"#,
+    )
+    .unwrap();
+    let before = fs::read(&sidecar).unwrap();
+    let error = Library::set_rights(&jpeg, "").unwrap_err();
+    assert!(matches!(error, LibraryError::Rights));
+    assert_eq!(fs::read(&sidecar).unwrap(), before);
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg", "photo.nxs"]);
+
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.files().count(), 1);
+    let file = named(&library, "photo.jpg");
+    assert_eq!(file.rights.as_deref(), Some("studio"));
+    assert_eq!(file.headline.as_deref(), Some("kept"));
+}
+
 fn exposure_stops(adjust: &Option<Adjust>) -> Option<f64> {
     adjust
         .as_ref()
