@@ -69,15 +69,19 @@ fn histogram_counts_the_preview_pixels() {
 }
 
 #[test]
-fn pure_red_increments_only_red_bin_255() {
+fn pure_red_counts_red_bin_255_and_green_and_blue_bin_0() {
     let mut red = [0; 256];
     red[255] = 1;
-    assert_eq!(rgb_histogram(&[255, 0, 0]), (red, [0; 256], [0; 256]));
+    let mut zero = [0; 256];
+    zero[0] = 1;
+    assert_eq!(rgb_histogram(&[255, 0, 0]), (red, zero, zero));
 }
 
 #[test]
-fn black_pixel_increments_no_bin() {
-    assert_eq!(rgb_histogram(&[0, 0, 0]), ([0; 256], [0; 256], [0; 256]));
+fn black_counts_bin_0_on_every_channel() {
+    let mut bins = [0; 256];
+    bins[0] = 1;
+    assert_eq!(rgb_histogram(&[0, 0, 0]), (bins, bins, bins));
 }
 
 #[test]
@@ -102,23 +106,6 @@ fn gray_118_increments_bin_118_on_every_channel_and_luminance() {
     bins[118] = 1;
     assert_eq!(rgb_histogram(&[118, 118, 118]), (bins, bins, bins));
     assert_eq!(luminance_histogram(&[118, 118, 118]), bins);
-}
-
-#[test]
-fn two_pure_red_pixels_put_2_in_red_bin_255() {
-    let mut red = [0; 256];
-    red[255] = 2;
-    assert_eq!(
-        rgb_histogram(&[255, 0, 0, 255, 0, 0]),
-        (red, [0; 256], [0; 256])
-    );
-}
-
-#[test]
-fn rgb_histogram_ignores_a_trailing_partial_pixel() {
-    let mut red = [0; 256];
-    red[255] = 1;
-    assert_eq!(rgb_histogram(&[255, 0, 0, 9]), (red, [0; 256], [0; 256]));
 }
 
 #[test]

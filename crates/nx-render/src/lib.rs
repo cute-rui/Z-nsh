@@ -325,23 +325,17 @@ pub fn luminance_histogram(rgb: &[u8]) -> [u32; 256] {
 
 /// 256-bin red, green, and blue counts of row-major 8-bit sRGB.
 ///
-/// Returns `(red, green, blue)`. A non-zero code `v` increments that channel's
-/// bin `v`. Pixel `(255, 0, 0)` increments only red bin 255.
+/// Returns `(red, green, blue)`. Pixel `(r, g, b)` increments red bin `r`,
+/// green bin `g`, and blue bin `b`, including code 0.
 /// An empty buffer is three arrays of 256 zeros.
 pub fn rgb_histogram(rgb: &[u8]) -> ([u32; 256], [u32; 256], [u32; 256]) {
     let mut red = [0u32; 256];
     let mut green = [0u32; 256];
     let mut blue = [0u32; 256];
     for pixel in rgb.chunks_exact(3) {
-        if pixel[0] != 0 {
-            red[usize::from(pixel[0])] += 1;
-        }
-        if pixel[1] != 0 {
-            green[usize::from(pixel[1])] += 1;
-        }
-        if pixel[2] != 0 {
-            blue[usize::from(pixel[2])] += 1;
-        }
+        red[usize::from(pixel[0])] += 1;
+        green[usize::from(pixel[1])] += 1;
+        blue[usize::from(pixel[2])] += 1;
     }
     (red, green, blue)
 }
