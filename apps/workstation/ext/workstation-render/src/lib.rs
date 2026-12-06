@@ -3,7 +3,7 @@ use std::fs;
 
 use nsh_core::prelude::*;
 use nx_camera::{
-    Aperture, CameraId, FocusMode, Objects, Pairing, Radio, ShutterSpeed, WhiteBalance,
+    Aperture, CameraId, FocusMode, Iso, Objects, Pairing, Radio, ShutterSpeed, WhiteBalance,
 };
 use nx_contract::{NetworkConfig, Nxa, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_library::{Library, TaskState};
@@ -30,6 +30,7 @@ const TASK_ELAPSED_MS: u64 = 1500;
 const TASK_ERROR: &str = "NETWORK";
 const APERTURE_TENTHS: u16 = 28;
 const SHUTTER_DENOMINATOR: u16 = 125;
+const ISO_STOP: u16 = 3200;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 /// One rendered pixel for the workstation home.
@@ -446,6 +447,30 @@ impl StoredFocusMode {
     }
 }
 
+/// The ISO stored on the paired camera.
+#[class]
+pub struct StoredIso;
+
+#[class]
+impl StoredIso {
+    /// The home's ISO.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, stores ISO 3200, and returns that stored stop as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        objects
+            .set_iso(Iso::Stop(ISO_STOP))
+            .map_err(|err| err.to_string())?;
+        Ok(match objects.iso() {
+            Iso::Auto => "Auto".to_owned(),
+            Iso::Stop(stop) => stop.to_string(),
+        })
+    }
+}
+
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -473,4 +498,5 @@ fn native(registry: &mut Registry) {
     registry.class::<StoredAperture>();
     registry.class::<StoredWhiteBalance>();
     registry.class::<StoredFocusMode>();
+    registry.class::<StoredIso>();
 }
