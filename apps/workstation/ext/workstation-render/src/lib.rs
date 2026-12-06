@@ -2,7 +2,7 @@ use std::env;
 use std::fs;
 
 use nsh_core::prelude::*;
-use nx_camera::{Aperture, CameraId, Objects, Pairing, Radio, ShutterSpeed};
+use nx_camera::{Aperture, CameraId, Objects, Pairing, Radio, ShutterSpeed, WhiteBalance};
 use nx_contract::{NetworkConfig, Nxa, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_library::{Library, TaskState};
 use nx_render::{Image, OutputSize, render_nxa};
@@ -214,6 +214,34 @@ impl StoredAperture {
     }
 }
 
+/// The white balance stored on the paired camera.
+#[class]
+pub struct StoredWhiteBalance;
+
+#[class]
+impl StoredWhiteBalance {
+    /// The home's white balance.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, stores Daylight, and returns that stored mode as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        objects
+            .set_white_balance(WhiteBalance::Daylight)
+            .map_err(|err| err.to_string())?;
+        Ok(match objects.white_balance() {
+            WhiteBalance::Auto => "Auto".to_owned(),
+            WhiteBalance::Daylight => "Daylight".to_owned(),
+            WhiteBalance::Cloudy => "Cloudy".to_owned(),
+            WhiteBalance::Tungsten => "Tungsten".to_owned(),
+            WhiteBalance::Fluorescent => "Fluorescent".to_owned(),
+            WhiteBalance::Custom(kelvin) => kelvin.to_string(),
+        })
+    }
+}
+
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -240,4 +268,5 @@ fn native(registry: &mut Registry) {
     registry.class::<TaskError>();
     registry.class::<StoredShutter>();
     registry.class::<StoredAperture>();
+    registry.class::<StoredWhiteBalance>();
 }
