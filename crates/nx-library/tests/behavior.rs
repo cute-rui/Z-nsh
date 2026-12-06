@@ -949,6 +949,103 @@ fn empty_rights_does_not_replace_the_sidecar() {
     assert_eq!(file.headline.as_deref(), Some("kept"));
 }
 
+#[test]
+fn jpeg_subject_comes_back_on_the_next_scan() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    Library::set_rights(&jpeg, "studio 2026").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    let id = named(&library, "photo.jpg").id;
+    assert!(named(&library, "photo.jpg").subject.is_empty());
+    assert_eq!(
+        named(&library, "photo.jpg").rights.as_deref(),
+        Some("studio 2026")
+    );
+
+    Library::set_subject(&jpeg, &["bride", "hall"]).unwrap();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.files().count(), 1);
+    assert_eq!(named(&library, "photo.jpg").id, id);
+    let file = named(&library, "photo.jpg");
+    assert_eq!(file.subject, ["bride", "hall"]);
+    assert_eq!(file.rights.as_deref(), Some("studio 2026"));
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg", "photo.nxs"]);
+
+    let document = read_sidecar(&scratch.path.join("photo.nxs")).unwrap();
+    assert_eq!(document.subject, ["bride", "hall"]);
+    assert_eq!(document.rights.as_deref(), Some("studio 2026"));
+}
+
+#[test]
+fn empty_subject_does_not_replace_the_sidecar() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    let error = Library::set_subject(&jpeg, &[]).unwrap_err();
+    assert!(matches!(error, LibraryError::Subject));
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg"]);
+
+    let sidecar = scratch.path.join("photo.nxs");
+    write_sidecar(
+        &sidecar,
+        br#"{"schema":1,"editor":"Native Shell/1.0","rights":"studio","subject":["kept"]}"#,
+    )
+    .unwrap();
+    let before = fs::read(&sidecar).unwrap();
+    let error = Library::set_subject(&jpeg, &[]).unwrap_err();
+    assert!(matches!(error, LibraryError::Subject));
+    assert_eq!(fs::read(&sidecar).unwrap(), before);
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg", "photo.nxs"]);
+
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.files().count(), 1);
+    let file = named(&library, "photo.jpg");
+    assert_eq!(file.subject, ["kept"]);
+    assert_eq!(file.rights.as_deref(), Some("studio"));
+}
+
+#[test]
+fn blank_keyword_does_not_replace_the_sidecar() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    let error = Library::set_subject(&jpeg, &["bride", ""]).unwrap_err();
+    assert!(matches!(error, LibraryError::Subject));
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg"]);
+
+    let sidecar = scratch.path.join("photo.nxs");
+    write_sidecar(
+        &sidecar,
+        br#"{"schema":1,"editor":"Native Shell/1.0","rights":"studio","subject":["kept","hall"]}"#,
+    )
+    .unwrap();
+    let before = fs::read(&sidecar).unwrap();
+    let error = Library::set_subject(&jpeg, &["bride", ""]).unwrap_err();
+    assert!(matches!(error, LibraryError::Subject));
+    assert_eq!(fs::read(&sidecar).unwrap(), before);
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg", "photo.nxs"]);
+
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.files().count(), 1);
+    let file = named(&library, "photo.jpg");
+    assert_eq!(file.subject, ["kept", "hall"]);
+    assert_eq!(file.rights.as_deref(), Some("studio"));
+}
+
+#[test]
+fn subject_on_a_nef_writes_nothing() {
+    let scratch = Scratch::new();
+    let raw = scratch.path.join("photo.nef");
+    fs::write(&raw, b"nef").unwrap();
+    let error = Library::set_subject(&raw, &["bride"]).unwrap_err();
+    assert!(matches!(error, LibraryError::NotAJpeg));
+    assert_eq!(entry_names(&scratch.path), ["photo.nef"]);
+}
+
 fn exposure_stops(adjust: &Option<Adjust>) -> Option<f64> {
     adjust
         .as_ref()

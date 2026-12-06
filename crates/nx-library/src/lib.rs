@@ -52,6 +52,7 @@ pub struct File {
     pub adjust: Option<Adjust>,
     pub headline: Option<String>,
     pub rights: Option<String>,
+    pub subject: Vec<String>,
 }
 
 struct ObservedFolder {
@@ -75,6 +76,7 @@ struct ObservedFile {
     adjust: Option<Adjust>,
     headline: Option<String>,
     rights: Option<String>,
+    subject: Vec<String>,
 }
 
 struct Snapshot {
@@ -102,6 +104,7 @@ pub enum LibraryError {
     Adjust,
     Headline,
     Rights,
+    Subject,
     NotAJpeg,
     Document,
     Io(io::Error),
@@ -118,6 +121,7 @@ impl fmt::Display for LibraryError {
             LibraryError::Adjust => f.write_str("adjust is not valid"),
             LibraryError::Headline => f.write_str("headline is empty"),
             LibraryError::Rights => f.write_str("rights is empty"),
+            LibraryError::Subject => f.write_str("subject is empty"),
             LibraryError::NotAJpeg => f.write_str("only a jpeg stores a sidecar"),
             LibraryError::Document => f.write_str("sidecar document cannot be updated"),
             LibraryError::Io(err) => write!(f, "{err}"),
@@ -138,6 +142,7 @@ impl std::error::Error for LibraryError {
             | LibraryError::Adjust
             | LibraryError::Headline
             | LibraryError::Rights
+            | LibraryError::Subject
             | LibraryError::NotAJpeg
             | LibraryError::Document => None,
         }
@@ -252,6 +257,16 @@ impl Library {
         write_jpeg_field(jpeg, "rights", Value::from(text))
     }
 
+    pub fn set_subject(jpeg: &Path, keywords: &[&str]) -> Result<(), LibraryError> {
+        if format_of(jpeg) != "jpeg" {
+            return Err(LibraryError::NotAJpeg);
+        }
+        if keywords.is_empty() || keywords.iter().any(|keyword| keyword.is_empty()) {
+            return Err(LibraryError::Subject);
+        }
+        write_jpeg_field(jpeg, "subject", Value::from(keywords.to_vec()))
+    }
+
     fn reconcile(&mut self, snapshot: Snapshot) {
         let mut seen_folders = HashSet::with_capacity(snapshot.folders.len());
         for observed in &snapshot.folders {
@@ -301,6 +316,7 @@ impl Library {
                 file.adjust = observed.adjust;
                 file.headline = observed.headline;
                 file.rights = observed.rights;
+                file.subject = observed.subject;
             } else {
                 self.next_file += 1;
                 self.files.insert(
@@ -324,6 +340,7 @@ impl Library {
                         adjust: observed.adjust,
                         headline: observed.headline,
                         rights: observed.rights,
+                        subject: observed.subject,
                     },
                 );
             }
@@ -382,6 +399,7 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
                 adjust: fields.adjust,
                 headline: fields.headline,
                 rights: fields.rights,
+                subject: fields.subject,
             });
         }
     }
@@ -477,6 +495,7 @@ struct JpegFields {
     adjust: Option<Adjust>,
     headline: Option<String>,
     rights: Option<String>,
+    subject: Vec<String>,
 }
 
 fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
@@ -490,6 +509,7 @@ fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
             adjust: document.adjust,
             headline: document.headline,
             rights: document.rights,
+            subject: document.subject,
         }),
         Err(SidecarError::Io(err)) if err.kind() == ErrorKind::NotFound => {
             Ok(JpegFields::default())
