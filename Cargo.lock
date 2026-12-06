@@ -99,6 +99,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "nx-library"
+version = "0.1.0"
+
+[[package]]
 name = "nx-render"
 version = "0.1.0"
 dependencies = [
