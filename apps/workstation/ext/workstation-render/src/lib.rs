@@ -3,12 +3,13 @@ use std::fs;
 
 use nsh_core::prelude::*;
 use nx_contract::Nxa;
-use nx_library::Library;
+use nx_library::{Library, TaskState};
 use nx_render::{Image, OutputSize, render_nxa};
 
 const MID_GRAY: u8 = 118;
 const SIDECAR_STARS: i64 = 4;
 const TASK_PROGRESS: u8 = 40;
+const TASK_ERROR: &str = "NETWORK";
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 /// One rendered pixel for the workstation home.
@@ -133,10 +134,40 @@ impl TaskProgress {
     }
 }
 
+/// The error code of one failed library task.
+#[class]
+pub struct TaskError;
+
+#[class]
+impl TaskError {
+    /// The home's failed task.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Enqueues a task, fails it, and returns the stored error code as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut library = Library::new();
+        let id = library.enqueue_task("export");
+        library
+            .fail_task(id, TASK_ERROR)
+            .map_err(|err| err.to_string())?;
+        let task = library
+            .tasks()
+            .find(|task| task.id == id)
+            .expect("enqueued task");
+        match &task.state {
+            TaskState::Failed { error_code } => Ok(error_code.clone()),
+            TaskState::Queued => Err("task is still queued".to_owned()),
+        }
+    }
+}
+
 #[native_module("workstation-render")]
 fn native(registry: &mut Registry) {
     registry.class::<ExposurePreview>();
     registry.class::<ScannedRating>();
     registry.class::<ManualAlbum>();
     registry.class::<TaskProgress>();
+    registry.class::<TaskError>();
 }
