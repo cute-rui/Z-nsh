@@ -1,0 +1,230 @@
+use std::collections::HashSet;
+
+use nx_camera::{
+    Advertisement, CameraId, Discovery, LinkFailure, PairError, Paired, Pairing, PairingStore,
+    PtpSession, Radio, SessionConfig, RECONNECT_LIMIT,
+};
+use nx_contract::{
+    ConfigCharacteristic, NetworkConfig, BLE_CONFIG_BASE, BLE_DEVICE_INFO, DEFAULT_PTP_PORT,
+    PASSPHRASE_OCTETS, SSID_OCTETS,
+};
+
+fn id(raw: &str) -> CameraId {
+    CameraId::new(raw).expect("camera id")
+}
+
+fn config(ssid: u8, pass: u8, mode: u8) -> NetworkConfig {
+    NetworkConfig {
+        ssid: [ssid; SSID_OCTETS],
+        passphrase: [pass; PASSPHRASE_OCTETS],
+        mode,
+    }
+}
+
+fn sight(name: &str, model: &str, firmware: &str, service: u16) -> Advertisement {
+    Advertisement {
+        id: id(name),
+        model: model.to_owned(),
+        firmware: firmware.to_owned(),
+        service,
+    }
+}
+
+fn finish_pairing(name: &str, network: &NetworkConfig) -> Paired {
+    let mut pairing = Pairing::start(id(name));
+    pairing.auth(&Radio::ready()).expect("auth");
+    pairing
+        .network(network, &network.passphrase)
+        .expect("network");
+    pairing.confirm().expect("confirm")
+}
+
+#[test]
+fn discover_collapses_two_advertisements_of_one_camera() {
+    let mut discovery = Discovery::default();
+    let ads = [
+        sight("cam-1", "Z 9", "1.00", BLE_CONFIG_BASE),
+        sight("cam-1", "Z 9", "1.01", BLE_CONFIG_BASE),
+        sight("cam-2", "Z 8", "3.00", BLE_CONFIG_BASE),
+        sight("cam-3", "Z 7", "1.00", BLE_DEVICE_INFO),
+    ];
+    discovery.scan(&Radio::ready(), &ads).expect("scan");
+    assert_eq!(discovery.len(), 2);
+    let first = discovery.get(&id("cam-1")).expect("cam-1");
+    assert_eq!(first.model, "Z 9");
+    assert_eq!(first.firmware, "1.01");
+    assert!(discovery.get(&id("cam-2")).is_some());
+    assert!(discovery.get(&id("cam-3")).is_none());
+}
+
+#[test]
+fn empty_camera_id_is_rejected() {
+    assert!(CameraId::new("").is_none());
+    assert_eq!(CameraId::new("cam-1").expect("id").as_str(), "cam-1");
+}
+
+#[test]
+fn pairing_walks_auth_network_and_confirm() {
+    let secret = config(8, 3, 1);
+    let mut pairing = Pairing::start(id("cam"));
+    assert_eq!(pairing.characteristic(), Some(ConfigCharacteristic::Auth));
+    pairing.auth(&Radio::ready()).expect("auth");
+    pairing.auth(&Radio::ready()).expect("auth again");
+    assert_eq!(
+        pairing.characteristic(),
+        Some(ConfigCharacteristic::Network)
+    );
+    pairing
+        .network(&secret, &secret.passphrase)
+        .expect("network");
+    assert_eq!(
+        pairing.characteristic(),
+        Some(ConfigCharacteristic::Confirm)
+    );
+    let paired = pairing.confirm().expect("confirm");
+    let again = pairing.confirm().expect("confirm again");
+    assert_eq!(pairing.characteristic(), None);
+    assert_eq!(paired.id().as_str(), "cam");
+    assert_eq!(paired.network().ssid, secret.ssid);
+    assert_eq!(paired.network().passphrase, secret.passphrase);
+    assert_eq!(again.network().passphrase, secret.passphrase);
+    assert_eq!(paired.network().mode, 1);
+}
+
+#[test]
+fn a_bad_passphrase_fails_and_a_later_attempt_succeeds() {
+    let good = config(1, 2, 1);
+    let bad = config(1, 9, 1);
+    let mut pairing = Pairing::start(id("cam"));
+    pairing.auth(&Radio::ready()).expect("auth");
+    assert_eq!(
+        pairing.network(&bad, &good.passphrase),
+        Err(PairError::Link(LinkFailure::BadPassword))
+    );
+    assert_eq!(
+        pairing.characteristic(),
+        Some(ConfigCharacteristic::Network)
+    );
+    pairing.network(&good, &good.passphrase).expect("retry");
+    let paired = pairing.confirm().expect("confirm");
+    assert_eq!(paired.network().passphrase, good.passphrase);
+    assert_eq!(paired.network().ssid, good.ssid);
+    assert_eq!(paired.network().mode, good.mode);
+}
+
+#[test]
+fn six_link_failures_are_distinct() {
+    let mut seen = HashSet::new();
+
+    let mut discovery = Discovery::default();
+    let advertised = [sight("cam", "Z 9", "1.00", BLE_CONFIG_BASE)];
+    let bluetooth_off = Radio {
+        bluetooth_on: false,
+        ..Radio::ready()
+    };
+    let failure = discovery
+        .scan(&bluetooth_off, &advertised)
+        .expect_err("bluetooth");
+    assert_eq!(failure, LinkFailure::BluetoothOff);
+    assert!(discovery.is_empty());
+    seen.insert(failure);
+
+    let mut discovery = Discovery::default();
+    let location_off = Radio {
+        location_on: false,
+        ..Radio::ready()
+    };
+    let failure = discovery
+        .scan(&location_off, &advertised)
+        .expect_err("location");
+    assert_eq!(failure, LinkFailure::LocationOff);
+    assert!(discovery.is_empty());
+    seen.insert(failure);
+
+    let wifi_denied = Radio {
+        wifi_permitted: false,
+        ..Radio::ready()
+    };
+    let failure = PtpSession::open(SessionConfig::default(), &wifi_denied).expect_err("wifi");
+    assert_eq!(failure, LinkFailure::WifiDenied);
+    seen.insert(failure);
+
+    let mut pairing = Pairing::start(id("busy"));
+    let busy = Radio {
+        camera_busy: true,
+        ..Radio::ready()
+    };
+    let failure = pairing.auth(&busy).expect_err("busy");
+    assert_eq!(failure, PairError::Link(LinkFailure::CameraBusy));
+    assert_eq!(pairing.characteristic(), Some(ConfigCharacteristic::Auth));
+    seen.insert(LinkFailure::CameraBusy);
+
+    let mut pairing = Pairing::start(id("password"));
+    pairing.auth(&Radio::ready()).expect("auth");
+    let failure = pairing
+        .network(&config(1, 9, 1), &config(1, 2, 1).passphrase)
+        .expect_err("password");
+    assert_eq!(failure, PairError::Link(LinkFailure::BadPassword));
+    seen.insert(LinkFailure::BadPassword);
+
+    let mut pairing = Pairing::start(id("timeout"));
+    let timed_out = Radio {
+        timed_out: true,
+        ..Radio::ready()
+    };
+    let failure = pairing.auth(&timed_out).expect_err("timeout");
+    assert_eq!(failure, PairError::Link(LinkFailure::Timeout));
+    assert_eq!(pairing.characteristic(), Some(ConfigCharacteristic::Auth));
+    seen.insert(LinkFailure::Timeout);
+
+    assert_eq!(seen.len(), 6);
+}
+
+#[test]
+fn session_port_comes_from_config() {
+    let session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("default");
+    assert_eq!(session.port(), DEFAULT_PTP_PORT);
+    assert_eq!(session.port(), 15740);
+    let session = PtpSession::open(SessionConfig { port: 4400 }, &Radio::ready()).expect("custom");
+    assert_eq!(session.port(), 4400);
+}
+
+#[test]
+fn reconnect_stops_at_five_after_the_link_drops() {
+    assert_eq!(RECONNECT_LIMIT, 5);
+    let mut session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("open");
+    assert!(session.is_up());
+    session.reconnect().expect("still up");
+    assert_eq!(session.attempts(), 0);
+    session.drop_link();
+    assert!(!session.is_up());
+    for expected in 1..=5 {
+        assert_eq!(session.reconnect(), Err(LinkFailure::Timeout));
+        assert_eq!(session.attempts(), expected);
+    }
+    assert_eq!(session.reconnect(), Err(LinkFailure::Timeout));
+    assert_eq!(session.attempts(), 5);
+    assert!(!session.is_up());
+}
+
+#[test]
+fn deleting_a_pairing_removes_the_passphrase() {
+    let keep = config(4, 5, 1);
+    let dropped = config(6, 7, 2);
+    let mut store = PairingStore::default();
+    store.save(&finish_pairing("keep", &keep));
+    store.save(&finish_pairing("drop", &dropped));
+    assert!(store
+        .records()
+        .any(|(_, network)| network.passphrase == dropped.passphrase));
+    store.delete(&id("drop"));
+    store.delete(&id("drop"));
+    assert!(store.get(&id("drop")).is_none());
+    let left: Vec<_> = store
+        .records()
+        .map(|(_, network)| network.passphrase)
+        .collect();
+    assert!(!left.contains(&dropped.passphrase));
+    assert!(left.contains(&keep.passphrase));
+    assert!(store.get(&id("keep")).is_some());
+}
