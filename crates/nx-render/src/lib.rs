@@ -1,6 +1,6 @@
 use std::f64::consts::FRAC_1_SQRT_2;
 
-use nx_contract::{ColorProfile, Exposure, Nxa};
+use nx_contract::{ColorProfile, Exposure, Nxa, LUT_SIZE};
 
 /// Row-major 2x2 mix of encoded chroma `(q1, q2)`.
 ///
@@ -83,6 +83,94 @@ impl ToneTable {
     }
 }
 
+/// 65x65x65 sRGB-16 lattice. Point `(r, g, b)` is index `(r * 65 + g) * 65 + b`.
+#[derive(Debug)]
+pub struct ProfileLut {
+    samples: Vec<[u16; 3]>,
+}
+
+impl ProfileLut {
+    /// Returns `None` when `size` is not 65 or `samples` is not `size` cubed.
+    pub fn new(size: u32, samples: Vec<[u16; 3]>) -> Option<Self> {
+        if size != LUT_SIZE {
+            return None;
+        }
+        let points = (LUT_SIZE as usize).pow(3);
+        if samples.len() != points {
+            return None;
+        }
+        Some(Self { samples })
+    }
+
+    /// Comma-separated sRGB-16 codes, the `lut3d.data` text.
+    pub fn data(samples: &[[u16; 3]]) -> String {
+        let mut parts = Vec::with_capacity(samples.len() * 3);
+        for sample in samples {
+            parts.push(sample[0].to_string());
+            parts.push(sample[1].to_string());
+            parts.push(sample[2].to_string());
+        }
+        parts.join(",")
+    }
+
+    fn from_data(text: &str) -> Option<Self> {
+        Self::new(LUT_SIZE, parse_triples(text)?)
+    }
+
+    fn sample(&self, rgb: [u8; 3]) -> [u8; 3] {
+        let axis = |channel: u8| -> (usize, usize, f64) {
+            let last = (LUT_SIZE - 1) as f64;
+            let t = (f64::from(channel) * last / 255.0).clamp(0.0, last);
+            let mut index = t.floor() as usize;
+            let mut fraction = t - index as f64;
+            if index >= LUT_SIZE as usize - 1 {
+                index = LUT_SIZE as usize - 2;
+                fraction = 1.0;
+            }
+            (index, index + 1, fraction)
+        };
+        let (r0, r1, rf) = axis(rgb[0]);
+        let (g0, g1, gf) = axis(rgb[1]);
+        let (b0, b1, bf) = axis(rgb[2]);
+        let n = LUT_SIZE as usize;
+        let mut out = [0u8; 3];
+        for channel in 0..3 {
+            let mut acc = 0.0;
+            for (ri, rw) in [(r0, 1.0 - rf), (r1, rf)] {
+                for (gi, gw) in [(g0, 1.0 - gf), (g1, gf)] {
+                    for (bi, bw) in [(b0, 1.0 - bf), (b1, bf)] {
+                        let code = self.samples[(ri * n + gi) * n + bi][channel];
+                        acc += f64::from(code) * rw * gw * bw;
+                    }
+                }
+            }
+            out[channel] = round_code(acc / 65535.0 * 255.0);
+        }
+        out
+    }
+}
+
+fn parse_triples(text: &str) -> Option<Vec<[u16; 3]>> {
+    if text.is_empty() {
+        return None;
+    }
+    let mut samples = Vec::new();
+    let mut channel = 0;
+    let mut pixel = [0u16; 3];
+    for part in text.split(',') {
+        pixel[channel] = part.parse().ok()?;
+        channel += 1;
+        if channel == 3 {
+            samples.push(pixel);
+            channel = 0;
+        }
+    }
+    if channel != 0 {
+        return None;
+    }
+    Some(samples)
+}
+
 /// Row-major 8-bit sRGB image, 3 bytes per pixel.
 pub struct Image {
     width: u32,
@@ -90,6 +178,7 @@ pub struct Image {
     rgb: Vec<u8>,
     chroma: Option<ChromaTable>,
     tone: Option<ToneTable>,
+    lut: Option<ProfileLut>,
 }
 
 impl Image {
@@ -106,6 +195,7 @@ impl Image {
             rgb,
             chroma: None,
             tone: None,
+            lut: None,
         })
     }
 
@@ -137,6 +227,7 @@ impl Image {
         let chroma = ChromaTable::new(matrices)?;
         let mut image = self.with_tone(ToneTable::new(codes)?);
         image.chroma = Some(chroma);
+        image.lut = ProfileLut::from_data(&profile.lut3d.data);
         Some(image)
     }
 }
@@ -150,6 +241,7 @@ pub struct OutputSize {
 /// Nearest-neighbor resize, then exposure in linear light, then 8-bit sRGB.
 /// A chroma matrix on the image mixes encoded chroma before that exposure.
 /// A tone table on the image replaces each encoded channel.
+/// A 65x65x65 profile LUT replaces both, and exposure still runs on its sample.
 pub fn render(source: &Image, exposure: Exposure, size: OutputSize) -> Vec<u8> {
     let dst_w = size.width as usize;
     let dst_h = size.height as usize;
@@ -172,16 +264,24 @@ pub fn render(source: &Image, exposure: Exposure, size: OutputSize) -> Vec<u8> {
                 source.rgb[src_i + 1],
                 source.rgb[src_i + 2],
             ];
-            let sample = match &source.chroma {
-                Some(chroma) => chroma.mix(sample),
-                None => sample,
+            let graded = if let Some(lut) = &source.lut {
+                lut.sample(sample)
+            } else {
+                match &source.chroma {
+                    Some(chroma) => chroma.mix(sample),
+                    None => sample,
+                }
             };
             for channel in 0..3 {
-                let linear = srgb8_to_linear(sample[channel]) * gain;
+                let linear = srgb8_to_linear(graded[channel]) * gain;
                 let encoded = linear_to_srgb8(linear);
-                out[dst_i + channel] = match &source.tone {
-                    Some(tone) => tone.map_channel(encoded),
-                    None => encoded,
+                out[dst_i + channel] = if source.lut.is_some() {
+                    encoded
+                } else {
+                    match &source.tone {
+                        Some(tone) => tone.map_channel(encoded),
+                        None => encoded,
+                    }
                 };
             }
         }
