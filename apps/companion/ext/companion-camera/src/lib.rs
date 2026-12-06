@@ -13,6 +13,7 @@ use nx_library::Library;
 const MOCK_ID: &str = "mock";
 const SIDECAR_STARS: i64 = 4;
 const COMPENSATION_STOPS: f64 = 5.0;
+const FLASH_COMPENSATION_STOPS: f64 = 1.0;
 const ISO_STOP: u16 = 3200;
 const SHUTTER_DENOMINATOR: u16 = 125;
 const APERTURE_TENTHS: u16 = 28;
@@ -156,6 +157,17 @@ impl MockCamera {
             SelfTimer::Off => "off".to_owned(),
             SelfTimer::Seconds(seconds) => format!("{seconds}s"),
         })
+    }
+
+    /// Sets flash compensation and returns the stored stops.
+    pub fn set_flash_compensation(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        open.objects
+            .set_flash_compensation(FLASH_COMPENSATION_STOPS)
+            .map_err(|err| err.to_string())?;
+        Ok(format!("flash{:+}", open.objects.flash_compensation()))
     }
 
     /// Returns how many frames the burst captured.
