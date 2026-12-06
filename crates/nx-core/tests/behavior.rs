@@ -818,3 +818,34 @@ fn queued_bytes_follows_the_stored_body() {
     assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
     assert_eq!(queue.queued_bytes(), 600);
 }
+
+#[test]
+fn the_reserve_follows_the_body_length() {
+    let mut queue = UploadQueue::default();
+    let wide = PutMeta {
+        name: "wide.jpg".to_string(),
+        size: 1,
+        sha256: "wide".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let wide_body = vec![b'a'; 900];
+    assert!(queue
+        .put_leaving_reserve(&wide, &wide_body, 1000, 200)
+        .is_none());
+    assert_eq!(queue.queued_bytes(), 0);
+
+    let small = PutMeta {
+        name: "small.jpg".to_string(),
+        size: 900,
+        sha256: "small".to_string(),
+        ..wide
+    };
+    let small_body = vec![b'b'; 100];
+    let accepted = queue
+        .put_leaving_reserve(&small, &small_body, 1000, 200)
+        .expect("accepted");
+    assert!(accepted.wrote);
+    assert_eq!(queue.queued_bytes(), 100);
+    assert_eq!(queue.body(accepted.handle), Some(small_body.as_slice()));
+}
