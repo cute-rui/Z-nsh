@@ -590,6 +590,7 @@ impl Objects {
                     }
                 };
                 self.frame_cap = preset.frame_cap;
+                self.stop_interval_if_frame_cap_met();
                 Ok(())
             }
             None => Err(ShootingPresetError::Missing),
@@ -749,6 +750,11 @@ impl Objects {
             FrameCap::None | FrameCap::Frames(1..=10000) => cap,
             FrameCap::Frames(_) => return Err(FrameCapError::OutOfRange),
         };
+        self.stop_interval_if_frame_cap_met();
+        Ok(())
+    }
+
+    fn stop_interval_if_frame_cap_met(&mut self) {
         if let IntervalTimer::Running(seconds) = self.interval {
             if let FrameCap::Frames(frames) = self.frame_cap {
                 if self.interval_frames >= frames {
@@ -756,7 +762,6 @@ impl Objects {
                 }
             }
         }
-        Ok(())
     }
 
     pub fn recording(&self) -> Recording {
