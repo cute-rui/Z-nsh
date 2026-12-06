@@ -1,0 +1,6 @@
+[package]
+name = "nx-library"
+version = "0.1.0"
+edition = "2021"
+description = "In-memory folder index for the Z-nsh desktop library"
+publish = false

@@ -5,4 +5,5 @@ members = [
     "crates/nx-core",
     "crates/nx-camera",
     "crates/nx-render",
+    "crates/nx-library",
 ]
