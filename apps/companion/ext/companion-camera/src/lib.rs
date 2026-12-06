@@ -18,6 +18,8 @@ const ISO_STOP: u16 = 3200;
 const SHUTTER_DENOMINATOR: u16 = 125;
 const APERTURE_TENTHS: u16 = 28;
 const SELF_TIMER_SECONDS: u16 = 10;
+const FOCUS_POINT_X: u16 = 250;
+const FOCUS_POINT_Y: u16 = 750;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 struct OpenCamera {
@@ -143,6 +145,18 @@ impl MockCamera {
             FocusMode::AfC => "AF-C".to_owned(),
             FocusMode::Mf => "MF".to_owned(),
         })
+    }
+
+    /// Sets the focus point and returns the stored point.
+    pub fn set_focus_point(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        open.objects
+            .set_focus_point(FOCUS_POINT_X, FOCUS_POINT_Y)
+            .map_err(|err| err.to_string())?;
+        let point = open.objects.focus_point();
+        Ok(format!("{},{}", point.x, point.y))
     }
 
     /// Sets the self-timer and returns the stored delay.
