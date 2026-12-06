@@ -25,6 +25,7 @@ function App() {
   const interval = signal("");
   const frameCap = signal("");
   const intervalFrames = signal("");
+  const intervalRun = signal("");
   const flashCompensation = signal("");
   const press = () => {
     if (camera() === "") {
@@ -43,6 +44,7 @@ function App() {
       interval.set(link.setInterval());
       frameCap.set(link.setFrameCap());
       intervalFrames.set(link.startAndCountIntervalFrame());
+      intervalRun.set(link.intervalRun());
       flashCompensation.set(link.setFlashCompensation());
       frames.set(link.burst());
       return;
@@ -113,6 +115,9 @@ function App() {
             )}
             {intervalFrames() === "" ? null : (
               <Text class="text-base text-foreground">{intervalFrames()}</Text>
+            )}
+            {intervalRun() === "" ? null : (
+              <Text class="text-base text-foreground">{intervalRun()}</Text>
             )}
             {flashCompensation() === "" ? null : (
               <Text class="text-base text-foreground">{flashCompensation()}</Text>
