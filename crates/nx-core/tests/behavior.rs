@@ -1771,3 +1771,34 @@ fn one_two_byte_body_fills_the_two_byte_slack() {
     assert_eq!(queue.queued_bytes(), 2);
     assert_eq!(queue.body(stored.handle), Some(two_body.as_slice()));
 }
+
+#[test]
+fn a_three_byte_body_does_not_fit_in_two_bytes_of_slack() {
+    let mut queue = UploadQueue::default();
+    let three = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 3,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let three_body = b"xyz";
+    assert!(queue
+        .put_leaving_reserve(&three, three_body, 202, 200)
+        .is_none());
+    assert_eq!(queue.queued_bytes(), 0);
+
+    let one = PutMeta {
+        name: "b.jpg".to_string(),
+        size: 1,
+        sha256: "b".to_string(),
+        ..three
+    };
+    let one_body = b"w";
+    let accepted = queue
+        .put_leaving_reserve(&one, one_body, 202, 200)
+        .expect("accepted");
+    assert!(accepted.wrote);
+    assert_eq!(queue.queued_bytes(), 1);
+    assert_eq!(queue.body(accepted.handle), Some(one_body.as_slice()));
+}
