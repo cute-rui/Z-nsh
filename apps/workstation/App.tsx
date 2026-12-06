@@ -1,4 +1,4 @@
-import { ExposurePreview, FailedTask, ManualAlbum, ScannedRating, StoredAperture, StoredElapsed, StoredExposure, StoredFineTune, StoredFlash, StoredFocusMode, StoredFocusPoint, StoredFrameCap, StoredInterval, StoredIntervalFiveFrames, StoredIntervalFourFrames, StoredIntervalFrames, StoredIntervalRun, StoredIntervalSixFrames, StoredIntervalThreeFrames, StoredIntervalTwoFrames, StoredIso, StoredRecording, StoredSelfTimer, StoredShutter, StoredWhiteBalance } from "workstation-render";
+import { ExposurePreview, FailedTask, ManualAlbum, ScannedRating, StoredAperture, StoredElapsed, StoredExposure, StoredFineTune, StoredFlash, StoredFocusMode, StoredFocusPoint, StoredFrameCap, StoredInterval, StoredIntervalFiveFrames, StoredIntervalFourFrames, StoredIntervalFrames, StoredIntervalRun, StoredIntervalSevenFrames, StoredIntervalSixFrames, StoredIntervalThreeFrames, StoredIntervalTwoFrames, StoredIso, StoredRecording, StoredSelfTimer, StoredShutter, StoredWhiteBalance } from "workstation-render";
 import { Text, View, mount } from "nsh";
 import { Window } from "nsh/desktop";
 
@@ -24,6 +24,7 @@ const intervalThreeFrames = new StoredIntervalThreeFrames().text();
 const intervalFourFrames = new StoredIntervalFourFrames().text();
 const intervalFiveFrames = new StoredIntervalFiveFrames().text();
 const intervalSixFrames = new StoredIntervalSixFrames().text();
+const intervalSevenFrames = new StoredIntervalSevenFrames().text();
 const scanned = new ScannedRating();
 const rating = scanned.text();
 const styleId = scanned.styleId();
@@ -85,6 +86,7 @@ function App() {
           <Text class="text-sm text-foreground">{intervalFourFrames}</Text>
           <Text class="text-sm text-foreground">{intervalFiveFrames}</Text>
           <Text class="text-sm text-foreground">{intervalSixFrames}</Text>
+          <Text class="text-sm text-foreground">{intervalSevenFrames}</Text>
           <Text class="text-sm text-foreground">{rating}</Text>
           <Text class="text-sm text-foreground">{styleId}</Text>
           <Text class="text-sm text-foreground">{caption}</Text>
