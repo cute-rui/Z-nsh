@@ -157,6 +157,7 @@ struct ShootingPreset {
     focus_mode: FocusMode,
     focus_point: FocusPoint,
     self_timer: SelfTimer,
+    interval: Interval,
     compensation: Compensation,
     flash_compensation: Compensation,
 }
@@ -551,6 +552,7 @@ impl Objects {
                 focus_mode: self.focus_mode,
                 focus_point: self.focus_point,
                 self_timer: self.self_timer,
+                interval: self.interval(),
                 compensation: self.compensation,
                 flash_compensation: self.flash_compensation,
             },
@@ -574,6 +576,15 @@ impl Objects {
                 self.self_timer = preset.self_timer;
                 self.compensation = preset.compensation;
                 self.flash_compensation = preset.flash_compensation;
+                self.interval = match (preset.interval, self.interval) {
+                    (Interval::Off, _) => IntervalTimer::Off,
+                    (Interval::Seconds(seconds), IntervalTimer::Running(_)) => {
+                        IntervalTimer::Running(seconds)
+                    }
+                    (Interval::Seconds(seconds), IntervalTimer::Off | IntervalTimer::Idle(_)) => {
+                        IntervalTimer::Idle(seconds)
+                    }
+                };
                 Ok(())
             }
             None => Err(ShootingPresetError::Missing),
