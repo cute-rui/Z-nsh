@@ -3,7 +3,7 @@ use std::fs;
 
 use nsh_core::prelude::*;
 use nx_camera::{
-    Aperture, CameraId, FocusMode, Iso, Objects, Pairing, PtpSession, Radio, SelfTimer,
+    Aperture, CameraId, FocusMode, Iso, Objects, Pairing, PtpSession, Radio, Recording, SelfTimer,
     SessionConfig, ShutterSpeed, WhiteBalance, handoff,
 };
 use nx_contract::{NetworkConfig, PASSPHRASE_OCTETS, SSID_OCTETS};
@@ -53,6 +53,20 @@ impl MockCamera {
         let camera = open.camera.clone();
         self.open = Some(open);
         Ok(camera)
+    }
+
+    /// Starts recording and returns the stored state.
+    pub fn start_recording(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        open.objects
+            .start_recording()
+            .map_err(|err| err.to_string())?;
+        Ok(match open.objects.recording() {
+            Recording::Recording => "recording".to_owned(),
+            Recording::Stopped => String::new(),
+        })
     }
 
     /// Sets compensation and returns the stored stops.
