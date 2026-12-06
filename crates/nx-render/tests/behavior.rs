@@ -3192,3 +3192,8 @@ fn precision_gate_fails_a_negative_zero_psnr_with_rmse_0_015() {
 fn precision_gate_fails_a_zero_psnr_with_rmse_0_015() {
     assert!(!passes_precision_gate(0.015, 0.0));
 }
+
+#[test]
+fn precision_gate_fails_the_minimum_finite_psnr_with_rmse_0_015() {
+    assert!(!passes_precision_gate(0.015, f64::MIN));
+}
