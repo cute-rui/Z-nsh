@@ -3,8 +3,8 @@ use std::fs;
 
 use nsh_core::prelude::*;
 use nx_camera::{
-    Aperture, CameraId, FocusMode, FrameCap, Interval, Iso, Objects, Pairing, Radio, Recording,
-    SelfTimer, ShutterSpeed, WhiteBalance,
+    Aperture, CameraId, FocusMode, FrameCap, Interval, IntervalRun, Iso, Objects, Pairing, Radio,
+    Recording, SelfTimer, ShutterSpeed, WhiteBalance,
 };
 use nx_contract::{NetworkConfig, Nxa, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_library::{Library, TaskState};
@@ -684,6 +684,31 @@ impl StoredRecording {
     }
 }
 
+/// The interval run stored on the paired camera.
+#[class]
+pub struct StoredIntervalRun;
+
+#[class]
+impl StoredIntervalRun {
+    /// The home's interval run.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, stores 2 seconds, starts the interval, and returns that stored interval run as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        objects
+            .set_interval(Interval::Seconds(INTERVAL_SECONDS))
+            .map_err(|err| err.to_string())?;
+        objects.start_interval().map_err(|err| err.to_string())?;
+        Ok(match objects.interval_run() {
+            IntervalRun::Idle => "idle".to_owned(),
+            IntervalRun::Running => "running".to_owned(),
+        })
+    }
+}
+
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -721,4 +746,5 @@ fn native(registry: &mut Registry) {
     registry.class::<StoredInterval>();
     registry.class::<StoredFrameCap>();
     registry.class::<StoredRecording>();
+    registry.class::<StoredIntervalRun>();
 }
