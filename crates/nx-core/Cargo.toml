@@ -1,0 +1,10 @@
+[package]
+name = "nx-core"
+version = "0.1.0"
+edition = "2021"
+description = "Sidecar files and upload attempts for the Z-nsh camera companion and workstation"
+publish = false
+
+[dependencies]
+nx-contract = { path = "../nx-contract" }
+serde_json = "1.0.133"

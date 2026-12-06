@@ -1,0 +1,264 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use nx_contract::{Exposure, PutMeta, UploadErrorCode};
+use nx_core::{read_sidecar, write_sidecar, AttemptAction, SidecarError, UploadQueue};
+
+const MAX_SIDECAR_BYTES: usize = 256 * 1024;
+
+static SCRATCH: AtomicU64 = AtomicU64::new(0);
+
+fn scratch() -> PathBuf {
+    let tick = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let n = SCRATCH.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("nx-core-{tick}-{n}"));
+    fs::create_dir(&dir).expect("scratch");
+    dir
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut found = fs::read_dir(dir)
+        .expect("read dir")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .into_string()
+                .expect("utf8")
+        })
+        .collect::<Vec<_>>();
+    found.sort();
+    found
+}
+
+fn sample_document() -> &'static str {
+    r#"{
+      "schema": 1,
+      "editor": "Native Shell/1.0",
+      "styleId": "color-profiles/standard",
+      "adjust": { "exposure": 0.3 },
+      "crop": "1,2,3,4,0",
+      "rating": 4,
+      "label": "green",
+      "protect": true,
+      "subject": ["bride", "hall"],
+      "rights": "studio",
+      "headline": "vows",
+      "note": "keep"
+    }"#
+}
+
+#[test]
+fn sidecar_round_trips_into_the_contract_type() {
+    let dir = scratch();
+    let path = dir.join("photo.nxs");
+    let document = sample_document().as_bytes();
+    write_sidecar(&path, document).expect("write");
+    let sidecar = read_sidecar(&path).expect("read");
+    assert_eq!(sidecar.schema.value(), 1);
+    assert!(!sidecar.schema.is_newer());
+    assert_eq!(sidecar.editor, "Native Shell/1.0");
+    assert_eq!(sidecar.style_id.as_deref(), Some("color-profiles/standard"));
+    assert_eq!(
+        sidecar
+            .adjust
+            .as_ref()
+            .and_then(|adjust| adjust.exposure)
+            .map(Exposure::value),
+        Some(0.3)
+    );
+    let crop = sidecar.crop.expect("crop");
+    assert_eq!(
+        (crop.x, crop.y, crop.w, crop.h, crop.angle),
+        (1.0, 2.0, 3.0, 4.0, 0.0)
+    );
+    assert_eq!(sidecar.rating.map(|rating| rating.value()), Some(4));
+    assert_eq!(sidecar.label.map(|label| label.as_str()), Some("green"));
+    assert_eq!(sidecar.protect, Some(true));
+    assert_eq!(sidecar.subject, ["bride", "hall"]);
+    assert_eq!(sidecar.rights.as_deref(), Some("studio"));
+    assert_eq!(sidecar.headline.as_deref(), Some("vows"));
+    assert_eq!(sidecar.extra.get("note").map(String::as_str), Some("keep"));
+    assert_eq!(fs::read(&path).expect("bytes"), document);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn second_write_of_the_same_bytes_leaves_one_file() {
+    let dir = scratch();
+    let path = dir.join("photo.nxs");
+    let document = sample_document().as_bytes();
+    fs::write(dir.join("photo.nxs.tmp"), b"partial").expect("orphan temp");
+    write_sidecar(&path, document).expect("first");
+    let first = fs::read(&path).expect("first bytes");
+    write_sidecar(&path, document).expect("second");
+    assert_eq!(names(&dir), vec!["photo.nxs".to_string()]);
+    assert_eq!(fs::read(&path).expect("second bytes"), first);
+    assert_eq!(first, document);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_different_document_replaces_the_one_sidecar() {
+    let dir = scratch();
+    let path = dir.join("photo.nxs");
+    write_sidecar(&path, br#"{"schema":1,"editor":"Native Shell/1.0"}"#).expect("first");
+    let next = br#"{"schema":1,"editor":"Native Shell/1.1","note":"later"}"#;
+    write_sidecar(&path, next).expect("replace");
+    assert_eq!(names(&dir), vec!["photo.nxs".to_string()]);
+    let sidecar = read_sidecar(&path).expect("read");
+    assert_eq!(sidecar.editor, "Native Shell/1.1");
+    assert_eq!(sidecar.extra.get("note").map(String::as_str), Some("later"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn documents_larger_than_256_kib_are_refused() {
+    let dir = scratch();
+    let path = dir.join("photo.nxs");
+    let prefix = br#"{"editor":"n","headline":""#;
+    let suffix = br#"","schema":1}"#;
+    let pad = MAX_SIDECAR_BYTES - prefix.len() - suffix.len();
+    let mut exact = Vec::with_capacity(MAX_SIDECAR_BYTES + 1);
+    exact.extend_from_slice(prefix);
+    exact.extend(std::iter::repeat(b'a').take(pad));
+    exact.extend_from_slice(suffix);
+    assert_eq!(exact.len(), MAX_SIDECAR_BYTES);
+    write_sidecar(&path, &exact).expect("exact limit");
+    let stored = fs::read(&path).expect("stored");
+
+    let mut over = exact;
+    over.insert(prefix.len(), b'b');
+    assert_eq!(over.len(), MAX_SIDECAR_BYTES + 1);
+    assert!(matches!(
+        write_sidecar(&path, &over),
+        Err(SidecarError::TooLarge)
+    ));
+    assert_eq!(names(&dir), vec!["photo.nxs".to_string()]);
+    assert_eq!(fs::read(&path).expect("unchanged"), stored);
+
+    let planted = dir.join("huge.nxs");
+    fs::write(&planted, vec![b'x'; MAX_SIDECAR_BYTES + 1]).expect("plant");
+    assert!(matches!(
+        read_sidecar(&planted),
+        Err(SidecarError::TooLarge)
+    ));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn absolute_paths_and_credentials_are_refused() {
+    let dir = scratch();
+    let path = dir.join("photo.nxs");
+    let good = br#"{"schema":1,"editor":"Native Shell/1.0","styleId":"color-profiles/standard"}"#;
+    write_sidecar(&path, good).expect("relative path");
+    let stored = fs::read(&path).expect("stored");
+
+    let absolute = br#"{"schema":1,"editor":"Native Shell/1.0","styleId":"/var/nx/profile"}"#;
+    assert!(matches!(
+        write_sidecar(&path, absolute),
+        Err(SidecarError::AbsolutePath)
+    ));
+    let windows = br#"{"schema":1,"editor":"n","headline":"C:\\luts\\a.cube"}"#;
+    assert!(matches!(
+        write_sidecar(&path, windows),
+        Err(SidecarError::AbsolutePath)
+    ));
+    let lut = br#"{"schema":1,"editor":"n","adjust":{"luts":[{"path":"/luts/a.cube","mode":"rgb","bypass":false}]}}"#;
+    assert!(matches!(
+        write_sidecar(&path, lut),
+        Err(SidecarError::AbsolutePath)
+    ));
+    let password = br#"{"schema":1,"editor":"n","password":"hunter2"}"#;
+    assert!(matches!(
+        write_sidecar(&path, password),
+        Err(SidecarError::Credential)
+    ));
+    let bearer = br#"{"schema":1,"editor":"n","headline":"Bearer session-token"}"#;
+    assert!(matches!(
+        write_sidecar(&path, bearer),
+        Err(SidecarError::Credential)
+    ));
+    assert_eq!(names(&dir), vec!["photo.nxs".to_string()]);
+    assert_eq!(fs::read(&path).expect("unchanged"), stored);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn upload_attempt_records_the_contract_retry_action() {
+    let mut queue = UploadQueue::default();
+    assert_eq!(
+        queue.record(UploadErrorCode::Auth),
+        AttemptAction::RefreshCredentials
+    );
+    assert_eq!(
+        queue.record(UploadErrorCode::Network),
+        AttemptAction::Backoff
+    );
+    assert_eq!(
+        queue.record(UploadErrorCode::RateLimit),
+        AttemptAction::Backoff
+    );
+    assert_eq!(queue.record(UploadErrorCode::Quota), AttemptAction::Stop);
+    assert_eq!(queue.record(UploadErrorCode::Conflict), AttemptAction::Stop);
+    assert_eq!(
+        queue.record(UploadErrorCode::Integrity),
+        AttemptAction::Stop
+    );
+    assert_eq!(
+        queue.record(UploadErrorCode::Unsupported),
+        AttemptAction::Stop
+    );
+    assert_eq!(
+        queue.attempts(),
+        &[
+            AttemptAction::RefreshCredentials,
+            AttemptAction::Backoff,
+            AttemptAction::Backoff,
+            AttemptAction::Stop,
+            AttemptAction::Stop,
+            AttemptAction::Stop,
+            AttemptAction::Stop,
+        ]
+    );
+}
+
+#[test]
+fn second_put_with_the_same_name_and_sha256_does_not_write() {
+    let mut queue = UploadQueue::default();
+    let meta = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 3,
+        sha256: "abc".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let first = queue.put(&meta, b"one");
+    let second = queue.put(&meta, b"two");
+    assert!(first.wrote);
+    assert!(!second.wrote);
+    assert_eq!(first.handle, second.handle);
+    assert_eq!(queue.body(first.handle), Some(b"one".as_slice()));
+
+    let renamed = PutMeta {
+        name: "b.jpg".to_string(),
+        ..meta.clone()
+    };
+    let other_name = queue.put(&renamed, b"three");
+    assert!(other_name.wrote);
+    assert_ne!(other_name.handle, first.handle);
+
+    let rehashed = PutMeta {
+        sha256: "def".to_string(),
+        ..meta
+    };
+    let other_hash = queue.put(&rehashed, b"four");
+    assert!(other_hash.wrote);
+    assert_ne!(other_hash.handle, first.handle);
+    assert_eq!(queue.body(first.handle), Some(b"one".as_slice()));
+}
