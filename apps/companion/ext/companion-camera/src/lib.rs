@@ -2,7 +2,9 @@ use std::env;
 use std::fs;
 
 use nsh_core::prelude::*;
-use nx_camera::{handoff, CameraId, Iso, Objects, Pairing, PtpSession, Radio, SessionConfig};
+use nx_camera::{
+    CameraId, Iso, Objects, Pairing, PtpSession, Radio, SessionConfig, ShutterSpeed, handoff,
+};
 use nx_contract::{NetworkConfig, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_core::UploadQueue;
 use nx_library::Library;
@@ -11,6 +13,7 @@ const MOCK_ID: &str = "mock";
 const SIDECAR_STARS: i64 = 4;
 const COMPENSATION_STOPS: f64 = 5.0;
 const ISO_STOP: u16 = 3200;
+const SHUTTER_DENOMINATOR: u16 = 125;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 struct OpenCamera {
@@ -66,6 +69,20 @@ impl MockCamera {
         Ok(match open.objects.iso() {
             Iso::Auto => "auto".to_owned(),
             Iso::Stop(stop) => stop.to_string(),
+        })
+    }
+
+    /// Sets the shutter speed and returns the stored value.
+    pub fn set_shutter_speed(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        open.objects
+            .set_shutter_speed(ShutterSpeed::Reciprocal(SHUTTER_DENOMINATOR))
+            .map_err(|err| err.to_string())?;
+        Ok(match open.objects.shutter_speed() {
+            ShutterSpeed::Auto => "Auto".to_owned(),
+            ShutterSpeed::Reciprocal(denominator) => format!("1/{denominator}"),
         })
     }
 
