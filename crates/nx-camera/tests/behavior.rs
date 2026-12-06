@@ -251,6 +251,23 @@ fn shutter_after_pairing_returns_a_body_and_a_new_id() {
 }
 
 #[test]
+fn a_burst_after_pairing_returns_three_distinct_downloadable_shots() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    let session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("open");
+    let shots = objects.burst(&session).expect("burst");
+    let ids: HashSet<ObjectId> = shots.iter().map(|shot| shot.id()).collect();
+    assert_eq!(ids.len(), 3);
+    for shot in &shots {
+        assert!(!shot.body().is_empty());
+        let got = objects
+            .download(shot.id(), 0, usize::MAX)
+            .expect("download");
+        assert_eq!(got, shot.body());
+    }
+}
+
+#[test]
 fn download_resumes_from_the_offset_after_the_link_drops() {
     let paired = finish_pairing("cam", &config(4, 5, 1));
     let mut objects = Objects::open(&paired);
