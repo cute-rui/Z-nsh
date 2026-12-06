@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 
 use nx_camera::{
-    handoff, put_meta, Advertisement, CameraId, CaptureError, CompensationError, Discovery, Iso,
-    IsoError, LinkFailure, ObjectId, Objects, PairError, Paired, Pairing, PairingStore, PtpSession,
-    Radio, SessionConfig, ShutterSpeed, ShutterSpeedError, RECONNECT_LIMIT,
+    handoff, put_meta, Advertisement, Aperture, ApertureError, CameraId, CaptureError,
+    CompensationError, Discovery, Iso, IsoError, LinkFailure, ObjectId, Objects, PairError, Paired,
+    Pairing, PairingStore, PtpSession, Radio, SessionConfig, ShutterSpeed, ShutterSpeedError,
+    RECONNECT_LIMIT,
 };
 use nx_contract::{
     ConfigCharacteristic, NetworkConfig, Retry, UploadErrorCode, BLE_CONFIG_BASE, BLE_DEVICE_INFO,
@@ -293,6 +294,35 @@ fn iso_after_pairing_stores_auto_or_a_stop() {
         objects.set_iso(Iso::Stop(stop)).expect("stop");
         assert_eq!(objects.iso(), Iso::Stop(stop));
     }
+}
+
+#[test]
+fn aperture_after_pairing_stores_auto_or_a_stop() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    assert_eq!(objects.aperture(), Aperture::Auto);
+    objects.set_aperture(f_stop(2.8)).expect("2.8");
+    assert_eq!(objects.aperture(), f_stop(2.8));
+    objects.set_aperture(f_stop(16.0)).expect("16");
+    assert_eq!(objects.aperture(), f_stop(16.0));
+    assert_eq!(
+        objects.set_aperture(f_stop(3.5)),
+        Err(ApertureError::Unsupported)
+    );
+    assert_eq!(objects.aperture(), f_stop(16.0));
+    objects.set_aperture(Aperture::Auto).expect("auto");
+    assert_eq!(objects.aperture(), Aperture::Auto);
+    for f_number in [1.4, 2.0, 4.0, 5.6, 8.0, 11.0] {
+        objects.set_aperture(f_stop(f_number)).expect("stop");
+        assert_eq!(objects.aperture(), f_stop(f_number));
+    }
+}
+
+fn f_stop(f_number: f64) -> Aperture {
+    let scaled = f_number * 10.0;
+    let tenths = scaled.round();
+    assert_eq!(scaled, tenths);
+    Aperture::Stop(tenths as u16)
 }
 
 #[test]

@@ -104,6 +104,27 @@ impl fmt::Display for IsoError {
 impl std::error::Error for IsoError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aperture {
+    Auto,
+    Stop(u16),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApertureError {
+    Unsupported,
+}
+
+impl fmt::Display for ApertureError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ApertureError::Unsupported => f.write_str("aperture is not a supported stop"),
+        }
+    }
+}
+
+impl std::error::Error for ApertureError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShutterSpeed {
     Auto,
     Reciprocal(u16),
@@ -158,6 +179,7 @@ pub struct Objects {
     shots: BTreeMap<ObjectId, Vec<u8>>,
     compensation: Compensation,
     iso: Iso,
+    aperture: Aperture,
     shutter_speed: ShutterSpeed,
 }
 
@@ -169,6 +191,7 @@ impl Objects {
             shots: BTreeMap::new(),
             compensation: Compensation(0),
             iso: Iso::Auto,
+            aperture: Aperture::Auto,
             shutter_speed: ShutterSpeed::Auto,
         }
     }
@@ -190,6 +213,18 @@ impl Objects {
         self.iso = match iso {
             Iso::Auto | Iso::Stop(100 | 200 | 400 | 800 | 1600 | 3200) => iso,
             Iso::Stop(_) => return Err(IsoError::Unsupported),
+        };
+        Ok(())
+    }
+
+    pub fn aperture(&self) -> Aperture {
+        self.aperture
+    }
+
+    pub fn set_aperture(&mut self, aperture: Aperture) -> Result<(), ApertureError> {
+        self.aperture = match aperture {
+            Aperture::Auto | Aperture::Stop(14 | 20 | 28 | 40 | 56 | 80 | 110 | 160) => aperture,
+            Aperture::Stop(_) => return Err(ApertureError::Unsupported),
         };
         Ok(())
     }

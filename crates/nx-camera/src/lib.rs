@@ -6,8 +6,8 @@ mod pairing;
 mod session;
 
 pub use capture::{
-    CaptureError, CompensationError, Iso, IsoError, ObjectId, Objects, Shot, ShutterSpeed,
-    ShutterSpeedError,
+    Aperture, ApertureError, CaptureError, CompensationError, Iso, IsoError, ObjectId, Objects,
+    Shot, ShutterSpeed, ShutterSpeedError,
 };
 pub use discovery::{Advertisement, CameraId, Device, Discovery};
 pub use failure::{LinkFailure, Radio};
