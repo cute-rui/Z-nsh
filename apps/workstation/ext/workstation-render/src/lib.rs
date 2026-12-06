@@ -21,6 +21,7 @@ const LABEL: &str = "red";
 const CAPTURE_SECONDS: u64 = 1_710_000_000;
 const GPS_LATITUDE: i64 = 37_774_900;
 const GPS_LONGITUDE: i64 = -122_419_400;
+const CROP: &str = "10,20,30,40,0";
 const TASK_PROGRESS: u8 = 40;
 const TASK_BYTES: u64 = 4096;
 const TASK_RETRIES: u32 = 2;
@@ -58,7 +59,7 @@ impl ExposurePreview {
     }
 }
 
-/// The star rating, style id, caption, author, headline, rights, subject, protect flag, color label, capture time, and gps point read back from one scanned jpeg.
+/// The star rating, style id, caption, author, headline, rights, subject, protect flag, color label, capture time, gps point, and crop read back from one scanned jpeg.
 #[class]
 pub struct ScannedRating {
     rating: String,
@@ -72,6 +73,7 @@ pub struct ScannedRating {
     label: String,
     capture_time: String,
     gps: String,
+    crop: String,
 }
 
 #[class]
@@ -93,6 +95,7 @@ impl ScannedRating {
         Library::set_label(&jpeg, LABEL).map_err(|err| err.to_string())?;
         Library::set_capture_time(&jpeg, CAPTURE_SECONDS).map_err(|err| err.to_string())?;
         Library::set_gps(&jpeg, GPS_LATITUDE, GPS_LONGITUDE).map_err(|err| err.to_string())?;
+        Library::set_crop(&jpeg, CROP).map_err(|err| err.to_string())?;
         let mut library = Library::new();
         library.scan(&dir).map_err(|err| err.to_string())?;
         let file = library.files().find(|file| file.name == "photo.jpg");
@@ -130,6 +133,9 @@ impl ScannedRating {
         let gps = file
             .and_then(|file| file.gps)
             .ok_or_else(|| "scan returned no gps".to_owned())?;
+        let crop = file
+            .and_then(|file| file.crop)
+            .ok_or_else(|| "scan returned no crop".to_owned())?;
         Ok(Self {
             rating: rating.value().to_string(),
             style_id,
@@ -142,6 +148,7 @@ impl ScannedRating {
             label: label.as_str().to_owned(),
             capture_time: capture_time.seconds().to_string(),
             gps: gps.to_string(),
+            crop: crop.to_string(),
         })
     }
 
@@ -198,6 +205,11 @@ impl ScannedRating {
     /// Returns the stored gps point as text.
     pub fn gps(&self) -> String {
         self.gps.clone()
+    }
+
+    /// Returns the stored crop as text.
+    pub fn crop(&self) -> String {
+        self.crop.clone()
     }
 }
 
