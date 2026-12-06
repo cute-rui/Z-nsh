@@ -1179,3 +1179,59 @@ fn canceling_one_queued_byte_frees_room_for_another() {
     assert_eq!(queue.body(accepted.handle), Some(third_body.as_slice()));
     assert_eq!(queue.body(stored.handle), None);
 }
+
+#[test]
+fn pausing_one_queued_byte_does_not_free_room_for_another() {
+    let mut queue = UploadQueue::default();
+    let first = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 1,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let first_body = b"x";
+    let stored = queue
+        .put_leaving_reserve(&first, first_body, 202, 200)
+        .expect("accepted");
+    assert!(stored.wrote);
+
+    let second = PutMeta {
+        name: "b.jpg".to_string(),
+        size: 1,
+        sha256: "b".to_string(),
+        ..first.clone()
+    };
+    let second_body = b"y";
+    let kept = queue
+        .put_leaving_reserve(&second, second_body, 202, 200)
+        .expect("accepted");
+    assert!(kept.wrote);
+    assert_eq!(queue.queued_bytes(), 2);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+    assert_eq!(queue.body(kept.handle), Some(second_body.as_slice()));
+
+    let third = PutMeta {
+        name: "c.jpg".to_string(),
+        size: 1,
+        sha256: "c".to_string(),
+        ..first
+    };
+    let third_body = b"z";
+    assert!(queue
+        .put_leaving_reserve(&third, third_body, 202, 200)
+        .is_none());
+    assert_eq!(queue.queued_bytes(), 2);
+
+    queue.pause();
+    assert_eq!(queue.queued_bytes(), 2);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+    assert_eq!(queue.body(kept.handle), Some(second_body.as_slice()));
+
+    assert!(queue
+        .put_leaving_reserve(&third, third_body, 202, 200)
+        .is_none());
+    assert_eq!(queue.queued_bytes(), 2);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+    assert_eq!(queue.body(kept.handle), Some(second_body.as_slice()));
+}
