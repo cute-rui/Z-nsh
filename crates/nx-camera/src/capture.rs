@@ -73,8 +73,8 @@ pub enum CompensationError {
 impl fmt::Display for CompensationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
-            CompensationError::OutOfRange => "exposure compensation out of range",
-            CompensationError::NotThird => "exposure compensation is not a third stop",
+            CompensationError::OutOfRange => "compensation out of range",
+            CompensationError::NotThird => "compensation is not a third stop",
         };
         f.write_str(text)
     }
@@ -246,6 +246,7 @@ pub struct Objects {
     next: u64,
     shots: BTreeMap<ObjectId, Vec<u8>>,
     compensation: Compensation,
+    flash_compensation: Compensation,
     iso: Iso,
     aperture: Aperture,
     shutter_speed: ShutterSpeed,
@@ -261,6 +262,7 @@ impl Objects {
             next: 1,
             shots: BTreeMap::new(),
             compensation: Compensation(0),
+            flash_compensation: Compensation(0),
             iso: Iso::Auto,
             aperture: Aperture::Auto,
             shutter_speed: ShutterSpeed::Auto,
@@ -276,6 +278,15 @@ impl Objects {
 
     pub fn set_compensation(&mut self, stops: f64) -> Result<(), CompensationError> {
         self.compensation = Compensation::new(stops)?;
+        Ok(())
+    }
+
+    pub fn flash_compensation(&self) -> f64 {
+        self.flash_compensation.stops()
+    }
+
+    pub fn set_flash_compensation(&mut self, stops: f64) -> Result<(), CompensationError> {
+        self.flash_compensation = Compensation::new(stops)?;
         Ok(())
     }
 

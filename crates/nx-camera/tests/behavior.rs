@@ -279,6 +279,46 @@ fn exposure_compensation_after_pairing_stores_third_stops() {
 }
 
 #[test]
+fn flash_compensation_after_pairing_stores_third_stops_apart_from_exposure() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    assert_eq!(objects.flash_compensation(), 0.0);
+    assert_eq!(objects.compensation(), 0.0);
+
+    objects.set_flash_compensation(5.0).expect("set");
+    assert_eq!(objects.flash_compensation(), 5.0);
+    assert_eq!(objects.compensation(), 0.0);
+
+    assert_eq!(
+        objects.set_flash_compensation(5.5),
+        Err(CompensationError::OutOfRange)
+    );
+    assert_eq!(objects.flash_compensation(), 5.0);
+    assert_eq!(objects.compensation(), 0.0);
+    assert_eq!(
+        objects.set_flash_compensation(0.5),
+        Err(CompensationError::NotThird)
+    );
+    assert_eq!(objects.flash_compensation(), 5.0);
+    assert_eq!(objects.compensation(), 0.0);
+
+    for step in -15..=15 {
+        let stops = f64::from(step) / 3.0;
+        objects.set_flash_compensation(stops).expect("third stop");
+        assert_eq!(objects.flash_compensation(), stops);
+        assert_eq!(objects.compensation(), 0.0);
+    }
+
+    objects.set_compensation(-5.0).expect("exposure");
+    assert_eq!(objects.compensation(), -5.0);
+    assert_eq!(objects.flash_compensation(), 5.0);
+
+    objects.set_flash_compensation(1.0).expect("flash");
+    assert_eq!(objects.flash_compensation(), 1.0);
+    assert_eq!(objects.compensation(), -5.0);
+}
+
+#[test]
 fn iso_after_pairing_stores_auto_or_a_stop() {
     let paired = finish_pairing("cam", &config(1, 2, 1));
     let mut objects = Objects::open(&paired);
