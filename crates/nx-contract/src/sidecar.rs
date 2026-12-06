@@ -143,6 +143,32 @@ impl fmt::Display for Gps {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureTime(u64);
+
+impl CaptureTime {
+    pub const KEY: &str = "captureTime";
+
+    pub fn new(seconds: u64) -> Self {
+        Self(seconds)
+    }
+
+    pub fn seconds(self) -> u64 {
+        self.0
+    }
+
+    pub fn parse(text: &str) -> Result<Self, Error> {
+        let seconds = text.trim().parse().map_err(|_| Error::Shape)?;
+        Ok(Self::new(seconds))
+    }
+}
+
+impl fmt::Display for CaptureTime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sidecar {
     pub schema: SchemaVersion,
@@ -164,6 +190,13 @@ impl Sidecar {
         match self.extra.get(Gps::KEY) {
             None => Ok(None),
             Some(text) => Gps::parse(text).map(Some),
+        }
+    }
+
+    pub fn capture_time(&self) -> Result<Option<CaptureTime>, Error> {
+        match self.extra.get(CaptureTime::KEY) {
+            None => Ok(None),
+            Some(text) => CaptureTime::parse(text).map(Some),
         }
     }
 }
