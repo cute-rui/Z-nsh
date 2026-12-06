@@ -1,8 +1,8 @@
 use nx_contract::{ColorProfile, Exposure, Nxa};
 use nx_render::{
-    export, log2_histogram, luminance_histogram, passes_precision_gate, preview, render,
-    render_nxa, rgb_histogram, scale_contrast, scale_saturation, shift_brightness, shift_channel,
-    thumbnail, Channel, ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
+    export, log2_histogram, luminance_histogram, passes_precision_gate, preview, pull_highlights,
+    render, render_nxa, rgb_histogram, scale_contrast, scale_saturation, shift_brightness,
+    shift_channel, thumbnail, Channel, ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -306,6 +306,44 @@ fn gray_stays_itself_at_0_500_1000_and_2000() {
 #[test]
 fn negative_saturation_returns_no_pixel() {
     assert_eq!(scale_saturation([255, 0, 0], -1), None);
+}
+
+#[test]
+fn highlights_zero_leaves_the_pixel_unchanged() {
+    assert_eq!(pull_highlights([255, 201, 0], 0), Some([255, 201, 0]));
+}
+
+#[test]
+fn highlights_keep_channels_at_or_below_200() {
+    assert_eq!(pull_highlights([200, 199, 0], 1000), Some([200, 199, 0]));
+}
+
+#[test]
+fn highlights_1000_turns_255_into_200() {
+    assert_eq!(
+        pull_highlights([255, 201, 200], 1000),
+        Some([200, 200, 200])
+    );
+}
+
+#[test]
+fn highlights_500_turns_255_into_228() {
+    assert_eq!(pull_highlights([255, 200, 0], 500), Some([228, 200, 0]));
+}
+
+#[test]
+fn highlights_500_truncates_toward_zero() {
+    assert_eq!(pull_highlights([254, 201, 200], 500), Some([227, 201, 200]));
+}
+
+#[test]
+fn highlights_5000_clamps_255_to_zero() {
+    assert_eq!(pull_highlights([255, 201, 200], 5000), Some([0, 196, 200]));
+}
+
+#[test]
+fn negative_highlights_returns_no_pixel() {
+    assert_eq!(pull_highlights([255, 200, 0], -1), None);
 }
 
 #[test]
