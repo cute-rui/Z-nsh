@@ -1238,6 +1238,37 @@ fn setting_the_focus_point_leaves_the_recording_the_self_timer_and_the_interval(
 }
 
 #[test]
+fn a_focus_point_outside_the_range_changes_nothing() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    objects.start_recording().expect("record");
+    objects.set_elapsed_seconds(12).expect("12");
+    objects.set_self_timer(SelfTimer::Seconds(10)).expect("10");
+    objects.set_interval(Interval::Seconds(2)).expect("2");
+    objects.set_frame_cap(FrameCap::Frames(4)).expect("4");
+    objects.start_interval().expect("start");
+    objects.count_interval_frame().expect("one");
+    objects.set_focus_point(250, 750).expect("point");
+
+    assert_eq!(
+        objects.set_focus_point(1001, 750),
+        Err(FocusPointError::OutOfRange)
+    );
+    assert_eq!(
+        objects.set_focus_point(250, 1001),
+        Err(FocusPointError::OutOfRange)
+    );
+    assert_eq!(objects.focus_point(), FocusPoint { x: 250, y: 750 });
+    assert_eq!(objects.recording(), Recording::Recording);
+    assert_eq!(objects.elapsed_seconds(), 12);
+    assert_eq!(objects.self_timer(), SelfTimer::Seconds(10));
+    assert_eq!(objects.interval(), Interval::Seconds(2));
+    assert_eq!(objects.interval_run(), IntervalRun::Running);
+    assert_eq!(objects.interval_frames(), 1);
+    assert_eq!(objects.frame_cap(), FrameCap::Frames(4));
+}
+
+#[test]
 fn self_timer_after_pairing_stores_off_or_a_delay() {
     let paired = finish_pairing("cam", &config(1, 2, 1));
     let mut objects = Objects::open(&paired);
