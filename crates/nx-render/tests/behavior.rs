@@ -1,4 +1,4 @@
-use nx_contract::{Exposure, Nxa};
+use nx_contract::{ColorProfile, Exposure, Nxa};
 use nx_render::{
     export, passes_precision_gate, preview, render, render_nxa, thumbnail, ChromaMatrix, Image,
     OutputSize, ToneTable,
@@ -108,6 +108,51 @@ fn tone_table_maps_exposed_mid_gray() {
     assert_eq!(rendered, preview(&image, exposure, size));
     assert_eq!(rendered, export(&image, exposure, size));
     assert_eq!(rendered, thumbnail(&image, exposure, size));
+}
+
+#[test]
+fn profile_tone_maps_exposed_mid_gray() {
+    let profile = ColorProfile::from_json(
+        r#"{
+      "id": "four",
+      "schema": 1,
+      "bins": 4,
+      "tone": [0, 20, 40, 80],
+      "matrix": [[1, 0, 0, 1], [1, 0, 0, 1], [1, 0, 0, 1], [1, 0, 0, 1]],
+      "lut3d": { "size": 65, "encoding": "srgb16", "data": "AA" }
+    }"#,
+    )
+    .unwrap();
+    let image = Image::new(1, 1, vec![118, 118, 118])
+        .unwrap()
+        .with_profile(&profile)
+        .unwrap();
+    let exposure = Exposure::new(1.0).unwrap();
+    let size = frame(1, 1);
+    let rendered = preview(&image, exposure, size);
+    assert_eq!(rendered, [40, 40, 40]);
+    assert_eq!(rendered, render(&image, exposure, size));
+    assert_eq!(rendered, export(&image, exposure, size));
+    assert_eq!(rendered, thumbnail(&image, exposure, size));
+    let nxa = Nxa::from_json(r#"{"schema":1,"name":"grade","adjust":{"exposure":1}}"#).unwrap();
+    assert_eq!(rendered, render_nxa(&image, &nxa, size));
+}
+
+#[test]
+fn profile_tone_rejects_a_sample_past_255() {
+    let profile = ColorProfile::from_json(
+        r#"{
+      "id": "wide",
+      "schema": 1,
+      "bins": 1,
+      "tone": [300],
+      "matrix": [[1, 0, 0, 1]],
+      "lut3d": { "size": 65, "encoding": "srgb16", "data": "AA" }
+    }"#,
+    )
+    .unwrap();
+    let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
+    assert!(image.with_profile(&profile).is_none());
 }
 
 #[test]
