@@ -80,10 +80,13 @@ test("pairs the mock and shows the put handle", async () => {
   const read = new MockCamera();
   read.pair();
   expect(read.focusMode()).toBe("AF-S");
+  expect(read.whiteBalance()).toBe("Auto");
   expect(read.whiteBalanceFineTune()).toBe("a+0 g+0");
   read.setFocusMode();
+  read.setWhiteBalance();
   read.setWhiteBalanceFineTune();
   read.saveAndRecallPreset();
   expect(read.focusMode()).toBe("MF");
+  expect(read.whiteBalance()).toBe("Daylight");
   expect(read.whiteBalanceFineTune()).toBe("a+3 g-2");
 });

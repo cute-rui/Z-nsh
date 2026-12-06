@@ -163,6 +163,20 @@ impl MockCamera {
         })
     }
 
+    pub fn white_balance(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_ref() else {
+            return Err("no camera is paired".to_owned());
+        };
+        Ok(match open.objects.white_balance() {
+            WhiteBalance::Auto => "Auto".to_owned(),
+            WhiteBalance::Daylight => "Daylight".to_owned(),
+            WhiteBalance::Cloudy => "Cloudy".to_owned(),
+            WhiteBalance::Tungsten => "Tungsten".to_owned(),
+            WhiteBalance::Fluorescent => "Fluorescent".to_owned(),
+            WhiteBalance::Custom(kelvin) => kelvin.to_string(),
+        })
+    }
+
     /// Sets the white-balance fine tune and returns the stored pair.
     pub fn set_white_balance_fine_tune(&mut self) -> Result<String, String> {
         let Some(open) = self.open.as_mut() else {
