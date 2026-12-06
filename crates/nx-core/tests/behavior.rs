@@ -1001,3 +1001,33 @@ fn an_empty_body_fits_when_free_equals_the_reserve() {
     assert_eq!(queue.queued_bytes(), 0);
     assert_eq!(queue.body(accepted.handle), Some(b"".as_slice()));
 }
+
+#[test]
+fn one_byte_fits_when_free_is_one_above_the_reserve() {
+    let mut queue = UploadQueue::default();
+    let at_reserve = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 1,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let body = b"x";
+    assert!(queue
+        .put_leaving_reserve(&at_reserve, body, 200, 200)
+        .is_none());
+    assert_eq!(queue.queued_bytes(), 0);
+
+    let one_above = PutMeta {
+        name: "b.jpg".to_string(),
+        size: 1,
+        sha256: "b".to_string(),
+        ..at_reserve
+    };
+    let accepted = queue
+        .put_leaving_reserve(&one_above, body, 201, 200)
+        .expect("accepted");
+    assert!(accepted.wrote);
+    assert_eq!(queue.queued_bytes(), 1);
+    assert_eq!(queue.body(accepted.handle), Some(body.as_slice()));
+}
