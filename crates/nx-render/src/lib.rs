@@ -455,6 +455,29 @@ pub fn stretch_levels(rgb: [u8; 3], black: u8, white: u8) -> Option<[u8; 3]> {
     }))
 }
 
+/// Applies brightness, contrast, saturation, highlights, and shadows, then stretches levels.
+///
+/// `brightness` is an offset on every channel. `contrast`, `saturation`,
+/// `highlights`, and `shadows` are thousandths. `black` and `white` are the
+/// level endpoints.
+/// Returns `None` when `contrast`, `saturation`, `highlights`, or `shadows` is negative,
+/// or when `white` is less than or equal to `black`.
+pub fn apply_brightness_contrast_saturation_highlights_shadows_levels(
+    rgb: [u8; 3],
+    brightness: i32,
+    contrast: i32,
+    saturation: i32,
+    highlights: i32,
+    shadows: i32,
+    black: u8,
+    white: u8,
+) -> Option<[u8; 3]> {
+    let graded = apply_brightness_contrast_saturation_highlights_shadows(
+        rgb, brightness, contrast, saturation, highlights, shadows,
+    )?;
+    stretch_levels(graded, black, white)
+}
+
 /// 256-bin Rec. 709 luminance of row-major 8-bit sRGB.
 ///
 /// Pixel `(r, g, b)` increments bin `(54 * r + 183 * g + 19 * b) / 256`.
