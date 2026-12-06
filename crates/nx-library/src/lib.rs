@@ -389,6 +389,20 @@ impl Library {
         Ok(())
     }
 
+    pub fn task_line(&self, id: TaskId) -> Result<String, LibraryError> {
+        let Some(task) = self.tasks.iter().find(|task| task.id == id) else {
+            return Err(LibraryError::MissingTask);
+        };
+        let error_code = match &task.state {
+            TaskState::Queued => "",
+            TaskState::Failed { error_code } => error_code.as_str(),
+        };
+        Ok(format!(
+            "{},{},{},{}",
+            task.bytes, task.retries, task.elapsed_ms, error_code
+        ))
+    }
+
     pub fn tasks(&self) -> impl Iterator<Item = &Task> {
         self.tasks.iter()
     }
