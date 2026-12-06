@@ -3605,3 +3605,207 @@ fn a_two_byte_body_fits_again_after_canceling_both_refilled_zero_size_bodies() {
     assert_eq!(queue.body(first_stored.handle), None);
     assert_eq!(queue.body(stored.handle), None);
 }
+
+#[test]
+fn canceling_the_restored_zero_size_two_byte_body_frees_both_bytes() {
+    let mut queue = UploadQueue::default();
+    let two = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 0,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let two_body = b"xy";
+    let stored = queue
+        .put_leaving_reserve(&two, two_body, 202, 200)
+        .expect("accepted");
+    assert!(stored.wrote);
+    assert_eq!(queue.queued_bytes(), 2);
+    assert_eq!(queue.body(stored.handle), Some(two_body.as_slice()));
+
+    queue.cancel(stored.handle);
+    assert_eq!(queue.queued_bytes(), 0);
+    assert_eq!(queue.body(stored.handle), None);
+
+    let first = PutMeta {
+        name: "b.jpg".to_string(),
+        size: 0,
+        sha256: "b".to_string(),
+        ..two.clone()
+    };
+    let first_body = b"z";
+    let first_stored = queue
+        .put_leaving_reserve(&first, first_body, 202, 200)
+        .expect("accepted");
+    assert!(first_stored.wrote);
+    assert_eq!(queue.queued_bytes(), 1);
+    assert_eq!(queue.body(first_stored.handle), Some(first_body.as_slice()));
+    assert_eq!(queue.body(stored.handle), None);
+
+    let second = PutMeta {
+        name: "c.jpg".to_string(),
+        size: 0,
+        sha256: "c".to_string(),
+        ..two.clone()
+    };
+    let second_body = b"w";
+    let second_stored = queue
+        .put_leaving_reserve(&second, second_body, 202, 200)
+        .expect("accepted");
+    assert!(second_stored.wrote);
+    assert_eq!(queue.queued_bytes(), 2);
+    assert_eq!(
+        queue.body(second_stored.handle),
+        Some(second_body.as_slice())
+    );
+    assert_eq!(queue.body(first_stored.handle), Some(first_body.as_slice()));
+    assert_eq!(queue.body(stored.handle), None);
+
+    let third = PutMeta {
+        name: "d.jpg".to_string(),
+        size: 0,
+        sha256: "d".to_string(),
+        ..two.clone()
+    };
+    assert!(queue.put_leaving_reserve(&third, b"v", 202, 200).is_none());
+    assert_eq!(queue.queued_bytes(), 2);
+    assert_eq!(queue.body(first_stored.handle), Some(first_body.as_slice()));
+    assert_eq!(
+        queue.body(second_stored.handle),
+        Some(second_body.as_slice())
+    );
+    assert_eq!(queue.body(stored.handle), None);
+
+    queue.cancel(first_stored.handle);
+    assert_eq!(queue.queued_bytes(), 1);
+    assert_eq!(queue.body(first_stored.handle), None);
+    assert_eq!(
+        queue.body(second_stored.handle),
+        Some(second_body.as_slice())
+    );
+    assert_eq!(queue.body(stored.handle), None);
+
+    let fourth = PutMeta {
+        name: "e.jpg".to_string(),
+        size: 0,
+        sha256: "e".to_string(),
+        ..two.clone()
+    };
+    let fourth_body = b"u";
+    let fourth_stored = queue
+        .put_leaving_reserve(&fourth, fourth_body, 202, 200)
+        .expect("accepted");
+    assert!(fourth_stored.wrote);
+    assert_eq!(queue.queued_bytes(), 2);
+    assert_eq!(
+        queue.body(fourth_stored.handle),
+        Some(fourth_body.as_slice())
+    );
+    assert_eq!(
+        queue.body(second_stored.handle),
+        Some(second_body.as_slice())
+    );
+    assert_eq!(queue.body(first_stored.handle), None);
+    assert_eq!(queue.body(stored.handle), None);
+
+    let fifth = PutMeta {
+        name: "f.jpg".to_string(),
+        size: 0,
+        sha256: "f".to_string(),
+        ..two.clone()
+    };
+    assert!(queue.put_leaving_reserve(&fifth, b"t", 202, 200).is_none());
+    assert_eq!(queue.queued_bytes(), 2);
+    assert_eq!(
+        queue.body(fourth_stored.handle),
+        Some(fourth_body.as_slice())
+    );
+    assert_eq!(
+        queue.body(second_stored.handle),
+        Some(second_body.as_slice())
+    );
+    assert_eq!(queue.body(first_stored.handle), None);
+    assert_eq!(queue.body(stored.handle), None);
+
+    queue.cancel(second_stored.handle);
+    assert_eq!(queue.queued_bytes(), 1);
+    assert_eq!(queue.body(second_stored.handle), None);
+    assert_eq!(
+        queue.body(fourth_stored.handle),
+        Some(fourth_body.as_slice())
+    );
+    assert_eq!(queue.body(first_stored.handle), None);
+    assert_eq!(queue.body(stored.handle), None);
+
+    queue.cancel(fourth_stored.handle);
+    assert_eq!(queue.queued_bytes(), 0);
+    assert_eq!(queue.body(fourth_stored.handle), None);
+    assert_eq!(queue.body(second_stored.handle), None);
+    assert_eq!(queue.body(first_stored.handle), None);
+    assert_eq!(queue.body(stored.handle), None);
+
+    let sixth = PutMeta {
+        name: "g.jpg".to_string(),
+        size: 0,
+        sha256: "g".to_string(),
+        ..two.clone()
+    };
+    let sixth_body = b"sr";
+    let sixth_stored = queue
+        .put_leaving_reserve(&sixth, sixth_body, 202, 200)
+        .expect("accepted");
+    assert!(sixth_stored.wrote);
+    assert_eq!(queue.queued_bytes(), 2);
+    assert_eq!(queue.body(sixth_stored.handle), Some(sixth_body.as_slice()));
+    assert_eq!(queue.body(fourth_stored.handle), None);
+    assert_eq!(queue.body(second_stored.handle), None);
+    assert_eq!(queue.body(first_stored.handle), None);
+    assert_eq!(queue.body(stored.handle), None);
+
+    let seventh = PutMeta {
+        name: "h.jpg".to_string(),
+        size: 0,
+        sha256: "h".to_string(),
+        ..two.clone()
+    };
+    assert!(queue
+        .put_leaving_reserve(&seventh, b"q", 202, 200)
+        .is_none());
+    assert_eq!(queue.queued_bytes(), 2);
+    assert_eq!(queue.body(sixth_stored.handle), Some(sixth_body.as_slice()));
+    assert_eq!(queue.body(fourth_stored.handle), None);
+    assert_eq!(queue.body(second_stored.handle), None);
+    assert_eq!(queue.body(first_stored.handle), None);
+    assert_eq!(queue.body(stored.handle), None);
+
+    queue.cancel(sixth_stored.handle);
+    assert_eq!(queue.queued_bytes(), 0);
+    assert_eq!(queue.body(sixth_stored.handle), None);
+    assert_eq!(queue.body(fourth_stored.handle), None);
+    assert_eq!(queue.body(second_stored.handle), None);
+    assert_eq!(queue.body(first_stored.handle), None);
+    assert_eq!(queue.body(stored.handle), None);
+
+    let eighth = PutMeta {
+        name: "i.jpg".to_string(),
+        size: 0,
+        sha256: "i".to_string(),
+        ..two
+    };
+    let eighth_body = b"p";
+    let eighth_stored = queue
+        .put_leaving_reserve(&eighth, eighth_body, 202, 200)
+        .expect("accepted");
+    assert!(eighth_stored.wrote);
+    assert_eq!(queue.queued_bytes(), 1);
+    assert_eq!(
+        queue.body(eighth_stored.handle),
+        Some(eighth_body.as_slice())
+    );
+    assert_eq!(queue.body(sixth_stored.handle), None);
+    assert_eq!(queue.body(fourth_stored.handle), None);
+    assert_eq!(queue.body(second_stored.handle), None);
+    assert_eq!(queue.body(first_stored.handle), None);
+    assert_eq!(queue.body(stored.handle), None);
+}
