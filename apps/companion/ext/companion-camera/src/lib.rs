@@ -3,8 +3,8 @@ use std::fs;
 
 use nsh_core::prelude::*;
 use nx_camera::{
-    Aperture, CameraId, FocusMode, FrameCap, Interval, Iso, Objects, Pairing, PtpSession, Radio,
-    Recording, SelfTimer, SessionConfig, ShutterSpeed, WhiteBalance, handoff,
+    Aperture, CameraId, FocusMode, FrameCap, Interval, IntervalRun, Iso, Objects, Pairing,
+    PtpSession, Radio, Recording, SelfTimer, SessionConfig, ShutterSpeed, WhiteBalance, handoff,
 };
 use nx_contract::{NetworkConfig, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_core::UploadQueue;
@@ -255,6 +255,16 @@ impl MockCamera {
             .count_interval_frame()
             .map_err(|err| err.to_string())?;
         Ok(format!("taken {}", open.objects.interval_frames()))
+    }
+
+    pub fn interval_run(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        Ok(match open.objects.interval_run() {
+            IntervalRun::Running => "interval on".to_owned(),
+            IntervalRun::Idle => String::new(),
+        })
     }
 
     /// Sets flash compensation and returns the stored stops.
