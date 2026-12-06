@@ -323,6 +323,23 @@ pub fn luminance_histogram(rgb: &[u8]) -> [u32; 256] {
     bins
 }
 
+/// 256-bin red, green, and blue counts of row-major 8-bit sRGB.
+///
+/// Returns `(red, green, blue)`. Pixel `(r, g, b)` increments red bin `r`,
+/// green bin `g`, and blue bin `b`, including code 0.
+/// An empty buffer is three arrays of 256 zeros.
+pub fn rgb_histogram(rgb: &[u8]) -> ([u32; 256], [u32; 256], [u32; 256]) {
+    let mut red = [0u32; 256];
+    let mut green = [0u32; 256];
+    let mut blue = [0u32; 256];
+    for pixel in rgb.chunks_exact(3) {
+        red[usize::from(pixel[0])] += 1;
+        green[usize::from(pixel[1])] += 1;
+        blue[usize::from(pixel[2])] += 1;
+    }
+    (red, green, blue)
+}
+
 pub fn passes_precision_gate(rmse: f64, psnr_db: f64) -> bool {
     const MAX_RMSE_OF_FULL_SCALE: f64 = 0.015;
     const MIN_PSNR_DB: f64 = 37.0;
