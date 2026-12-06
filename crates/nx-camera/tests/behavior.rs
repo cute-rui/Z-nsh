@@ -3896,7 +3896,7 @@ fn a_third_count_after_restarting_with_no_cap_stays_running_and_leaves_the_cap_t
 }
 
 #[test]
-fn putting_the_frame_cap_back_at_three_leaves_the_run_running_and_the_next_count_stops_and_leaves_the_cap_the_interval_the_focus_point_the_focus_mode_the_self_timer_daylight_white_balance_the_fine_tune_the_elapsed_seconds_the_recording_the_exposure_the_flash_the_aperture_the_shutter_and_the_iso(
+fn putting_the_frame_cap_back_at_three_stops_the_run_and_leaves_the_count_and_a_further_count_stays_idle_and_leaves_the_cap_the_interval_the_focus_point_the_focus_mode_the_self_timer_daylight_white_balance_the_fine_tune_the_elapsed_seconds_the_recording_the_exposure_the_flash_the_aperture_the_shutter_and_the_iso(
 ) {
     let paired = finish_pairing("cam", &config(1, 2, 1));
     let mut objects = Objects::open(&paired);
@@ -3997,11 +3997,14 @@ fn putting_the_frame_cap_back_at_three_leaves_the_run_running_and_the_next_count
 
     objects.set_frame_cap(FrameCap::Frames(2)).expect("2 again");
     assert_eq!(objects.interval_frames(), 3);
-    assert_eq!(objects.interval_run(), IntervalRun::Running);
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
     assert_eq!(objects.frame_cap(), FrameCap::Frames(2));
 
-    assert_eq!(objects.count_interval_frame(), Ok(()));
-    assert_eq!(objects.interval_frames(), 4);
+    assert_eq!(
+        objects.count_interval_frame(),
+        Err(IntervalRunError::AlreadyIdle)
+    );
+    assert_eq!(objects.interval_frames(), 3);
     assert_eq!(objects.interval_run(), IntervalRun::Idle);
 
     assert_eq!(objects.frame_cap(), FrameCap::Frames(2));

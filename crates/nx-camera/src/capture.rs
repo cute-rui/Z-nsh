@@ -746,17 +746,11 @@ impl Objects {
     }
 
     pub fn set_frame_cap(&mut self, cap: FrameCap) -> Result<(), FrameCapError> {
-        let stop_when_met = match self.frame_cap {
-            FrameCap::None => false,
-            FrameCap::Frames(_) => true,
-        };
         self.frame_cap = match cap {
             FrameCap::None | FrameCap::Frames(1..=10000) => cap,
             FrameCap::Frames(_) => return Err(FrameCapError::OutOfRange),
         };
-        if stop_when_met {
-            self.stop_interval_if_frame_cap_met();
-        }
+        self.stop_interval_if_frame_cap_met();
         Ok(())
     }
 
