@@ -36,6 +36,7 @@ const FINE_TUNE_GREEN: i8 = -2;
 const FOCUS_POINT_X: u16 = 250;
 const FOCUS_POINT_Y: u16 = 750;
 const COMPENSATION_STOPS: f64 = 5.0;
+const FLASH_COMPENSATION_STOPS: f64 = 1.0;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 /// One rendered pixel for the workstation home.
@@ -541,6 +542,27 @@ impl StoredExposure {
     }
 }
 
+/// The flash compensation stored on the paired camera.
+#[class]
+pub struct StoredFlash;
+
+#[class]
+impl StoredFlash {
+    /// The home's flash compensation.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, stores 1.0 stops, and returns that stored flash compensation as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        objects
+            .set_flash_compensation(FLASH_COMPENSATION_STOPS)
+            .map_err(|err| err.to_string())?;
+        Ok(format!("flash{:+}", objects.flash_compensation()))
+    }
+}
+
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -572,4 +594,5 @@ fn native(registry: &mut Registry) {
     registry.class::<StoredFineTune>();
     registry.class::<StoredFocusPoint>();
     registry.class::<StoredExposure>();
+    registry.class::<StoredFlash>();
 }
