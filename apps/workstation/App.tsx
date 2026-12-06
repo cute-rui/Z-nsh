@@ -1,4 +1,4 @@
-import { ExposurePreview, ManualAlbum, ScannedRating, StoredAperture, StoredFocusMode, StoredShutter, StoredWhiteBalance, TaskError, TaskProgress } from "workstation-render";
+import { ExposurePreview, FailedTask, ManualAlbum, ScannedRating, StoredAperture, StoredFocusMode, StoredShutter, StoredWhiteBalance } from "workstation-render";
 import { Text, View, mount } from "nsh";
 import { Window } from "nsh/desktop";
 
@@ -11,8 +11,10 @@ const scanned = new ScannedRating();
 const rating = scanned.text();
 const styleId = scanned.styleId();
 const albumNames = new ManualAlbum().text();
-const taskProgress = new TaskProgress().text();
-const taskError = new TaskError().text();
+const task = new FailedTask();
+const taskProgress = task.progress();
+const taskBytes = task.bytes();
+const taskError = task.error();
 
 function App() {
   const channel = String(preview.channel());
@@ -38,6 +40,7 @@ function App() {
           <Text class="text-sm text-foreground">{rating}</Text>
           <Text class="text-sm text-foreground">{styleId}</Text>
           <Text class="text-sm text-foreground">{taskProgress}</Text>
+          <Text class="text-sm text-foreground">{taskBytes}</Text>
           <Text class="text-sm text-foreground">{taskError}</Text>
         </View>
       </View>
