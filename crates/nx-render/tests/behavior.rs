@@ -3107,3 +3107,8 @@ fn precision_gate_passes_a_chosen_pair() {
 fn precision_gate_fails_a_chosen_pair() {
     assert!(!passes_precision_gate(0.016, 37.0));
 }
+
+#[test]
+fn precision_gate_fails_an_in_range_rmse_with_psnr_under_37() {
+    assert!(!passes_precision_gate(0.015, 36.9));
+}
