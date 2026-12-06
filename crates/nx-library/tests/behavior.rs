@@ -1345,6 +1345,26 @@ fn a_failed_task_keeps_its_elapsed_time_and_rejects_a_later_write() {
 }
 
 #[test]
+fn a_task_reads_back_as_one_csv_line() {
+    let mut library = Library::new();
+    let id = library.enqueue_task("upload");
+    assert_eq!(library.task_line(id).unwrap(), "0,0,0,");
+
+    library.set_task_bytes(id, 4096).unwrap();
+    library.set_task_retries(id, 2).unwrap();
+    library.set_task_elapsed(id, 1500).unwrap();
+    library.fail_task(id, "NETWORK").unwrap();
+    assert_eq!(library.task_line(id).unwrap(), "4096,2,1500,NETWORK");
+
+    let mut other = Library::new();
+    other.enqueue_task("other");
+    let unknown = other.enqueue_task("later");
+    let error = library.task_line(unknown).unwrap_err();
+    assert!(matches!(error, LibraryError::MissingTask));
+    assert_eq!(library.task_line(id).unwrap(), "4096,2,1500,NETWORK");
+}
+
+#[test]
 fn updating_an_unknown_task_leaves_the_stored_row() {
     let mut library = Library::new();
     let id = library.enqueue_task("export");
