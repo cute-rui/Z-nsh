@@ -18,6 +18,14 @@ pub struct FolderId(u64);
 pub struct FileId(u64);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AlbumId(u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlbumRule {
+    RatingAtLeast(Rating),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Relation {
     pub a_id: FileId,
     pub b_id: FileId,
@@ -53,6 +61,13 @@ pub struct File {
     pub headline: Option<String>,
     pub rights: Option<String>,
     pub subject: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Album {
+    pub id: AlbumId,
+    pub name: String,
+    pub rule: AlbumRule,
 }
 
 struct ObservedFolder {
@@ -152,9 +167,11 @@ impl std::error::Error for LibraryError {
 pub struct Library {
     next_folder: u64,
     next_file: u64,
+    next_album: u64,
     folders: HashMap<PathBuf, Folder>,
     files: HashMap<(PathBuf, String), File>,
     relations: Vec<Relation>,
+    albums: Vec<Album>,
 }
 
 impl Library {
@@ -162,9 +179,11 @@ impl Library {
         Self {
             next_folder: 0,
             next_file: 0,
+            next_album: 0,
             folders: HashMap::new(),
             files: HashMap::new(),
             relations: Vec::new(),
+            albums: Vec::new(),
         }
     }
 
@@ -184,6 +203,32 @@ impl Library {
 
     pub fn relations(&self) -> impl Iterator<Item = &Relation> {
         self.relations.iter()
+    }
+
+    pub fn add_album(&mut self, name: &str, rule: AlbumRule) -> AlbumId {
+        self.next_album += 1;
+        let id = AlbumId(self.next_album);
+        self.albums.push(Album {
+            id,
+            name: name.to_owned(),
+            rule,
+        });
+        id
+    }
+
+    pub fn albums(&self) -> impl Iterator<Item = &Album> {
+        self.albums.iter()
+    }
+
+    pub fn album_files(&self, id: AlbumId) -> impl Iterator<Item = &File> {
+        let rule = self
+            .albums
+            .iter()
+            .find(|album| album.id == id)
+            .map(|album| album.rule);
+        self.files
+            .values()
+            .filter(move |file| rule.is_some_and(|rule| matches_rule(file, rule)))
     }
 
     pub fn set_rating(jpeg: &Path, stars: i64) -> Result<(), LibraryError> {
@@ -422,6 +467,14 @@ fn sha1_head(path: &Path) -> io::Result<String> {
     let mut bytes = Vec::with_capacity(HEAD_BYTES as usize);
     file.take(HEAD_BYTES).read_to_end(&mut bytes)?;
     Ok(sha1::hex(&bytes))
+}
+
+fn matches_rule(file: &File, rule: AlbumRule) -> bool {
+    match rule {
+        AlbumRule::RatingAtLeast(min) => file
+            .rating
+            .is_some_and(|rating| rating.value() >= min.value()),
+    }
 }
 
 const RAW_JPEG: &str = "raw-jpeg";

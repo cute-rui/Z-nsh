@@ -5,7 +5,7 @@ use std::time::UNIX_EPOCH;
 
 use nx_contract::{Adjust, Crop, Exposure, Label, Rating};
 use nx_core::{read_sidecar, write_sidecar};
-use nx_library::{File, Library, LibraryError, Relation};
+use nx_library::{AlbumRule, File, Library, LibraryError, Relation};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -1044,6 +1044,41 @@ fn subject_on_a_nef_writes_nothing() {
     let error = Library::set_subject(&raw, &["bride"]).unwrap_err();
     assert!(matches!(error, LibraryError::NotAJpeg));
     assert_eq!(entry_names(&scratch.path), ["photo.nef"]);
+}
+
+#[test]
+fn rating_at_least_keeps_files_at_or_above_the_threshold() {
+    let scratch = Scratch::new();
+    let five = scratch.path.join("five.jpg");
+    let two = scratch.path.join("two.jpg");
+    let plain = scratch.path.join("plain.jpg");
+    fs::write(&five, b"five").unwrap();
+    fs::write(&two, b"two").unwrap();
+    fs::write(&plain, b"plain").unwrap();
+    Library::set_rating(&five, 5).unwrap();
+    Library::set_rating(&two, 2).unwrap();
+
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    library.add_album("picks", AlbumRule::RatingAtLeast(Rating::new(4).unwrap()));
+    assert_eq!(album_file_names(&library, "picks"), ["five.jpg"]);
+
+    library.add_album("more", AlbumRule::RatingAtLeast(Rating::new(2).unwrap()));
+    assert_eq!(album_file_names(&library, "picks"), ["five.jpg"]);
+    assert_eq!(album_file_names(&library, "more"), ["five.jpg", "two.jpg"]);
+}
+
+fn album_file_names(library: &Library, name: &str) -> Vec<String> {
+    let album = library
+        .albums()
+        .find(|album| album.name == name)
+        .unwrap_or_else(|| panic!("missing album {name}"));
+    let mut names = library
+        .album_files(album.id)
+        .map(|file| file.name.clone())
+        .collect::<Vec<_>>();
+    names.sort();
+    names
 }
 
 fn exposure_stops(adjust: &Option<Adjust>) -> Option<f64> {
