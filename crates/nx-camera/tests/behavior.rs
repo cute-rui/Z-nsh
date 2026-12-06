@@ -2,11 +2,11 @@ use std::collections::HashSet;
 
 use nx_camera::{
     handoff, put_meta, Advertisement, Aperture, ApertureError, CameraId, CaptureError,
-    CompensationError, Discovery, FocusMode, FocusModeError, FocusPoint, FocusPointError, Iso,
-    IsoError, LinkFailure, ObjectId, Objects, PairError, Paired, Pairing, PairingStore, PtpSession,
-    Radio, Recording, RecordingError, SelfTimer, SelfTimerError, SessionConfig, ShutterSpeed,
-    ShutterSpeedError, WhiteBalance, WhiteBalanceError, WhiteBalanceFineTune,
-    WhiteBalanceFineTuneError, RECONNECT_LIMIT,
+    CompensationError, Discovery, FocusMode, FocusModeError, FocusPoint, FocusPointError, Interval,
+    IntervalError, Iso, IsoError, LinkFailure, ObjectId, Objects, PairError, Paired, Pairing,
+    PairingStore, PtpSession, Radio, Recording, RecordingError, SelfTimer, SelfTimerError,
+    SessionConfig, ShutterSpeed, ShutterSpeedError, WhiteBalance, WhiteBalanceError,
+    WhiteBalanceFineTune, WhiteBalanceFineTuneError, RECONNECT_LIMIT,
 };
 use nx_contract::{
     ConfigCharacteristic, NetworkConfig, Retry, UploadErrorCode, BLE_CONFIG_BASE, BLE_DEVICE_INFO,
@@ -562,6 +562,29 @@ fn recording_stores_elapsed_seconds_the_caller_sets() {
     assert_eq!(objects.recording(), Recording::Recording);
     assert_eq!(objects.elapsed_seconds(), 0);
     assert_eq!(objects.focus_point(), FocusPoint { x: 500, y: 500 });
+}
+
+#[test]
+fn interval_after_pairing_stores_a_day_and_leaves_elapsed_seconds() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    assert_eq!(objects.interval(), Interval::Off);
+    assert_eq!(objects.elapsed_seconds(), 0);
+    objects
+        .set_interval(Interval::Seconds(86400))
+        .expect("86400");
+    assert_eq!(objects.interval(), Interval::Seconds(86400));
+    assert_eq!(
+        objects.set_interval(Interval::Seconds(0)),
+        Err(IntervalError::OutOfRange)
+    );
+    assert_eq!(objects.interval(), Interval::Seconds(86400));
+    assert_eq!(
+        objects.set_interval(Interval::Seconds(86401)),
+        Err(IntervalError::OutOfRange)
+    );
+    assert_eq!(objects.interval(), Interval::Seconds(86400));
+    assert_eq!(objects.elapsed_seconds(), 0);
 }
 
 #[test]
