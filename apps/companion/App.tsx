@@ -9,6 +9,7 @@ const albumNames = new ManualAlbum().text();
 function App() {
   const cameras = createNavStack(["cameras"]);
   const camera = signal("");
+  const activity = signal("");
   const shot = signal("");
   const frames = signal("");
   const compensation = signal("");
@@ -24,6 +25,7 @@ function App() {
   const press = () => {
     if (camera() === "") {
       camera.set(link.pair());
+      activity.set(link.startRecording());
       compensation.set(link.setCompensation());
       iso.set(link.setIso());
       shutterSpeed.set(link.setShutterSpeed());
@@ -63,6 +65,9 @@ function App() {
               <Text class="text-base text-foreground">No camera is paired.</Text>
             ) : (
               <Text class="text-base text-foreground">{camera()}</Text>
+            )}
+            {activity() === "" ? null : (
+              <Text class="text-base text-foreground">{activity()}</Text>
             )}
             {compensation() === "" ? null : (
               <Text class="text-base text-foreground">{compensation()}</Text>
