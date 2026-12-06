@@ -1,8 +1,9 @@
-import { ExposurePreview } from "workstation-render";
+import { ExposurePreview, ScannedRating } from "workstation-render";
 import { Text, View, mount } from "nsh";
 import { Window } from "nsh/desktop";
 
 const preview = new ExposurePreview();
+const rating = new ScannedRating().text();
 
 function App() {
   const channel = String(preview.channel());
@@ -18,6 +19,7 @@ function App() {
         <View class="w-72 border-l border-border p-3" role="region">
           <Text class="text-sm font-medium text-foreground">Edit</Text>
           <Text class="text-sm text-foreground">{channel}</Text>
+          <Text class="text-sm text-foreground">{rating}</Text>
         </View>
       </View>
     </Window>
