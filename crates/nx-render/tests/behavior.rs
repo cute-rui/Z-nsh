@@ -1217,6 +1217,28 @@ fn grade_preview_log2_histogram_white_100_eight_pixels_puts_three_in_bin_255() {
 }
 
 #[test]
+fn grade_preview_log2_histogram_white_100_fifteen_pixels_puts_four_in_bin_255() {
+    let image = Image::new(15, 1, vec![118; 45]).unwrap();
+    let mut bins = [0; 256];
+    bins[255] = 4;
+    assert_eq!(
+        grade_preview_log2_histogram(
+            &image,
+            Exposure::new(1.0).unwrap(),
+            frame(15, 1),
+            0,
+            1000,
+            1000,
+            0,
+            0,
+            0,
+            100,
+        ),
+        bins
+    );
+}
+
+#[test]
 fn grade_preview_log2_histogram_black_200_puts_one_in_bin_0() {
     let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
     let mut bins = [0; 256];
