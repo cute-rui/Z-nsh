@@ -951,3 +951,25 @@ fn a_paused_queue_still_refuses_a_put_after_cancel_frees_the_name() {
     assert_eq!(queue.body(accepted.handle), Some(second_body.as_slice()));
     assert_eq!(queue.body(stored.handle), None);
 }
+
+#[test]
+fn an_empty_upload_body_is_stored_once() {
+    let mut queue = UploadQueue::default();
+    let meta = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 0,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let first = queue.put(&meta, b"");
+    assert!(first.wrote);
+    assert_eq!(queue.queued_bytes(), 0);
+    assert_eq!(queue.body(first.handle), Some(b"".as_slice()));
+
+    let second = queue.put(&meta, b"");
+    assert!(!second.wrote);
+    assert_eq!(second.handle, first.handle);
+    assert_eq!(queue.queued_bytes(), 0);
+    assert_eq!(queue.body(first.handle), Some(b"".as_slice()));
+}
