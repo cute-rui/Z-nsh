@@ -42,4 +42,5 @@ test("shows folders, grid, and edit", async () => {
   expect(app.texts()).toContain("+5");
   expect(app.texts()).toContain("flash+1");
   expect(app.texts()).toContain("12s");
+  expect(app.texts()).toContain("10s");
 });
