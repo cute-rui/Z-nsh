@@ -31,6 +31,8 @@ const TASK_ERROR: &str = "NETWORK";
 const APERTURE_TENTHS: u16 = 28;
 const SHUTTER_DENOMINATOR: u16 = 125;
 const ISO_STOP: u16 = 3200;
+const FINE_TUNE_AMBER: i8 = 3;
+const FINE_TUNE_GREEN: i8 = -2;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 /// One rendered pixel for the workstation home.
@@ -471,6 +473,28 @@ impl StoredIso {
     }
 }
 
+/// The white-balance fine tune stored on the paired camera.
+#[class]
+pub struct StoredFineTune;
+
+#[class]
+impl StoredFineTune {
+    /// The home's fine tune.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, stores amber 3 and green -2, and returns that stored pair as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        objects
+            .set_white_balance_fine_tune(FINE_TUNE_AMBER, FINE_TUNE_GREEN)
+            .map_err(|err| err.to_string())?;
+        let tune = objects.white_balance_fine_tune();
+        Ok(format!("a{:+} g{:+}", tune.amber, tune.green))
+    }
+}
+
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -499,4 +523,5 @@ fn native(registry: &mut Registry) {
     registry.class::<StoredWhiteBalance>();
     registry.class::<StoredFocusMode>();
     registry.class::<StoredIso>();
+    registry.class::<StoredFineTune>();
 }
