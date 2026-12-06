@@ -22,6 +22,7 @@ const FINE_TUNE_GREEN: i8 = -2;
 const SELF_TIMER_SECONDS: u16 = 10;
 const FOCUS_POINT_X: u16 = 250;
 const FOCUS_POINT_Y: u16 = 750;
+const ELAPSED_SECONDS: u64 = 12;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 struct OpenCamera {
@@ -67,6 +68,17 @@ impl MockCamera {
             Recording::Recording => "recording".to_owned(),
             Recording::Stopped => String::new(),
         })
+    }
+
+    /// Sets the elapsed seconds and returns the stored count.
+    pub fn set_elapsed_seconds(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        open.objects
+            .set_elapsed_seconds(ELAPSED_SECONDS)
+            .map_err(|err| err.to_string())?;
+        Ok(format!("{}s", open.objects.elapsed_seconds()))
     }
 
     /// Sets compensation and returns the stored stops.
