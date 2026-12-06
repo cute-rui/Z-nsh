@@ -50,6 +50,7 @@ pub struct File {
     pub crop: Option<Crop>,
     pub style_id: Option<String>,
     pub adjust: Option<Adjust>,
+    pub headline: Option<String>,
 }
 
 struct ObservedFolder {
@@ -71,6 +72,7 @@ struct ObservedFile {
     crop: Option<Crop>,
     style_id: Option<String>,
     adjust: Option<Adjust>,
+    headline: Option<String>,
 }
 
 struct Snapshot {
@@ -96,6 +98,7 @@ pub enum LibraryError {
     Crop,
     Style,
     Adjust,
+    Headline,
     NotAJpeg,
     Document,
     Io(io::Error),
@@ -110,6 +113,7 @@ impl fmt::Display for LibraryError {
             LibraryError::Crop => f.write_str("crop is not x,y,w,h,angle"),
             LibraryError::Style => f.write_str("style id is empty or a path"),
             LibraryError::Adjust => f.write_str("adjust is not valid"),
+            LibraryError::Headline => f.write_str("headline is empty"),
             LibraryError::NotAJpeg => f.write_str("only a jpeg stores a sidecar"),
             LibraryError::Document => f.write_str("sidecar document cannot be updated"),
             LibraryError::Io(err) => write!(f, "{err}"),
@@ -128,6 +132,7 @@ impl std::error::Error for LibraryError {
             | LibraryError::Crop
             | LibraryError::Style
             | LibraryError::Adjust
+            | LibraryError::Headline
             | LibraryError::NotAJpeg
             | LibraryError::Document => None,
         }
@@ -222,6 +227,16 @@ impl Library {
         write_jpeg_field(jpeg, "adjust", value)
     }
 
+    pub fn set_headline(jpeg: &Path, text: &str) -> Result<(), LibraryError> {
+        if format_of(jpeg) != "jpeg" {
+            return Err(LibraryError::NotAJpeg);
+        }
+        if text.is_empty() {
+            return Err(LibraryError::Headline);
+        }
+        write_jpeg_field(jpeg, "headline", Value::from(text))
+    }
+
     fn reconcile(&mut self, snapshot: Snapshot) {
         let mut seen_folders = HashSet::with_capacity(snapshot.folders.len());
         for observed in &snapshot.folders {
@@ -269,6 +284,7 @@ impl Library {
                 file.crop = observed.crop;
                 file.style_id = observed.style_id;
                 file.adjust = observed.adjust;
+                file.headline = observed.headline;
             } else {
                 self.next_file += 1;
                 self.files.insert(
@@ -290,6 +306,7 @@ impl Library {
                         crop: observed.crop,
                         style_id: observed.style_id,
                         adjust: observed.adjust,
+                        headline: observed.headline,
                     },
                 );
             }
@@ -346,6 +363,7 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
                 crop: fields.crop,
                 style_id: fields.style_id,
                 adjust: fields.adjust,
+                headline: fields.headline,
             });
         }
     }
@@ -439,6 +457,7 @@ struct JpegFields {
     crop: Option<Crop>,
     style_id: Option<String>,
     adjust: Option<Adjust>,
+    headline: Option<String>,
 }
 
 fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
@@ -450,6 +469,7 @@ fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
             crop: document.crop,
             style_id: document.style_id,
             adjust: document.adjust,
+            headline: document.headline,
         }),
         Err(SidecarError::Io(err)) if err.kind() == ErrorKind::NotFound => {
             Ok(JpegFields::default())
