@@ -765,6 +765,39 @@ fn grade_preview_black_100_white_200_maps_graded_162_to_158() {
 }
 
 #[test]
+fn grade_preview_black_200_clamps_graded_162_to_0_and_white_100_clamps_it_to_255() {
+    let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
+    let exposure = Exposure::new(1.0).unwrap();
+    let size = frame(1, 1);
+    assert_eq!(
+        grade_preview(&image, exposure, size, 0, 1000, 1000, 0, 0, 0, 255),
+        [162, 162, 162]
+    );
+
+    assert_eq!(
+        grade_preview(&image, exposure, size, 0, 1000, 1000, 0, 0, 200, 255),
+        [0, 0, 0]
+    );
+    let mut below = [0; 256];
+    below[0] = 1;
+    assert_eq!(
+        grade_preview_histogram(&image, exposure, size, 0, 1000, 1000, 0, 0, 200, 255),
+        below
+    );
+
+    assert_eq!(
+        grade_preview(&image, exposure, size, 0, 1000, 1000, 0, 0, 0, 100),
+        [255, 255, 255]
+    );
+    let mut above = [0; 256];
+    above[255] = 1;
+    assert_eq!(
+        grade_preview_histogram(&image, exposure, size, 0, 1000, 1000, 0, 0, 0, 100),
+        above
+    );
+}
+
+#[test]
 fn grade_preview_histogram_zero_contrast_counts_one_in_bin_118() {
     let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
     let exposure = Exposure::new(1.0).unwrap();
