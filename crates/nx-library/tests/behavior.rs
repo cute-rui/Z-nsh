@@ -944,6 +944,38 @@ fn empty_headline_does_not_replace_the_sidecar() {
 }
 
 #[test]
+fn jpeg_caption_comes_back_on_the_next_scan() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    Library::set_rating(&jpeg, 4).unwrap();
+    Library::set_capture_time(&jpeg, 1_700_000_000).unwrap();
+    Library::set_caption(&jpeg, "Dawn").unwrap();
+
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    let file = named(&library, "photo.jpg");
+    assert_eq!(file.caption.as_deref(), Some("Dawn"));
+    assert_eq!(file.rating, Rating::new(4).ok());
+    assert_eq!(file.capture_time, Some(CaptureTime::new(1_700_000_000)));
+
+    let sidecar = scratch.path.join("photo.nxs");
+    let document = read_sidecar(&sidecar).unwrap();
+    assert_eq!(document.caption.as_deref(), Some("Dawn"));
+    assert!(document.extra.get("caption").is_none());
+    assert_eq!(document.rating.map(|rating| rating.value()), Some(4));
+    assert_eq!(
+        document.capture_time().unwrap(),
+        Some(CaptureTime::new(1_700_000_000))
+    );
+
+    let before = fs::read(&sidecar).unwrap();
+    let error = Library::set_caption(&jpeg, "").unwrap_err();
+    assert!(matches!(error, LibraryError::Caption));
+    assert_eq!(fs::read(&sidecar).unwrap(), before);
+}
+
+#[test]
 fn jpeg_rights_comes_back_on_the_next_scan() {
     let scratch = Scratch::new();
     let jpeg = scratch.path.join("photo.jpg");
