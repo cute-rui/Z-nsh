@@ -369,6 +369,24 @@ pub fn scale_saturation(rgb: [u8; 3], thousandths: i32) -> Option<[u8; 3]> {
     }))
 }
 
+/// Pulls each channel above 200 toward 200 by `thousandths` / 1000.
+///
+/// A channel at or below 200 stays. Above 200, the result is
+/// `channel - (channel - 200) * thousandths / 1000`, truncating, then clamped to 0..=255.
+/// Returns `None` when `thousandths` is negative.
+pub fn pull_highlights(rgb: [u8; 3], thousandths: i32) -> Option<[u8; 3]> {
+    const HIGHLIGHT: i64 = 200;
+    if thousandths < 0 {
+        return None;
+    }
+    Some(rgb.map(|channel| {
+        let code = i64::from(channel);
+        let excess = (code - HIGHLIGHT).max(0);
+        let pulled = code - excess * i64::from(thousandths) / 1000;
+        pulled.clamp(0, 255) as u8
+    }))
+}
+
 /// 256-bin Rec. 709 luminance of row-major 8-bit sRGB.
 ///
 /// Pixel `(r, g, b)` increments bin `(54 * r + 183 * g + 19 * b) / 256`.
