@@ -799,6 +799,28 @@ fn shooting_preset_after_pairing_recalls_the_saved_focus_point() {
 }
 
 #[test]
+fn shooting_preset_after_pairing_recalls_the_saved_interval_and_leaves_the_run_idle() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    objects.set_focus_point(250, 750).expect("point");
+    objects.set_interval(Interval::Seconds(2)).expect("2");
+    assert_eq!(objects.save_preset(""), Err(ShootingPresetError::EmptyName));
+    assert_eq!(objects.interval(), Interval::Seconds(2));
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
+    assert_eq!(objects.focus_point(), FocusPoint { x: 250, y: 750 });
+    objects.save_preset("day").expect("day");
+    objects.set_interval(Interval::Off).expect("off");
+    objects.set_focus_point(500, 500).expect("point");
+    assert_eq!(objects.interval(), Interval::Off);
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
+    assert_eq!(objects.focus_point(), FocusPoint { x: 500, y: 500 });
+    objects.recall_preset("day").expect("recall");
+    assert_eq!(objects.interval(), Interval::Seconds(2));
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
+    assert_eq!(objects.focus_point(), FocusPoint { x: 250, y: 750 });
+}
+
+#[test]
 fn interval_run_starts_after_an_interval_is_set_and_stops_back_to_idle() {
     let paired = finish_pairing("cam", &config(1, 2, 1));
     let mut objects = Objects::open(&paired);
