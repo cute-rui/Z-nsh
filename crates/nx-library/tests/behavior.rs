@@ -5,7 +5,7 @@ use std::time::UNIX_EPOCH;
 
 use nx_contract::{Adjust, Crop, Exposure, Label, Rating};
 use nx_core::{read_sidecar, write_sidecar};
-use nx_library::{AlbumRule, File, Library, LibraryError, Relation};
+use nx_library::{AlbumRule, File, Library, LibraryError, Relation, Task, TaskId, TaskState};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -1135,6 +1135,78 @@ fn rescan_drops_a_deleted_jpeg_from_the_manual_album() {
     fs::remove_file(&two).unwrap();
     library.scan(&scratch.path).unwrap();
     assert_eq!(album_file_names(&library, "roll"), ["one.jpg"]);
+}
+
+#[test]
+fn enqueue_returns_a_different_id_each_time() {
+    let mut library = Library::new();
+    let first = library.enqueue_task("export");
+    let second = library.enqueue_task("copy");
+    assert_ne!(first, second);
+    let export = stored_task(&library, first);
+    assert_eq!(export.kind, "export");
+    assert_eq!(export.state, TaskState::Queued);
+    assert_eq!(export.progress.value(), 0);
+    let copy = stored_task(&library, second);
+    assert_eq!(copy.kind, "copy");
+    assert_eq!(copy.state, TaskState::Queued);
+    assert_eq!(copy.progress.value(), 0);
+    assert_eq!(library.tasks().count(), 2);
+}
+
+#[test]
+fn task_progress_accepts_0_through_100_and_rejects_101() {
+    let mut library = Library::new();
+    let id = library.enqueue_task("export");
+    library.set_task_progress(id, 0).unwrap();
+    assert_eq!(stored_task(&library, id).progress.value(), 0);
+    library.set_task_progress(id, 100).unwrap();
+    assert_eq!(stored_task(&library, id).progress.value(), 100);
+    library.set_task_progress(id, 40).unwrap();
+    let error = library.set_task_progress(id, 101).unwrap_err();
+    assert!(matches!(error, LibraryError::Progress));
+    let task = stored_task(&library, id);
+    assert_eq!(task.progress.value(), 40);
+    assert_eq!(task.state, TaskState::Queued);
+}
+
+#[test]
+fn failing_a_task_stores_the_error_code() {
+    let mut library = Library::new();
+    let id = library.enqueue_task("upload");
+    library.set_task_progress(id, 25).unwrap();
+    library.fail_task(id, "NETWORK").unwrap();
+    let task = stored_task(&library, id);
+    assert_eq!(
+        task.state,
+        TaskState::Failed {
+            error_code: "NETWORK".to_owned(),
+        }
+    );
+    assert_eq!(task.progress.value(), 25);
+    assert_eq!(task.kind, "upload");
+}
+
+#[test]
+fn updating_an_unknown_task_leaves_the_stored_row() {
+    let mut library = Library::new();
+    let id = library.enqueue_task("export");
+    library.set_task_progress(id, 10).unwrap();
+    let mut other = Library::new();
+    other.enqueue_task("other");
+    let unknown = other.enqueue_task("later");
+    let progress_error = library.set_task_progress(unknown, 50).unwrap_err();
+    assert!(matches!(progress_error, LibraryError::MissingTask));
+    let fail_error = library.fail_task(unknown, "NETWORK").unwrap_err();
+    assert!(matches!(fail_error, LibraryError::MissingTask));
+    let task = stored_task(&library, id);
+    assert_eq!(task.progress.value(), 10);
+    assert_eq!(task.state, TaskState::Queued);
+    assert_eq!(library.tasks().count(), 1);
+}
+
+fn stored_task(library: &Library, id: TaskId) -> &Task {
+    library.tasks().find(|task| task.id == id).expect("task")
 }
 
 fn album_file_names(library: &Library, name: &str) -> Vec<String> {

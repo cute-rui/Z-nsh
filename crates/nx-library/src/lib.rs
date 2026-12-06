@@ -77,6 +77,40 @@ pub struct Album {
     pub kind: AlbumKind,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TaskId(u64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskProgress(u8);
+
+impl TaskProgress {
+    fn new(value: u8) -> Result<Self, LibraryError> {
+        if value > 100 {
+            Err(LibraryError::Progress)
+        } else {
+            Ok(Self(value))
+        }
+    }
+
+    pub fn value(self) -> u8 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskState {
+    Queued,
+    Failed { error_code: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Task {
+    pub id: TaskId,
+    pub kind: String,
+    pub state: TaskState,
+    pub progress: TaskProgress,
+}
+
 struct ObservedFolder {
     path: PathBuf,
     parent: Option<PathBuf>,
@@ -132,6 +166,8 @@ pub enum LibraryError {
     NotInLibrary,
     MissingAlbum,
     NotManual,
+    MissingTask,
+    Progress,
     Io(io::Error),
     Sidecar(SidecarError),
 }
@@ -152,6 +188,8 @@ impl fmt::Display for LibraryError {
             LibraryError::NotInLibrary => f.write_str("file is not in the library"),
             LibraryError::MissingAlbum => f.write_str("album is missing"),
             LibraryError::NotManual => f.write_str("album is not manual"),
+            LibraryError::MissingTask => f.write_str("task is missing"),
+            LibraryError::Progress => f.write_str("progress out of range"),
             LibraryError::Io(err) => write!(f, "{err}"),
             LibraryError::Sidecar(err) => write!(f, "{err}"),
         }
@@ -175,7 +213,9 @@ impl std::error::Error for LibraryError {
             | LibraryError::Document
             | LibraryError::NotInLibrary
             | LibraryError::MissingAlbum
-            | LibraryError::NotManual => None,
+            | LibraryError::NotManual
+            | LibraryError::MissingTask
+            | LibraryError::Progress => None,
         }
     }
 }
@@ -184,10 +224,12 @@ pub struct Library {
     next_folder: u64,
     next_file: u64,
     next_album: u64,
+    next_task: u64,
     folders: HashMap<PathBuf, Folder>,
     files: HashMap<(PathBuf, String), File>,
     relations: Vec<Relation>,
     albums: Vec<Album>,
+    tasks: Vec<Task>,
 }
 
 impl Library {
@@ -196,10 +238,12 @@ impl Library {
             next_folder: 0,
             next_file: 0,
             next_album: 0,
+            next_task: 0,
             folders: HashMap::new(),
             files: HashMap::new(),
             relations: Vec::new(),
             albums: Vec::new(),
+            tasks: Vec::new(),
         }
     }
 
@@ -258,6 +302,40 @@ impl Library {
 
     pub fn albums(&self) -> impl Iterator<Item = &Album> {
         self.albums.iter()
+    }
+
+    pub fn enqueue_task(&mut self, kind: &str) -> TaskId {
+        self.next_task += 1;
+        let id = TaskId(self.next_task);
+        self.tasks.push(Task {
+            id,
+            kind: kind.to_owned(),
+            state: TaskState::Queued,
+            progress: TaskProgress(0),
+        });
+        id
+    }
+
+    pub fn set_task_progress(&mut self, id: TaskId, progress: u8) -> Result<(), LibraryError> {
+        let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) else {
+            return Err(LibraryError::MissingTask);
+        };
+        task.progress = TaskProgress::new(progress)?;
+        Ok(())
+    }
+
+    pub fn fail_task(&mut self, id: TaskId, error_code: &str) -> Result<(), LibraryError> {
+        let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) else {
+            return Err(LibraryError::MissingTask);
+        };
+        task.state = TaskState::Failed {
+            error_code: error_code.to_owned(),
+        };
+        Ok(())
+    }
+
+    pub fn tasks(&self) -> impl Iterator<Item = &Task> {
+        self.tasks.iter()
     }
 
     pub fn album_files(&self, id: AlbumId) -> impl Iterator<Item = &File> {
