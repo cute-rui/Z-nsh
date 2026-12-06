@@ -1,7 +1,7 @@
 use nx_contract::{ColorProfile, Exposure, Nxa};
 use nx_render::{
-    export, luminance_histogram, passes_precision_gate, preview, render, render_nxa, thumbnail,
-    ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
+    export, luminance_histogram, passes_precision_gate, preview, render, render_nxa, rgb_histogram,
+    thumbnail, ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -66,6 +66,59 @@ fn histogram_counts_the_preview_pixels() {
     let mut bins = [0; 256];
     bins[118] = 1;
     assert_eq!(luminance_histogram(&bytes), bins);
+}
+
+#[test]
+fn pure_red_increments_only_red_bin_255() {
+    let mut red = [0; 256];
+    red[255] = 1;
+    assert_eq!(rgb_histogram(&[255, 0, 0]), (red, [0; 256], [0; 256]));
+}
+
+#[test]
+fn black_pixel_increments_no_bin() {
+    assert_eq!(rgb_histogram(&[0, 0, 0]), ([0; 256], [0; 256], [0; 256]));
+}
+
+#[test]
+fn each_channel_increments_its_own_bin() {
+    let mut red = [0; 256];
+    red[10] = 1;
+    let mut green = [0; 256];
+    green[20] = 1;
+    let mut blue = [0; 256];
+    blue[30] = 1;
+    assert_eq!(rgb_histogram(&[10, 20, 30]), (red, green, blue));
+}
+
+#[test]
+fn empty_pixels_count_as_three_rgb_zero_arrays() {
+    assert_eq!(rgb_histogram(&[]), ([0; 256], [0; 256], [0; 256]));
+}
+
+#[test]
+fn gray_118_increments_bin_118_on_every_channel_and_luminance() {
+    let mut bins = [0; 256];
+    bins[118] = 1;
+    assert_eq!(rgb_histogram(&[118, 118, 118]), (bins, bins, bins));
+    assert_eq!(luminance_histogram(&[118, 118, 118]), bins);
+}
+
+#[test]
+fn two_pure_red_pixels_put_2_in_red_bin_255() {
+    let mut red = [0; 256];
+    red[255] = 2;
+    assert_eq!(
+        rgb_histogram(&[255, 0, 0, 255, 0, 0]),
+        (red, [0; 256], [0; 256])
+    );
+}
+
+#[test]
+fn rgb_histogram_ignores_a_trailing_partial_pixel() {
+    let mut red = [0; 256];
+    red[255] = 1;
+    assert_eq!(rgb_histogram(&[255, 0, 0, 9]), (red, [0; 256], [0; 256]));
 }
 
 #[test]
