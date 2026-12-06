@@ -26,6 +26,7 @@ function App() {
   const frameCap = signal("");
   const intervalFrames = signal("");
   const intervalRun = signal("");
+  const preset = signal("");
   const flashCompensation = signal("");
   const press = () => {
     if (camera() === "") {
@@ -45,6 +46,7 @@ function App() {
       frameCap.set(link.setFrameCap());
       intervalFrames.set(link.startAndCountIntervalFrame());
       intervalRun.set(link.intervalRun());
+      preset.set(link.saveAndRecallPreset());
       flashCompensation.set(link.setFlashCompensation());
       frames.set(link.burst());
       return;
@@ -63,7 +65,7 @@ function App() {
           }
           title="Camera list"
         >
-          <View class="flex-1 items-center justify-center gap-3 px-6">
+          <View class="flex-1 items-center justify-center gap-2 px-6">
             <Text class="text-base text-foreground">{scanned.rating}</Text>
             {scanned.protect === "" ? null : (
               <Text class="text-base text-foreground">{scanned.protect}</Text>
@@ -118,6 +120,9 @@ function App() {
             )}
             {intervalRun() === "" ? null : (
               <Text class="text-base text-foreground">{intervalRun()}</Text>
+            )}
+            {preset() === "" ? null : (
+              <Text class="text-base text-foreground">{preset()}</Text>
             )}
             {flashCompensation() === "" ? null : (
               <Text class="text-base text-foreground">{flashCompensation()}</Text>
