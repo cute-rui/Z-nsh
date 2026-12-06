@@ -657,7 +657,7 @@ pub fn log2_histogram(counts: [u32; 256]) -> [u32; 256] {
 pub fn passes_precision_gate(rmse: f64, psnr_db: f64) -> bool {
     const MAX_RMSE_OF_FULL_SCALE: f64 = 0.015;
     const MIN_PSNR_DB: f64 = 37.0;
-    rmse <= MAX_RMSE_OF_FULL_SCALE && psnr_db >= MIN_PSNR_DB
+    rmse >= 0.0 && rmse <= MAX_RMSE_OF_FULL_SCALE && psnr_db >= MIN_PSNR_DB
 }
 
 fn round_code(channel: f64) -> u8 {
