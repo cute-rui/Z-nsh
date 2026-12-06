@@ -46,6 +46,7 @@ function App() {
       frameCap.set(link.setFrameCap());
       intervalFrames.set(link.startAndCountIntervalFrame());
       preset.set(link.saveAndRecallPreset());
+      focusMode.set(link.focusMode());
       focusPoint.set(link.focusPoint());
       selfTimer.set(link.selfTimer());
       interval.set(link.interval());

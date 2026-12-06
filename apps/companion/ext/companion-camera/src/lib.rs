@@ -190,6 +190,17 @@ impl MockCamera {
         })
     }
 
+    pub fn focus_mode(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_ref() else {
+            return Err("no camera is paired".to_owned());
+        };
+        Ok(match open.objects.focus_mode() {
+            FocusMode::AfS => "AF-S".to_owned(),
+            FocusMode::AfC => "AF-C".to_owned(),
+            FocusMode::Mf => "MF".to_owned(),
+        })
+    }
+
     /// Sets the focus point and returns the stored point.
     pub fn set_focus_point(&mut self) -> Result<String, String> {
         let Some(open) = self.open.as_mut() else {

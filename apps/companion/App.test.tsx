@@ -1,3 +1,4 @@
+import { MockCamera } from "companion-camera";
 import { expect, open, test } from "nsh/test";
 
 test("pairs the mock and shows the put handle", async () => {
@@ -36,6 +37,7 @@ test("pairs the mock and shows the put handle", async () => {
   expect(app.texts()).toContain("Daylight");
   expect(app.texts()).toContain("a+3 g-2");
   expect(app.texts()).toContain("MF");
+  expect(app.count("text:MF")).toBe(1);
   expect(app.texts()).toContain("250,750");
   expect(app.texts()).toContain("10s");
   expect(app.texts()).toContain("every 2s");
@@ -74,4 +76,11 @@ test("pairs the mock and shows the put handle", async () => {
   expect(app.texts()).toContain("protected");
   expect(app.texts()).toContain("one.jpg");
   expect(app.texts()).toContain("two.jpg");
+
+  const read = new MockCamera();
+  read.pair();
+  expect(read.focusMode()).toBe("AF-S");
+  read.setFocusMode();
+  read.saveAndRecallPreset();
+  expect(read.focusMode()).toBe("MF");
 });
