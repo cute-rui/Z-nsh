@@ -3,8 +3,8 @@ use std::fs;
 
 use nsh_core::prelude::*;
 use nx_camera::{
-    Aperture, CameraId, FocusMode, Interval, Iso, Objects, Pairing, Radio, SelfTimer, ShutterSpeed,
-    WhiteBalance,
+    Aperture, CameraId, FocusMode, FrameCap, Interval, Iso, Objects, Pairing, Radio, SelfTimer,
+    ShutterSpeed, WhiteBalance,
 };
 use nx_contract::{NetworkConfig, Nxa, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_library::{Library, TaskState};
@@ -41,6 +41,7 @@ const FLASH_COMPENSATION_STOPS: f64 = 1.0;
 const ELAPSED_SECONDS: u64 = 12;
 const SELF_TIMER_SECONDS: u16 = 10;
 const INTERVAL_SECONDS: u32 = 2;
+const FRAME_CAP_FRAMES: u32 = 24;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 /// One rendered pixel for the workstation home.
@@ -637,6 +638,30 @@ impl StoredInterval {
     }
 }
 
+/// The frame cap stored on the paired camera.
+#[class]
+pub struct StoredFrameCap;
+
+#[class]
+impl StoredFrameCap {
+    /// The home's frame cap.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, stores 24 frames, and returns that stored frame cap as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        objects
+            .set_frame_cap(FrameCap::Frames(FRAME_CAP_FRAMES))
+            .map_err(|err| err.to_string())?;
+        Ok(match objects.frame_cap() {
+            FrameCap::None => String::new(),
+            FrameCap::Frames(frames) => format!("cap {frames}"),
+        })
+    }
+}
+
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -672,4 +697,5 @@ fn native(registry: &mut Registry) {
     registry.class::<StoredElapsed>();
     registry.class::<StoredSelfTimer>();
     registry.class::<StoredInterval>();
+    registry.class::<StoredFrameCap>();
 }
