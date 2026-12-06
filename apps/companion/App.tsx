@@ -54,6 +54,7 @@ function App() {
       elapsedSeconds.set(link.elapsedSeconds());
       compensation.set(link.compensation());
       flashCompensation.set(link.flashCompensation());
+      activity.set(link.recording());
       whiteBalance.set(link.whiteBalance());
       whiteBalanceFineTune.set(link.whiteBalanceFineTune());
       focusPoint.set(link.focusPoint());

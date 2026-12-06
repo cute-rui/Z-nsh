@@ -101,6 +101,7 @@ test("pairs the mock and shows the put handle", async () => {
   expect(read.elapsedSeconds()).toBe("12s");
   expect(read.compensation()).toBe("+5");
   expect(read.flashCompensation()).toBe("flash+1");
+  expect(read.recording()).toBe("recording");
   expect(read.whiteBalance()).toBe("Daylight");
   expect(read.whiteBalanceFineTune()).toBe("a+3 g-2");
 });
