@@ -47,6 +47,7 @@ function App() {
       intervalFrames.set(link.startAndCountIntervalFrame());
       preset.set(link.saveAndRecallPreset());
       focusMode.set(link.focusMode());
+      aperture.set(link.aperture());
       whiteBalance.set(link.whiteBalance());
       whiteBalanceFineTune.set(link.whiteBalanceFineTune());
       focusPoint.set(link.focusPoint());

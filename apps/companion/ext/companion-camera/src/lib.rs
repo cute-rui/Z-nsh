@@ -145,6 +145,24 @@ impl MockCamera {
         })
     }
 
+    pub fn aperture(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_ref() else {
+            return Err("no camera is paired".to_owned());
+        };
+        Ok(match open.objects.aperture() {
+            Aperture::Auto => "Auto".to_owned(),
+            Aperture::Stop(tenths) => {
+                let whole = tenths / 10;
+                let tenth = tenths % 10;
+                if tenth == 0 {
+                    whole.to_string()
+                } else {
+                    format!("{whole}.{tenth}")
+                }
+            }
+        })
+    }
+
     /// Sets white balance and returns the stored mode.
     pub fn set_white_balance(&mut self) -> Result<String, String> {
         let Some(open) = self.open.as_mut() else {
