@@ -453,6 +453,7 @@ pub struct Objects {
     focus_point: FocusPoint,
     self_timer: SelfTimer,
     interval: IntervalTimer,
+    interval_frames: u32,
     frame_cap: FrameCap,
     recording: Recording,
     elapsed_seconds: u64,
@@ -476,6 +477,7 @@ impl Objects {
             focus_point: FocusPoint { x: 500, y: 500 },
             self_timer: SelfTimer::Off,
             interval: IntervalTimer::Off,
+            interval_frames: 0,
             frame_cap: FrameCap::None,
             recording: Recording::Stopped,
             elapsed_seconds: 0,
@@ -701,6 +703,7 @@ impl Objects {
             IntervalTimer::Off => Err(IntervalRunError::IntervalOff),
             IntervalTimer::Idle(seconds) => {
                 self.interval = IntervalTimer::Running(seconds);
+                self.interval_frames = 0;
                 Ok(())
             }
             IntervalTimer::Running(_) => Err(IntervalRunError::AlreadyRunning),
@@ -714,6 +717,26 @@ impl Objects {
                 Ok(())
             }
             IntervalTimer::Off | IntervalTimer::Idle(_) => Err(IntervalRunError::AlreadyIdle),
+        }
+    }
+
+    pub fn interval_frames(&self) -> u32 {
+        self.interval_frames
+    }
+
+    pub fn count_interval_frame(&mut self) -> Result<(), IntervalRunError> {
+        match self.interval {
+            IntervalTimer::Off => Err(IntervalRunError::IntervalOff),
+            IntervalTimer::Idle(_) => Err(IntervalRunError::AlreadyIdle),
+            IntervalTimer::Running(seconds) => {
+                self.interval_frames += 1;
+                if let FrameCap::Frames(cap) = self.frame_cap {
+                    if self.interval_frames >= cap {
+                        self.interval = IntervalTimer::Idle(seconds);
+                    }
+                }
+                Ok(())
+            }
         }
     }
 
