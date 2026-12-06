@@ -4,7 +4,7 @@ use std::fs;
 use nsh_core::prelude::*;
 use nx_camera::{
     Aperture, CameraId, Iso, Objects, Pairing, PtpSession, Radio, SessionConfig, ShutterSpeed,
-    handoff,
+    WhiteBalance, handoff,
 };
 use nx_contract::{NetworkConfig, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_core::UploadQueue;
@@ -107,6 +107,24 @@ impl MockCamera {
                     format!("{whole}.{tenth}")
                 }
             }
+        })
+    }
+
+    /// Sets white balance and returns the stored mode.
+    pub fn set_white_balance(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        open.objects
+            .set_white_balance(WhiteBalance::Daylight)
+            .map_err(|err| err.to_string())?;
+        Ok(match open.objects.white_balance() {
+            WhiteBalance::Auto => "Auto".to_owned(),
+            WhiteBalance::Daylight => "Daylight".to_owned(),
+            WhiteBalance::Cloudy => "Cloudy".to_owned(),
+            WhiteBalance::Tungsten => "Tungsten".to_owned(),
+            WhiteBalance::Fluorescent => "Fluorescent".to_owned(),
+            WhiteBalance::Custom(kelvin) => kelvin.to_string(),
         })
     }
 
