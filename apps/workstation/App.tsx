@@ -12,6 +12,7 @@ const rating = scanned.text();
 const styleId = scanned.styleId();
 const caption = scanned.caption();
 const author = scanned.author();
+const headline = scanned.headline();
 const albumNames = new ManualAlbum().text();
 const task = new FailedTask();
 const taskProgress = task.progress();
@@ -46,6 +47,7 @@ function App() {
           <Text class="text-sm text-foreground">{styleId}</Text>
           <Text class="text-sm text-foreground">{caption}</Text>
           <Text class="text-sm text-foreground">{author}</Text>
+          <Text class="text-sm text-foreground">{headline}</Text>
           <Text class="text-sm text-foreground">{taskProgress}</Text>
           <Text class="text-sm text-foreground">{taskBytes}</Text>
           <Text class="text-sm text-foreground">{taskRetries}</Text>

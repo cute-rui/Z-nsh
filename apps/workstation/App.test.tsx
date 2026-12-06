@@ -15,6 +15,7 @@ test("shows folders, grid, and edit", async () => {
   expect(app.texts()).toContain("standard");
   expect(app.texts()).toContain("Dawn");
   expect(app.texts()).toContain("Ada");
+  expect(app.texts()).toContain("Harbor");
   expect(app.texts()).toContain("one.jpg");
   expect(app.texts()).toContain("two.jpg");
   expect(app.texts()).toContain("40");
