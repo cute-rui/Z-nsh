@@ -1,10 +1,10 @@
 use nx_contract::{ColorProfile, Exposure, Nxa};
 use nx_render::{
     apply_brightness_contrast_saturation, apply_brightness_contrast_saturation_highlights_shadows,
-    export, lift_shadows, log2_histogram, luminance_histogram, passes_precision_gate, preview,
-    pull_highlights, render, render_nxa, rgb_histogram, scale_contrast, scale_saturation,
-    shift_brightness, shift_channel, stretch_levels, thumbnail, Channel, ChromaMatrix, Image,
-    OutputSize, ProfileLut, ToneTable,
+    apply_brightness_contrast_saturation_highlights_shadows_levels, export, lift_shadows,
+    log2_histogram, luminance_histogram, passes_precision_gate, preview, pull_highlights, render,
+    render_nxa, rgb_histogram, scale_contrast, scale_saturation, shift_brightness, shift_channel,
+    stretch_levels, thumbnail, Channel, ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -505,6 +505,70 @@ fn levels_truncate_the_stretch() {
 fn white_at_or_below_black_returns_no_pixel() {
     assert_eq!(stretch_levels([118, 118, 118], 10, 10), None);
     assert_eq!(stretch_levels([0, 118, 255], 255, 0), None);
+}
+
+#[test]
+fn grade_levels_black_10_white_255_turns_118_into_112() {
+    assert_eq!(
+        apply_brightness_contrast_saturation_highlights_shadows_levels(
+            [118, 118, 118],
+            0,
+            1000,
+            1000,
+            0,
+            0,
+            10,
+            255
+        ),
+        Some([112, 112, 112])
+    );
+}
+
+#[test]
+fn grade_highlights_1000_then_levels_turns_255_118_0_into_200_118_0() {
+    assert_eq!(
+        apply_brightness_contrast_saturation_highlights_shadows_levels(
+            [255, 118, 0],
+            0,
+            1000,
+            1000,
+            1000,
+            0,
+            0,
+            255
+        ),
+        Some([200, 118, 0])
+    );
+}
+
+#[test]
+fn grade_levels_white_at_or_below_black_returns_no_pixel() {
+    assert_eq!(
+        apply_brightness_contrast_saturation_highlights_shadows_levels(
+            [118, 118, 118],
+            0,
+            1000,
+            1000,
+            0,
+            0,
+            10,
+            10
+        ),
+        None
+    );
+    assert_eq!(
+        apply_brightness_contrast_saturation_highlights_shadows_levels(
+            [0, 118, 255],
+            0,
+            1000,
+            1000,
+            0,
+            0,
+            255,
+            0
+        ),
+        None
+    );
 }
 
 #[test]
