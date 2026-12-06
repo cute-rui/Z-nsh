@@ -1,0 +1,9 @@
+[package]
+name = "nx-contract"
+version = "0.1.0"
+edition = "2021"
+description = "Shared v1 data model for the Z-nsh camera companion and imaging workstation"
+publish = false
+
+[dependencies]
+serde_json = "1.0.133"
