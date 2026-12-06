@@ -329,6 +329,21 @@ pub fn shift_channel(mut rgb: [u8; 3], channel: Channel, offset: i32) -> [u8; 3]
     rgb
 }
 
+/// Scales each channel's distance from 118 by `thousandths` / 1000, clamping to 0..=255.
+///
+/// Returns `None` when `thousandths` is negative.
+pub fn scale_contrast(rgb: [u8; 3], thousandths: i32) -> Option<[u8; 3]> {
+    const MID_GRAY: i64 = 118;
+    if thousandths < 0 {
+        return None;
+    }
+    Some(rgb.map(|channel| {
+        let delta = i64::from(channel) - MID_GRAY;
+        let scaled = MID_GRAY + delta * i64::from(thousandths) / 1000;
+        scaled.clamp(0, 255) as u8
+    }))
+}
+
 /// 256-bin Rec. 709 luminance of row-major 8-bit sRGB.
 ///
 /// Pixel `(r, g, b)` increments bin `(54 * r + 183 * g + 19 * b) / 256`.
