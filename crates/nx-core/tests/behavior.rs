@@ -461,3 +461,54 @@ fn dropping_one_queued_object_frees_its_bytes() {
     assert_eq!(queue.body(stored.handle), None);
     assert!(queue.attempts().is_empty());
 }
+
+#[test]
+fn a_paused_queue_cancels_one_queued_object() {
+    let mut queue = UploadQueue::default();
+    let first = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 600,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let first_body = vec![b'a'; 600];
+    let stored = queue
+        .put_leaving_reserve(&first, &first_body, 1000, 200)
+        .expect("accepted");
+    assert!(stored.wrote);
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+
+    queue.pause();
+    queue.cancel(stored.handle);
+    assert_eq!(queue.len(), 0);
+    assert_eq!(queue.body(stored.handle), None);
+
+    queue.cancel(stored.handle);
+    assert_eq!(queue.len(), 0);
+    assert_eq!(queue.body(stored.handle), None);
+
+    let next = PutMeta {
+        name: "b.jpg".to_string(),
+        size: 600,
+        sha256: "b".to_string(),
+        ..first
+    };
+    let next_body = vec![b'b'; 600];
+    assert!(queue
+        .put_leaving_reserve(&next, &next_body, 1000, 200)
+        .is_none());
+    assert_eq!(queue.len(), 0);
+    assert_eq!(queue.body(stored.handle), None);
+
+    queue.resume();
+    let accepted = queue
+        .put_leaving_reserve(&next, &next_body, 1000, 200)
+        .expect("accepted");
+    assert!(accepted.wrote);
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue.body(accepted.handle), Some(next_body.as_slice()));
+    assert_eq!(queue.body(stored.handle), None);
+    assert!(queue.attempts().is_empty());
+}
