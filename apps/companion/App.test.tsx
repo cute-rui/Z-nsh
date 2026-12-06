@@ -16,6 +16,7 @@ test("pairs the mock and shows the put handle", async () => {
   expect(app.texts()).not.toContain("MF");
   expect(app.texts()).not.toContain("250,750");
   expect(app.texts()).not.toContain("10s");
+  expect(app.texts()).not.toContain("every 2s");
   expect(app.texts()).not.toContain("flash+1");
   expect(app.texts()).not.toContain("recording");
   expect(app.texts()).not.toContain("12s");
@@ -33,6 +34,7 @@ test("pairs the mock and shows the put handle", async () => {
   expect(app.texts()).toContain("MF");
   expect(app.texts()).toContain("250,750");
   expect(app.texts()).toContain("10s");
+  expect(app.texts()).toContain("every 2s");
   expect(app.texts()).toContain("flash+1");
   expect(app.texts()).toContain("recording");
   expect(app.texts()).toContain("12s");
@@ -53,6 +55,7 @@ test("pairs the mock and shows the put handle", async () => {
   expect(app.texts()).toContain("MF");
   expect(app.texts()).toContain("250,750");
   expect(app.texts()).toContain("10s");
+  expect(app.texts()).toContain("every 2s");
   expect(app.texts()).toContain("flash+1");
   expect(app.texts()).toContain("recording");
   expect(app.texts()).toContain("12s");
