@@ -443,7 +443,7 @@ fn dropping_one_queued_object_frees_its_bytes() {
     assert_eq!(queue.len(), 1);
     assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
 
-    queue.drop(stored.handle);
+    queue.cancel(stored.handle);
     assert_eq!(queue.len(), 0);
     assert_eq!(queue.body(stored.handle), None);
 
@@ -455,7 +455,7 @@ fn dropping_one_queued_object_frees_its_bytes() {
     assert_eq!(queue.body(accepted.handle), Some(second_body.as_slice()));
     assert_eq!(queue.body(stored.handle), None);
 
-    queue.drop(stored.handle);
+    queue.cancel(stored.handle);
     assert_eq!(queue.len(), 1);
     assert_eq!(queue.body(accepted.handle), Some(second_body.as_slice()));
     assert_eq!(queue.body(stored.handle), None);

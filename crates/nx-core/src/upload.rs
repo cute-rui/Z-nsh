@@ -85,7 +85,7 @@ impl UploadQueue {
             .map(|stored| stored.body.as_slice())
     }
 
-    pub fn drop(&mut self, handle: Handle) {
+    pub fn cancel(&mut self, handle: Handle) {
         self.objects.retain(|_, stored| stored.handle != handle);
     }
 
