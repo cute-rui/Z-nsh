@@ -23,6 +23,7 @@ function App() {
   const focusPoint = signal("");
   const selfTimer = signal("");
   const interval = signal("");
+  const frameCap = signal("");
   const flashCompensation = signal("");
   const press = () => {
     if (camera() === "") {
@@ -39,6 +40,7 @@ function App() {
       focusPoint.set(link.setFocusPoint());
       selfTimer.set(link.setSelfTimer());
       interval.set(link.setInterval());
+      frameCap.set(link.setFrameCap());
       flashCompensation.set(link.setFlashCompensation());
       frames.set(link.burst());
       return;
@@ -103,6 +105,9 @@ function App() {
             )}
             {interval() === "" ? null : (
               <Text class="text-base text-foreground">{interval()}</Text>
+            )}
+            {frameCap() === "" ? null : (
+              <Text class="text-base text-foreground">{frameCap()}</Text>
             )}
             {flashCompensation() === "" ? null : (
               <Text class="text-base text-foreground">{flashCompensation()}</Text>
