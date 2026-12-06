@@ -2,11 +2,11 @@ use std::collections::HashSet;
 
 use nx_camera::{
     handoff, put_meta, Advertisement, Aperture, ApertureError, CameraId, CaptureError,
-    CompensationError, Discovery, FocusMode, FocusModeError, FocusPoint, FocusPointError, Interval,
-    IntervalError, Iso, IsoError, LinkFailure, ObjectId, Objects, PairError, Paired, Pairing,
-    PairingStore, PtpSession, Radio, Recording, RecordingError, SelfTimer, SelfTimerError,
-    SessionConfig, ShutterSpeed, ShutterSpeedError, WhiteBalance, WhiteBalanceError,
-    WhiteBalanceFineTune, WhiteBalanceFineTuneError, RECONNECT_LIMIT,
+    CompensationError, Discovery, FocusMode, FocusModeError, FocusPoint, FocusPointError, FrameCap,
+    FrameCapError, Interval, IntervalError, Iso, IsoError, LinkFailure, ObjectId, Objects,
+    PairError, Paired, Pairing, PairingStore, PtpSession, Radio, Recording, RecordingError,
+    SelfTimer, SelfTimerError, SessionConfig, ShutterSpeed, ShutterSpeedError, WhiteBalance,
+    WhiteBalanceError, WhiteBalanceFineTune, WhiteBalanceFineTuneError, RECONNECT_LIMIT,
 };
 use nx_contract::{
     ConfigCharacteristic, NetworkConfig, Retry, UploadErrorCode, BLE_CONFIG_BASE, BLE_DEVICE_INFO,
@@ -585,6 +585,35 @@ fn interval_after_pairing_stores_a_day_and_leaves_elapsed_seconds() {
     );
     assert_eq!(objects.interval(), Interval::Seconds(86400));
     assert_eq!(objects.elapsed_seconds(), 0);
+}
+
+#[test]
+fn frame_cap_after_pairing_stores_a_count_and_leaves_the_interval_off() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    assert_eq!(objects.frame_cap(), FrameCap::None);
+    assert_eq!(objects.interval(), Interval::Off);
+    objects.set_frame_cap(FrameCap::None).expect("none");
+    assert_eq!(objects.frame_cap(), FrameCap::None);
+    for frames in 1..=10000 {
+        objects
+            .set_frame_cap(FrameCap::Frames(frames))
+            .expect("in range");
+        assert_eq!(objects.frame_cap(), FrameCap::Frames(frames));
+    }
+    objects.set_frame_cap(FrameCap::Frames(100)).expect("100");
+    assert_eq!(objects.frame_cap(), FrameCap::Frames(100));
+    assert_eq!(
+        objects.set_frame_cap(FrameCap::Frames(0)),
+        Err(FrameCapError::OutOfRange)
+    );
+    assert_eq!(objects.frame_cap(), FrameCap::Frames(100));
+    assert_eq!(
+        objects.set_frame_cap(FrameCap::Frames(10001)),
+        Err(FrameCapError::OutOfRange)
+    );
+    assert_eq!(objects.frame_cap(), FrameCap::Frames(100));
+    assert_eq!(objects.interval(), Interval::Off);
 }
 
 #[test]
