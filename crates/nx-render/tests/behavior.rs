@@ -1,9 +1,10 @@
 use nx_contract::{ColorProfile, Exposure, Nxa};
 use nx_render::{
-    apply_brightness_contrast_saturation, export, lift_shadows, log2_histogram,
-    luminance_histogram, passes_precision_gate, preview, pull_highlights, render, render_nxa,
-    rgb_histogram, scale_contrast, scale_saturation, shift_brightness, shift_channel,
-    stretch_levels, thumbnail, Channel, ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
+    apply_brightness_contrast_saturation, apply_brightness_contrast_saturation_highlights_shadows,
+    export, lift_shadows, log2_histogram, luminance_histogram, passes_precision_gate, preview,
+    pull_highlights, render, render_nxa, rgb_histogram, scale_contrast, scale_saturation,
+    shift_brightness, shift_channel, stretch_levels, thumbnail, Channel, ChromaMatrix, Image,
+    OutputSize, ProfileLut, ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -416,6 +417,62 @@ fn shadows_5000_clamps_0_to_255() {
 #[test]
 fn negative_shadows_returns_no_pixel() {
     assert_eq!(lift_shadows([0, 54, 255], -1), None);
+}
+
+#[test]
+fn grade_highlights_1000_turns_255_118_0_into_200_118_0() {
+    assert_eq!(
+        apply_brightness_contrast_saturation_highlights_shadows(
+            [255, 118, 0],
+            0,
+            1000,
+            1000,
+            1000,
+            0
+        ),
+        Some([200, 118, 0])
+    );
+}
+
+#[test]
+fn grade_shadows_1000_turns_0_118_118_into_55_118_118() {
+    assert_eq!(
+        apply_brightness_contrast_saturation_highlights_shadows(
+            [0, 118, 118],
+            0,
+            1000,
+            1000,
+            0,
+            1000
+        ),
+        Some([55, 118, 118])
+    );
+}
+
+#[test]
+fn negative_highlight_or_shadow_amount_returns_no_pixel() {
+    assert_eq!(
+        apply_brightness_contrast_saturation_highlights_shadows(
+            [255, 118, 0],
+            0,
+            1000,
+            1000,
+            -1,
+            0
+        ),
+        None
+    );
+    assert_eq!(
+        apply_brightness_contrast_saturation_highlights_shadows(
+            [0, 118, 118],
+            0,
+            1000,
+            1000,
+            0,
+            -1
+        ),
+        None
+    );
 }
 
 #[test]
