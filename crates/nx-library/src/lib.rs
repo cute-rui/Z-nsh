@@ -20,10 +20,11 @@ pub struct FileId(u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AlbumId(u64);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AlbumRule {
     RatingAtLeast(Rating),
     Label(Label),
+    SubjectIncludes(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -353,7 +354,7 @@ impl Library {
             .find(|album| album.id == id)
             .map(|album| album.kind.clone());
         self.files.values().filter(move |file| match &kind {
-            Some(AlbumKind::Rule(rule)) => matches_rule(file, *rule),
+            Some(AlbumKind::Rule(rule)) => matches_rule(file, rule),
             Some(AlbumKind::Manual(ids)) => ids.contains(&file.id),
             None => false,
         })
@@ -610,12 +611,16 @@ fn sha1_head(path: &Path) -> io::Result<String> {
     Ok(sha1::hex(&bytes))
 }
 
-fn matches_rule(file: &File, rule: AlbumRule) -> bool {
+fn matches_rule(file: &File, rule: &AlbumRule) -> bool {
     match rule {
         AlbumRule::RatingAtLeast(min) => file
             .rating
             .is_some_and(|rating| rating.value() >= min.value()),
-        AlbumRule::Label(label) => file.label == Some(label),
+        AlbumRule::Label(label) => file.label == Some(*label),
+        AlbumRule::SubjectIncludes(word) => file
+            .subject
+            .iter()
+            .any(|keyword| keyword.eq_ignore_ascii_case(word)),
     }
 }
 

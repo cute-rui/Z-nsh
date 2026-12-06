@@ -1087,6 +1087,24 @@ fn label_album_keeps_only_files_with_that_label() {
 }
 
 #[test]
+fn keyword_album_keeps_only_files_whose_subject_includes_that_word() {
+    let scratch = Scratch::new();
+    let wedding = scratch.path.join("wedding.jpg");
+    let rain = scratch.path.join("rain.jpg");
+    let plain = scratch.path.join("plain.jpg");
+    fs::write(&wedding, b"wedding").unwrap();
+    fs::write(&rain, b"rain").unwrap();
+    fs::write(&plain, b"plain").unwrap();
+    Library::set_subject(&wedding, &["Wedding", "rain"]).unwrap();
+    Library::set_subject(&rain, &["rain"]).unwrap();
+
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    library.add_album("weddings", AlbumRule::SubjectIncludes("wedding".to_owned()));
+    assert_eq!(album_file_names(&library, "weddings"), ["wedding.jpg"]);
+}
+
+#[test]
 fn manual_album_lists_both_added_jpegs() {
     let scratch = Scratch::new();
     let one = scratch.path.join("one.jpg");
