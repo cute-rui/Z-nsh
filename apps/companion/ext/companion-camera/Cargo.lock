@@ -198,6 +198,7 @@ dependencies = [
  "nx-camera",
  "nx-contract",
  "nx-core",
+ "nx-library",
 ]
 
 [[package]]
@@ -809,6 +810,15 @@ name = "nx-core"
 version = "0.1.0"
 dependencies = [
  "nx-contract",
+ "serde_json",
+]
+
+[[package]]
+name = "nx-library"
+version = "0.1.0"
+dependencies = [
+ "nx-contract",
+ "nx-core",
  "serde_json",
 ]
 
