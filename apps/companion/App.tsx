@@ -11,9 +11,11 @@ function App() {
   const camera = signal("");
   const shot = signal("");
   const frames = signal("");
+  const compensation = signal("");
   const press = () => {
     if (camera() === "") {
       camera.set(link.pair());
+      compensation.set(link.setCompensation());
       frames.set(link.burst());
       return;
     }
@@ -40,6 +42,9 @@ function App() {
               <Text class="text-base text-foreground">No camera is paired.</Text>
             ) : (
               <Text class="text-base text-foreground">{camera()}</Text>
+            )}
+            {compensation() === "" ? null : (
+              <Text class="text-base text-foreground">{compensation()}</Text>
             )}
             {frames() === "" ? null : <Text class="text-base text-foreground">{frames()}</Text>}
             {shot() === "" ? null : <Text class="text-base text-foreground">{shot()}</Text>}

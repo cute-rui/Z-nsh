@@ -9,6 +9,7 @@ use nx_library::Library;
 
 const MOCK_ID: &str = "mock";
 const SIDECAR_STARS: i64 = 4;
+const COMPENSATION_STOPS: f64 = 5.0;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 struct OpenCamera {
@@ -40,6 +41,17 @@ impl MockCamera {
         let camera = open.camera.clone();
         self.open = Some(open);
         Ok(camera)
+    }
+
+    /// Sets compensation and returns the stored stops.
+    pub fn set_compensation(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        open.objects
+            .set_compensation(COMPENSATION_STOPS)
+            .map_err(|err| err.to_string())?;
+        Ok(format!("{:+}", open.objects.compensation()))
     }
 
     /// Returns how many frames the burst captured.
