@@ -35,6 +35,7 @@ const FINE_TUNE_AMBER: i8 = 3;
 const FINE_TUNE_GREEN: i8 = -2;
 const FOCUS_POINT_X: u16 = 250;
 const FOCUS_POINT_Y: u16 = 750;
+const COMPENSATION_STOPS: f64 = 5.0;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 /// One rendered pixel for the workstation home.
@@ -519,6 +520,27 @@ impl StoredFocusPoint {
     }
 }
 
+/// The exposure compensation stored on the paired camera.
+#[class]
+pub struct StoredExposure;
+
+#[class]
+impl StoredExposure {
+    /// The home's exposure compensation.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, stores 5.0 stops, and returns that stored exposure as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        objects
+            .set_compensation(COMPENSATION_STOPS)
+            .map_err(|err| err.to_string())?;
+        Ok(format!("{:+}", objects.compensation()))
+    }
+}
+
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -549,4 +571,5 @@ fn native(registry: &mut Registry) {
     registry.class::<StoredIso>();
     registry.class::<StoredFineTune>();
     registry.class::<StoredFocusPoint>();
+    registry.class::<StoredExposure>();
 }
