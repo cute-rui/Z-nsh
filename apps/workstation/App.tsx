@@ -1,4 +1,4 @@
-import { ExposurePreview, ManualAlbum, ScannedRating, TaskProgress } from "workstation-render";
+import { ExposurePreview, ManualAlbum, ScannedRating, TaskError, TaskProgress } from "workstation-render";
 import { Text, View, mount } from "nsh";
 import { Window } from "nsh/desktop";
 
@@ -6,6 +6,7 @@ const preview = new ExposurePreview();
 const rating = new ScannedRating().text();
 const albumNames = new ManualAlbum().text();
 const taskProgress = new TaskProgress().text();
+const taskError = new TaskError().text();
 
 function App() {
   const channel = String(preview.channel());
@@ -26,6 +27,7 @@ function App() {
           <Text class="text-sm text-foreground">{channel}</Text>
           <Text class="text-sm text-foreground">{rating}</Text>
           <Text class="text-sm text-foreground">{taskProgress}</Text>
+          <Text class="text-sm text-foreground">{taskError}</Text>
         </View>
       </View>
     </Window>
