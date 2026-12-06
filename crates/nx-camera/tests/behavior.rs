@@ -2678,6 +2678,59 @@ fn changing_the_focus_mode_again_leaves_the_focus_point_daylight_white_balance_t
 }
 
 #[test]
+fn turning_the_self_timer_off_leaves_the_focus_point_the_focus_mode_daylight_white_balance_the_fine_tune_the_elapsed_seconds_the_recording_the_exposure_the_flash_the_iso_the_shutter_the_aperture_the_interval_and_the_frame_cap(
+) {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    objects.start_recording().expect("record");
+    objects.set_elapsed_seconds(0).expect("0");
+    objects.set_compensation(0.0).expect("0");
+    objects.set_flash_compensation(1.0).expect("+1");
+    objects
+        .set_white_balance(WhiteBalance::Daylight)
+        .expect("daylight");
+    objects
+        .set_white_balance_fine_tune(3, -2)
+        .expect("fine tune");
+    objects.set_iso(Iso::Stop(100)).expect("100");
+    objects
+        .set_shutter_speed(ShutterSpeed::Reciprocal(125))
+        .expect("125");
+    objects.set_aperture(f_stop(2.8)).expect("2.8");
+    objects.set_focus_mode("AF-S").expect("AF-S");
+    objects.set_focus_point(250, 750).expect("point");
+    objects.set_self_timer(SelfTimer::Seconds(2)).expect("2");
+    objects.set_interval(Interval::Seconds(5)).expect("5");
+    objects.set_frame_cap(FrameCap::Frames(2)).expect("2");
+    objects.start_interval().expect("start");
+    objects.count_interval_frame().expect("one");
+
+    objects.set_self_timer(SelfTimer::Off).expect("off");
+    assert_eq!(objects.self_timer(), SelfTimer::Off);
+    assert_eq!(objects.focus_point(), FocusPoint { x: 250, y: 750 });
+    assert_eq!(objects.focus_mode(), FocusMode::AfS);
+    assert_eq!(objects.white_balance(), WhiteBalance::Daylight);
+    assert_eq!(
+        objects.white_balance_fine_tune(),
+        WhiteBalanceFineTune {
+            amber: 3,
+            green: -2
+        }
+    );
+    assert_eq!(objects.elapsed_seconds(), 0);
+    assert_eq!(objects.recording(), Recording::Recording);
+    assert_eq!(objects.flash_compensation(), 1.0);
+    assert_eq!(objects.compensation(), 0.0);
+    assert_eq!(objects.aperture(), f_stop(2.8));
+    assert_eq!(objects.shutter_speed(), ShutterSpeed::Reciprocal(125));
+    assert_eq!(objects.iso(), Iso::Stop(100));
+    assert_eq!(objects.frame_cap(), FrameCap::Frames(2));
+    assert_eq!(objects.interval(), Interval::Seconds(5));
+    assert_eq!(objects.interval_run(), IntervalRun::Running);
+    assert_eq!(objects.interval_frames(), 1);
+}
+
+#[test]
 fn self_timer_after_pairing_stores_off_or_a_delay() {
     let paired = finish_pairing("cam", &config(1, 2, 1));
     let mut objects = Objects::open(&paired);
