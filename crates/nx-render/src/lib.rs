@@ -329,6 +329,14 @@ pub fn shift_channel(mut rgb: [u8; 3], channel: Channel, offset: i32) -> [u8; 3]
     rgb
 }
 
+/// Adds `offset` to every channel and clamps each sum to 0..=255.
+pub fn shift_brightness(rgb: [u8; 3], offset: i32) -> [u8; 3] {
+    rgb.map(|channel| {
+        let sum = i64::from(channel) + i64::from(offset);
+        sum.clamp(0, 255) as u8
+    })
+}
+
 /// Scales each channel's distance from 118 by `thousandths` / 1000, clamping to 0..=255.
 ///
 /// Returns `None` when `thousandths` is negative.
