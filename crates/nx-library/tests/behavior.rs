@@ -509,6 +509,60 @@ fn jpeg_rating_does_not_change_the_raw_pair() {
     assert!(named(&library, "photo.NEF").rating.is_none());
 }
 
+#[test]
+fn jpeg_protect_comes_back_on_the_next_scan() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    let id = named(&library, "photo.jpg").id;
+    assert!(named(&library, "photo.jpg").protect.is_none());
+
+    Library::set_protect(&jpeg, true).unwrap();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.files().count(), 1);
+    assert_eq!(named(&library, "photo.jpg").id, id);
+    assert_eq!(named(&library, "photo.jpg").protect, Some(true));
+
+    Library::set_protect(&jpeg, false).unwrap();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(named(&library, "photo.jpg").protect, Some(false));
+    assert_eq!(named(&library, "photo.jpg").id, id);
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg", "photo.nxs"]);
+}
+
+#[test]
+fn set_protect_keeps_rating_and_label() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    Library::set_rating(&jpeg, 4).unwrap();
+    Library::set_label(&jpeg, "green").unwrap();
+    Library::set_protect(&jpeg, true).unwrap();
+
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    let file = named(&library, "photo.jpg");
+    assert_eq!(file.rating, Rating::new(4).ok());
+    assert_eq!(file.label.map(Label::as_str), Some("green"));
+    assert_eq!(file.protect, Some(true));
+    assert_eq!(library.files().count(), 1);
+
+    Library::set_protect(&jpeg, false).unwrap();
+    library.scan(&scratch.path).unwrap();
+    let file = named(&library, "photo.jpg");
+    assert_eq!(file.rating, Rating::new(4).ok());
+    assert_eq!(file.label.map(Label::as_str), Some("green"));
+    assert_eq!(file.protect, Some(false));
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg", "photo.nxs"]);
+
+    let document = read_sidecar(&scratch.path.join("photo.nxs")).unwrap();
+    assert_eq!(document.rating.map(|rating| rating.value()), Some(4));
+    assert_eq!(document.label.map(Label::as_str), Some("green"));
+    assert_eq!(document.protect, Some(false));
+}
+
 fn entry_names(dir: &std::path::Path) -> Vec<String> {
     let mut names = fs::read_dir(dir)
         .unwrap()
