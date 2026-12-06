@@ -424,6 +424,13 @@ impl MockCamera {
         Ok(format!("flash{:+}", open.objects.flash_compensation()))
     }
 
+    pub fn flash_compensation(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_ref() else {
+            return Err("no camera is paired".to_owned());
+        };
+        Ok(format!("flash{:+}", open.objects.flash_compensation()))
+    }
+
     /// Returns how many frames the burst captured.
     pub fn burst(&mut self) -> Result<String, String> {
         let Some(open) = self.open.as_mut() else {
