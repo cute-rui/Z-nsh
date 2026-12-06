@@ -64,11 +64,55 @@ impl std::error::Error for CaptureError {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompensationError {
+    OutOfRange,
+    NotThird,
+}
+
+impl fmt::Display for CompensationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = match self {
+            CompensationError::OutOfRange => "exposure compensation out of range",
+            CompensationError::NotThird => "exposure compensation is not a third stop",
+        };
+        f.write_str(text)
+    }
+}
+
+impl std::error::Error for CompensationError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Compensation(i8);
+
+impl Compensation {
+    const MIN: f64 = -5.0;
+    const MAX: f64 = 5.0;
+    const PER_STOP: f64 = 3.0;
+
+    fn new(stops: f64) -> Result<Self, CompensationError> {
+        if !stops.is_finite() || !(Self::MIN..=Self::MAX).contains(&stops) {
+            return Err(CompensationError::OutOfRange);
+        }
+        let scaled = stops * Self::PER_STOP;
+        let nearest = scaled.round();
+        if scaled != nearest {
+            return Err(CompensationError::NotThird);
+        }
+        Ok(Self(nearest as i8))
+    }
+
+    fn stops(self) -> f64 {
+        f64::from(self.0) / Self::PER_STOP
+    }
+}
+
 #[derive(Debug)]
 pub struct Objects {
     camera: CameraId,
     next: u64,
     shots: BTreeMap<ObjectId, Vec<u8>>,
+    compensation: Compensation,
 }
 
 impl Objects {
@@ -77,7 +121,17 @@ impl Objects {
             camera: paired.id().clone(),
             next: 1,
             shots: BTreeMap::new(),
+            compensation: Compensation(0),
         }
+    }
+
+    pub fn compensation(&self) -> f64 {
+        self.compensation.stops()
+    }
+
+    pub fn set_compensation(&mut self, stops: f64) -> Result<(), CompensationError> {
+        self.compensation = Compensation::new(stops)?;
+        Ok(())
     }
 
     pub fn shutter(&mut self, session: &PtpSession) -> Result<Shot, CaptureError> {

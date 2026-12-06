@@ -5,7 +5,7 @@ mod handoff;
 mod pairing;
 mod session;
 
-pub use capture::{CaptureError, ObjectId, Objects, Shot};
+pub use capture::{CaptureError, CompensationError, ObjectId, Objects, Shot};
 pub use discovery::{Advertisement, CameraId, Device, Discovery};
 pub use failure::{LinkFailure, Radio};
 pub use handoff::{handoff, put_meta};
