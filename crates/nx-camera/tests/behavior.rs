@@ -705,6 +705,27 @@ fn shooting_preset_after_pairing_recalls_the_saved_focus_mode() {
 }
 
 #[test]
+fn shooting_preset_after_pairing_recalls_the_saved_self_timer() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    objects.set_focus_mode("AF-S").expect("AF-S");
+    objects.set_self_timer(SelfTimer::Seconds(10)).expect("10");
+    assert_eq!(objects.save_preset(""), Err(ShootingPresetError::EmptyName));
+    assert_eq!(objects.self_timer(), SelfTimer::Seconds(10));
+    assert_eq!(objects.focus_mode(), FocusMode::AfS);
+    objects.save_preset("day").expect("day");
+    objects.set_self_timer(SelfTimer::Off).expect("off");
+    objects.set_focus_mode("MF").expect("MF");
+    assert_eq!(objects.self_timer(), SelfTimer::Off);
+    assert_eq!(objects.focus_mode(), FocusMode::Mf);
+    objects.recall_preset("day").expect("recall");
+    assert_eq!(objects.self_timer(), SelfTimer::Seconds(10));
+    assert_eq!(objects.focus_mode(), FocusMode::AfS);
+    assert_eq!(objects.interval(), Interval::Off);
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
+}
+
+#[test]
 fn interval_run_starts_after_an_interval_is_set_and_stops_back_to_idle() {
     let paired = finish_pairing("cam", &config(1, 2, 1));
     let mut objects = Objects::open(&paired);
