@@ -277,6 +277,30 @@ impl fmt::Display for SelfTimerError {
 impl std::error::Error for SelfTimerError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recording {
+    Stopped,
+    Recording,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordingError {
+    AlreadyRecording,
+    AlreadyStopped,
+}
+
+impl fmt::Display for RecordingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = match self {
+            RecordingError::AlreadyRecording => "camera is already recording",
+            RecordingError::AlreadyStopped => "camera is already stopped",
+        };
+        f.write_str(text)
+    }
+}
+
+impl std::error::Error for RecordingError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Compensation(i8);
 
 impl Compensation {
@@ -316,6 +340,7 @@ pub struct Objects {
     focus_mode: FocusMode,
     focus_point: FocusPoint,
     self_timer: SelfTimer,
+    recording: Recording,
 }
 
 impl Objects {
@@ -334,6 +359,7 @@ impl Objects {
             focus_mode: FocusMode::AfS,
             focus_point: FocusPoint { x: 500, y: 500 },
             self_timer: SelfTimer::Off,
+            recording: Recording::Stopped,
         }
     }
 
@@ -465,6 +491,30 @@ impl Objects {
             SelfTimer::Seconds(_) => return Err(SelfTimerError::Unsupported),
         };
         Ok(())
+    }
+
+    pub fn recording(&self) -> Recording {
+        self.recording
+    }
+
+    pub fn start_recording(&mut self) -> Result<(), RecordingError> {
+        match self.recording {
+            Recording::Stopped => {
+                self.recording = Recording::Recording;
+                Ok(())
+            }
+            Recording::Recording => Err(RecordingError::AlreadyRecording),
+        }
+    }
+
+    pub fn stop_recording(&mut self) -> Result<(), RecordingError> {
+        match self.recording {
+            Recording::Recording => {
+                self.recording = Recording::Stopped;
+                Ok(())
+            }
+            Recording::Stopped => Err(RecordingError::AlreadyStopped),
+        }
     }
 
     pub fn shutter(&mut self, session: &PtpSession) -> Result<Shot, CaptureError> {
