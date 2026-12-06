@@ -277,6 +277,27 @@ impl fmt::Display for SelfTimerError {
 impl std::error::Error for SelfTimerError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Interval {
+    Off,
+    Seconds(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntervalError {
+    OutOfRange,
+}
+
+impl fmt::Display for IntervalError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            IntervalError::OutOfRange => f.write_str("interval is out of range"),
+        }
+    }
+}
+
+impl std::error::Error for IntervalError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recording {
     Stopped,
     Recording,
@@ -342,6 +363,7 @@ pub struct Objects {
     focus_mode: FocusMode,
     focus_point: FocusPoint,
     self_timer: SelfTimer,
+    interval: Interval,
     recording: Recording,
     elapsed_seconds: u64,
 }
@@ -362,6 +384,7 @@ impl Objects {
             focus_mode: FocusMode::AfS,
             focus_point: FocusPoint { x: 500, y: 500 },
             self_timer: SelfTimer::Off,
+            interval: Interval::Off,
             recording: Recording::Stopped,
             elapsed_seconds: 0,
         }
@@ -493,6 +516,18 @@ impl Objects {
         self.self_timer = match timer {
             SelfTimer::Off | SelfTimer::Seconds(2 | 5 | 10) => timer,
             SelfTimer::Seconds(_) => return Err(SelfTimerError::Unsupported),
+        };
+        Ok(())
+    }
+
+    pub fn interval(&self) -> Interval {
+        self.interval
+    }
+
+    pub fn set_interval(&mut self, interval: Interval) -> Result<(), IntervalError> {
+        self.interval = match interval {
+            Interval::Off | Interval::Seconds(1..=86400) => interval,
+            Interval::Seconds(_) => return Err(IntervalError::OutOfRange),
         };
         Ok(())
     }
