@@ -34,6 +34,7 @@ function App() {
       activity.set(link.startRecording());
       elapsedSeconds.set(link.setElapsedSeconds());
       compensation.set(link.setCompensation());
+      flashCompensation.set(link.setFlashCompensation());
       iso.set(link.setIso());
       shutterSpeed.set(link.setShutterSpeed());
       aperture.set(link.setAperture());
@@ -52,6 +53,7 @@ function App() {
       iso.set(link.iso());
       elapsedSeconds.set(link.elapsedSeconds());
       compensation.set(link.compensation());
+      flashCompensation.set(link.flashCompensation());
       whiteBalance.set(link.whiteBalance());
       whiteBalanceFineTune.set(link.whiteBalanceFineTune());
       focusPoint.set(link.focusPoint());
@@ -60,7 +62,6 @@ function App() {
       frameCap.set(link.frameCap());
       intervalFrames.set(link.intervalFrames());
       intervalRun.set(link.intervalRun());
-      flashCompensation.set(link.setFlashCompensation());
       frames.set(link.burst());
       return;
     }
