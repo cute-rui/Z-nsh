@@ -4,6 +4,7 @@ test("pairs the mock and shows the put handle", async () => {
   const app = await open("./App.tsx", { platform: "android" });
   expect(app.texts()).toContain("Camera list");
   expect(app.texts()).toContain("4");
+  expect(app.texts()).toContain("protected");
   expect(app.texts()).toContain("one.jpg");
   expect(app.texts()).toContain("two.jpg");
   expect(app.texts()).toContain("No camera is paired.");
@@ -23,6 +24,7 @@ test("pairs the mock and shows the put handle", async () => {
   expect(app.texts()).toContain("2.8");
   expect(app.texts()).toContain("Daylight");
   expect(app.texts()).toContain("MF");
+  expect(app.texts()).toContain("protected");
   expect(app.texts()).not.toContain("No camera is paired.");
   expect(app.texts()).not.toContain("Handle(1)");
 
@@ -36,6 +38,7 @@ test("pairs the mock and shows the put handle", async () => {
   expect(app.texts()).toContain("2.8");
   expect(app.texts()).toContain("Daylight");
   expect(app.texts()).toContain("MF");
+  expect(app.texts()).toContain("protected");
   expect(app.texts()).toContain("one.jpg");
   expect(app.texts()).toContain("two.jpg");
 });
