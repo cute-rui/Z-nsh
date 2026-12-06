@@ -42,6 +42,18 @@ impl MockCamera {
         Ok(camera)
     }
 
+    /// Returns how many frames the burst captured.
+    pub fn burst(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        let frames = open
+            .objects
+            .burst(&open.session)
+            .map_err(|err| err.to_string())?;
+        Ok(frames.len().to_string())
+    }
+
     /// Returns the debug text of the put handle.
     pub fn shutter(&mut self) -> Result<String, String> {
         let Some(open) = self.open.as_mut() else {
