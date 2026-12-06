@@ -2,7 +2,7 @@ use std::env;
 use std::fs;
 
 use nsh_core::prelude::*;
-use nx_camera::{CameraId, Objects, Pairing, Radio, ShutterSpeed};
+use nx_camera::{Aperture, CameraId, Objects, Pairing, Radio, ShutterSpeed};
 use nx_contract::{NetworkConfig, Nxa, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_library::{Library, TaskState};
 use nx_render::{Image, OutputSize, render_nxa};
@@ -11,6 +11,7 @@ const MID_GRAY: u8 = 118;
 const SIDECAR_STARS: i64 = 4;
 const TASK_PROGRESS: u8 = 40;
 const TASK_ERROR: &str = "NETWORK";
+const APERTURE_TENTHS: u16 = 28;
 const SHUTTER_DENOMINATOR: u16 = 125;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
@@ -189,6 +190,30 @@ impl StoredShutter {
     }
 }
 
+/// The aperture stored on the paired camera.
+#[class]
+pub struct StoredAperture;
+
+#[class]
+impl StoredAperture {
+    /// The home's aperture.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, stores a stop of 28 tenths, and returns that stored stop as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        objects
+            .set_aperture(Aperture::Stop(APERTURE_TENTHS))
+            .map_err(|err| err.to_string())?;
+        Ok(match objects.aperture() {
+            Aperture::Auto => "Auto".to_owned(),
+            Aperture::Stop(tenths) => format!("{}.{}", tenths / 10, tenths % 10),
+        })
+    }
+}
+
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -214,4 +239,5 @@ fn native(registry: &mut Registry) {
     registry.class::<TaskProgress>();
     registry.class::<TaskError>();
     registry.class::<StoredShutter>();
+    registry.class::<StoredAperture>();
 }
