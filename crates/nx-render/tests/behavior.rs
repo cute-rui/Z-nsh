@@ -1,7 +1,8 @@
 use nx_contract::{ColorProfile, Exposure, Nxa};
 use nx_render::{
     export, log2_histogram, luminance_histogram, passes_precision_gate, preview, render,
-    render_nxa, rgb_histogram, thumbnail, ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
+    render_nxa, rgb_histogram, shift_channel, thumbnail, Channel, ChromaMatrix, Image, OutputSize,
+    ProfileLut, ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -147,6 +148,46 @@ fn two_gray_pixels_scale_to_one_in_the_same_bin() {
     let mut expected = [0u32; 256];
     expected[118] = 1;
     assert_eq!(log2_histogram(linear), expected);
+}
+
+#[test]
+fn shift_red_by_ten_leaves_green_and_blue() {
+    assert_eq!(
+        shift_channel([118, 118, 118], Channel::Red, 10),
+        [128, 118, 118]
+    );
+}
+
+#[test]
+fn shift_red_by_200_clamps_to_255() {
+    assert_eq!(
+        shift_channel([118, 118, 118], Channel::Red, 200),
+        [255, 118, 118]
+    );
+}
+
+#[test]
+fn shift_red_by_minus_200_clamps_to_zero() {
+    assert_eq!(
+        shift_channel([118, 118, 118], Channel::Red, -200),
+        [0, 118, 118]
+    );
+}
+
+#[test]
+fn shift_green_by_ten_leaves_red_and_blue() {
+    assert_eq!(
+        shift_channel([118, 118, 118], Channel::Green, 10),
+        [118, 128, 118]
+    );
+}
+
+#[test]
+fn shift_blue_by_ten_leaves_red_and_green() {
+    assert_eq!(
+        shift_channel([118, 118, 118], Channel::Blue, 10),
+        [118, 118, 128]
+    );
 }
 
 #[test]

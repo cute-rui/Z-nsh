@@ -310,6 +310,25 @@ pub fn export(source: &Image, exposure: Exposure, size: OutputSize) -> Vec<u8> {
     render(source, exposure, size)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    Red,
+    Green,
+    Blue,
+}
+
+/// Adds `offset` to one channel and clamps the sum to 0..=255.
+pub fn shift_channel(mut rgb: [u8; 3], channel: Channel, offset: i32) -> [u8; 3] {
+    let index = match channel {
+        Channel::Red => 0,
+        Channel::Green => 1,
+        Channel::Blue => 2,
+    };
+    let sum = i64::from(rgb[index]) + i64::from(offset);
+    rgb[index] = sum.clamp(0, 255) as u8;
+    rgb
+}
+
 /// 256-bin Rec. 709 luminance of row-major 8-bit sRGB.
 ///
 /// Pixel `(r, g, b)` increments bin `(54 * r + 183 * g + 19 * b) / 256`.
