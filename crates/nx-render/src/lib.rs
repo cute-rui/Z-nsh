@@ -1,10 +1,34 @@
 use nx_contract::Exposure;
 
+/// Monotonic output codes, one per brightness bin.
+///
+/// Encoded channel `c` reads bin `c * len / 256`.
+#[derive(Debug)]
+pub struct ToneTable {
+    codes: Vec<u8>,
+}
+
+impl ToneTable {
+    /// Returns `None` when `codes` is empty or decreases.
+    pub fn new(codes: Vec<u8>) -> Option<Self> {
+        if codes.is_empty() || !codes.is_sorted() {
+            return None;
+        }
+        Some(Self { codes })
+    }
+
+    fn map_channel(&self, encoded: u8) -> u8 {
+        let bin = usize::from(encoded) * self.codes.len() / 256;
+        self.codes[bin]
+    }
+}
+
 /// Row-major 8-bit sRGB image, 3 bytes per pixel.
 pub struct Image {
     width: u32,
     height: u32,
     rgb: Vec<u8>,
+    tone: Option<ToneTable>,
 }
 
 impl Image {
@@ -15,7 +39,17 @@ impl Image {
         if rgb.len() != bytes {
             return None;
         }
-        Some(Self { width, height, rgb })
+        Some(Self {
+            width,
+            height,
+            rgb,
+            tone: None,
+        })
+    }
+
+    pub fn with_tone(mut self, tone: ToneTable) -> Self {
+        self.tone = Some(tone);
+        self
     }
 }
 
@@ -26,6 +60,7 @@ pub struct OutputSize {
 }
 
 /// Nearest-neighbor resize, then exposure in linear light, then 8-bit sRGB.
+/// A tone table on the image replaces each encoded channel.
 pub fn render(source: &Image, exposure: Exposure, size: OutputSize) -> Vec<u8> {
     let dst_w = size.width as usize;
     let dst_h = size.height as usize;
@@ -45,7 +80,11 @@ pub fn render(source: &Image, exposure: Exposure, size: OutputSize) -> Vec<u8> {
             let dst_i = (y * dst_w + x) * 3;
             for channel in 0..3 {
                 let linear = srgb8_to_linear(source.rgb[src_i + channel]) * gain;
-                out[dst_i + channel] = linear_to_srgb8(linear);
+                let encoded = linear_to_srgb8(linear);
+                out[dst_i + channel] = match &source.tone {
+                    Some(tone) => tone.map_channel(encoded),
+                    None => encoded,
+                };
             }
         }
     }
