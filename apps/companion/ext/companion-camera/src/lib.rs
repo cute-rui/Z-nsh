@@ -243,6 +243,20 @@ impl MockCamera {
         })
     }
 
+    /// Starts the interval, counts one frame, and returns the stored count.
+    pub fn start_and_count_interval_frame(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        open.objects
+            .start_interval()
+            .map_err(|err| err.to_string())?;
+        open.objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        Ok(format!("taken {}", open.objects.interval_frames()))
+    }
+
     /// Sets flash compensation and returns the stored stops.
     pub fn set_flash_compensation(&mut self) -> Result<String, String> {
         let Some(open) = self.open.as_mut() else {
