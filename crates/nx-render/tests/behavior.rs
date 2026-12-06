@@ -1,6 +1,7 @@
 use nx_contract::Exposure;
 use nx_render::{
-    export, passes_precision_gate, preview, render, thumbnail, Image, OutputSize, ToneTable,
+    export, passes_precision_gate, preview, render, thumbnail, ChromaMatrix, Image, OutputSize,
+    ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -23,6 +24,51 @@ fn exposure_plus_one_doubles_linear_before_encode() {
     let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
     let bytes = preview(&image, Exposure::new(1.0).unwrap(), frame(1, 1));
     assert_eq!(bytes, [162, 162, 162]);
+}
+
+#[test]
+fn identity_matrix_keeps_exposed_mid_gray() {
+    let image = Image::new(1, 1, vec![118, 118, 118])
+        .unwrap()
+        .with_chroma(ChromaMatrix::new(1.0, 0.0, 0.0, 1.0).unwrap());
+    let bytes = preview(&image, Exposure::new(1.0).unwrap(), frame(1, 1));
+    assert_eq!(bytes, [162, 162, 162]);
+}
+
+#[test]
+fn chroma_matrix_keeps_a_gray_pixel() {
+    let image = Image::new(1, 1, vec![118, 118, 118])
+        .unwrap()
+        .with_chroma(ChromaMatrix::new(0.5, 0.0, 0.0, 0.5).unwrap());
+    let bytes = preview(&image, Exposure::new(0.0).unwrap(), frame(1, 1));
+    assert_eq!(bytes, [118, 118, 118]);
+}
+
+#[test]
+fn half_chroma_pulls_a_saturated_pixel_toward_gray() {
+    let matrix = ChromaMatrix::new(0.5, 0.0, 0.0, 0.5).unwrap();
+    let source = [100_u8, 0, 200];
+    let image = Image::new(1, 1, source.to_vec())
+        .unwrap()
+        .with_chroma(matrix);
+    let exposure = Exposure::new(0.0).unwrap();
+    let size = frame(1, 1);
+    let rendered = render(&image, exposure, size);
+    let mean = (u16::from(source[0]) + u16::from(source[1]) + u16::from(source[2])) / 3;
+    let halfway = |channel: u8| ((u16::from(channel) + mean) / 2) as u8;
+    assert_eq!(
+        rendered,
+        [halfway(source[0]), halfway(source[1]), halfway(source[2])]
+    );
+    assert_eq!(rendered, preview(&image, exposure, size));
+    assert_eq!(rendered, export(&image, exposure, size));
+    assert_eq!(rendered, thumbnail(&image, exposure, size));
+}
+
+#[test]
+fn chroma_matrix_rejects_a_non_finite_coefficient() {
+    assert!(ChromaMatrix::new(f64::NAN, 0.0, 0.0, 1.0).is_none());
+    assert!(ChromaMatrix::new(1.0, f64::INFINITY, 0.0, 1.0).is_none());
 }
 
 #[test]

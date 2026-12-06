@@ -1,4 +1,44 @@
+use std::f64::consts::FRAC_1_SQRT_2;
+
 use nx_contract::Exposure;
+
+/// Row-major 2x2 mix of encoded chroma `(q1, q2)`.
+///
+/// `q1 = (R - G) / sqrt(2)` and `q2 = (R + G - 2B) / sqrt(6)`.
+#[derive(Clone, Copy, Debug)]
+pub struct ChromaMatrix {
+    m11: f64,
+    m12: f64,
+    m21: f64,
+    m22: f64,
+}
+
+impl ChromaMatrix {
+    /// Returns `None` when a coefficient is not finite.
+    pub fn new(m11: f64, m12: f64, m21: f64, m22: f64) -> Option<Self> {
+        if ![m11, m12, m21, m22].into_iter().all(f64::is_finite) {
+            return None;
+        }
+        Some(Self { m11, m12, m21, m22 })
+    }
+
+    fn mix(self, rgb: [u8; 3]) -> [u8; 3] {
+        let r = f64::from(rgb[0]);
+        let g = f64::from(rgb[1]);
+        let b = f64::from(rgb[2]);
+        let sqrt6 = 6.0_f64.sqrt();
+        let p = (r + g + b) / 3.0;
+        let q1 = (r - g) * FRAC_1_SQRT_2;
+        let q2 = (r + g - 2.0 * b) / sqrt6;
+        let mixed_q1 = self.m11 * q1 + self.m12 * q2;
+        let mixed_q2 = self.m21 * q1 + self.m22 * q2;
+        [
+            round_code(p + mixed_q1 * FRAC_1_SQRT_2 + mixed_q2 / sqrt6),
+            round_code(p - mixed_q1 * FRAC_1_SQRT_2 + mixed_q2 / sqrt6),
+            round_code(p - 2.0 * mixed_q2 / sqrt6),
+        ]
+    }
+}
 
 /// Monotonic output codes, one per brightness bin.
 ///
@@ -28,6 +68,7 @@ pub struct Image {
     width: u32,
     height: u32,
     rgb: Vec<u8>,
+    chroma: Option<ChromaMatrix>,
     tone: Option<ToneTable>,
 }
 
@@ -43,8 +84,14 @@ impl Image {
             width,
             height,
             rgb,
+            chroma: None,
             tone: None,
         })
+    }
+
+    pub fn with_chroma(mut self, chroma: ChromaMatrix) -> Self {
+        self.chroma = Some(chroma);
+        self
     }
 
     pub fn with_tone(mut self, tone: ToneTable) -> Self {
@@ -60,6 +107,7 @@ pub struct OutputSize {
 }
 
 /// Nearest-neighbor resize, then exposure in linear light, then 8-bit sRGB.
+/// A chroma matrix on the image mixes encoded chroma before that exposure.
 /// A tone table on the image replaces each encoded channel.
 pub fn render(source: &Image, exposure: Exposure, size: OutputSize) -> Vec<u8> {
     let dst_w = size.width as usize;
@@ -78,8 +126,17 @@ pub fn render(source: &Image, exposure: Exposure, size: OutputSize) -> Vec<u8> {
             let sx = x * src_w / dst_w;
             let src_i = (sy * src_w + sx) * 3;
             let dst_i = (y * dst_w + x) * 3;
+            let sample = [
+                source.rgb[src_i],
+                source.rgb[src_i + 1],
+                source.rgb[src_i + 2],
+            ];
+            let sample = match source.chroma {
+                Some(matrix) => matrix.mix(sample),
+                None => sample,
+            };
             for channel in 0..3 {
-                let linear = srgb8_to_linear(source.rgb[src_i + channel]) * gain;
+                let linear = srgb8_to_linear(sample[channel]) * gain;
                 let encoded = linear_to_srgb8(linear);
                 out[dst_i + channel] = match &source.tone {
                     Some(tone) => tone.map_channel(encoded),
@@ -107,6 +164,10 @@ pub fn passes_precision_gate(rmse: f64, psnr_db: f64) -> bool {
     const MAX_RMSE_OF_FULL_SCALE: f64 = 0.015;
     const MIN_PSNR_DB: f64 = 37.0;
     rmse <= MAX_RMSE_OF_FULL_SCALE && psnr_db >= MIN_PSNR_DB
+}
+
+fn round_code(channel: f64) -> u8 {
+    channel.round().clamp(0.0, 255.0) as u8
 }
 
 fn srgb8_to_linear(channel: u8) -> f64 {
