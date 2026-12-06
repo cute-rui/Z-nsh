@@ -2,10 +2,10 @@ use nx_contract::{ColorProfile, Exposure, Nxa};
 use nx_render::{
     apply_brightness_contrast_saturation, apply_brightness_contrast_saturation_highlights_shadows,
     apply_brightness_contrast_saturation_highlights_shadows_levels, export, grade_export,
-    grade_preview, lift_shadows, log2_histogram, luminance_histogram, passes_precision_gate,
-    preview, pull_highlights, render, render_nxa, rgb_histogram, scale_contrast, scale_saturation,
-    shift_brightness, shift_channel, stretch_levels, thumbnail, Channel, ChromaMatrix, Image,
-    OutputSize, ProfileLut, ToneTable,
+    grade_preview, grade_thumbnail, lift_shadows, log2_histogram, luminance_histogram,
+    passes_precision_gate, preview, pull_highlights, render, render_nxa, rgb_histogram,
+    scale_contrast, scale_saturation, shift_brightness, shift_channel, stretch_levels, thumbnail,
+    Channel, ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -654,6 +654,40 @@ fn grade_export_white_at_or_below_black_returns_no_bytes() {
     assert!(grade_export(&image, exposure, size, 0, 1000, 1000, 0, 0, 10, 10).is_empty());
     assert!(grade_preview(&image, exposure, size, 0, 1000, 1000, 0, 0, 10, 10).is_empty());
     assert!(grade_export(&image, exposure, size, 0, 1000, 1000, 0, 0, 255, 0).is_empty());
+    assert!(grade_preview(&image, exposure, size, 0, 1000, 1000, 0, 0, 255, 0).is_empty());
+}
+
+#[test]
+fn grade_thumbnail_identity_matches_graded_preview_at_162() {
+    let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
+    let exposure = Exposure::new(1.0).unwrap();
+    let size = frame(1, 1);
+    let thumb = grade_thumbnail(&image, exposure, size, 0, 1000, 1000, 0, 0, 0, 255);
+    let previewed = grade_preview(&image, exposure, size, 0, 1000, 1000, 0, 0, 0, 255);
+    assert_eq!(thumb, previewed);
+    assert_eq!(thumb, preview(&image, exposure, size));
+    assert_eq!(thumb, [162, 162, 162]);
+}
+
+#[test]
+fn grade_thumbnail_brightness_plus_ten_matches_graded_preview_at_172() {
+    let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
+    let exposure = Exposure::new(1.0).unwrap();
+    let size = frame(1, 1);
+    let thumb = grade_thumbnail(&image, exposure, size, 10, 1000, 1000, 0, 0, 0, 255);
+    let previewed = grade_preview(&image, exposure, size, 10, 1000, 1000, 0, 0, 0, 255);
+    assert_eq!(thumb, previewed);
+    assert_eq!(thumb, [172, 172, 172]);
+}
+
+#[test]
+fn grade_thumbnail_white_at_or_below_black_returns_no_bytes() {
+    let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
+    let exposure = Exposure::new(1.0).unwrap();
+    let size = frame(1, 1);
+    assert!(grade_thumbnail(&image, exposure, size, 0, 1000, 1000, 0, 0, 10, 10).is_empty());
+    assert!(grade_preview(&image, exposure, size, 0, 1000, 1000, 0, 0, 10, 10).is_empty());
+    assert!(grade_thumbnail(&image, exposure, size, 0, 1000, 1000, 0, 0, 255, 0).is_empty());
     assert!(grade_preview(&image, exposure, size, 0, 1000, 1000, 0, 0, 255, 0).is_empty());
 }
 
