@@ -1155,6 +1155,38 @@ fn starting_and_stopping_a_recording_leaves_the_interval_run() {
 }
 
 #[test]
+fn changing_the_interval_leaves_the_recording() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    objects.start_recording().expect("record");
+    objects.set_elapsed_seconds(12).expect("12");
+    assert_eq!(objects.recording(), Recording::Recording);
+    assert_eq!(objects.elapsed_seconds(), 12);
+
+    objects.set_interval(Interval::Seconds(2)).expect("2");
+    objects.set_frame_cap(FrameCap::Frames(4)).expect("4");
+    objects.start_interval().expect("start");
+    objects.count_interval_frame().expect("one");
+    assert_eq!(objects.recording(), Recording::Recording);
+    assert_eq!(objects.elapsed_seconds(), 12);
+    assert_eq!(objects.interval(), Interval::Seconds(2));
+    assert_eq!(objects.interval_run(), IntervalRun::Running);
+    assert_eq!(objects.frame_cap(), FrameCap::Frames(4));
+    assert_eq!(objects.interval_frames(), 1);
+
+    objects.stop_interval().expect("stop");
+    assert_eq!(objects.recording(), Recording::Recording);
+    assert_eq!(objects.elapsed_seconds(), 12);
+
+    objects.set_interval(Interval::Off).expect("off");
+    assert_eq!(objects.recording(), Recording::Recording);
+    assert_eq!(objects.elapsed_seconds(), 12);
+    assert_eq!(objects.interval(), Interval::Off);
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
+    assert_eq!(objects.interval_frames(), 1);
+}
+
+#[test]
 fn self_timer_after_pairing_stores_off_or_a_delay() {
     let paired = finish_pairing("cam", &config(1, 2, 1));
     let mut objects = Objects::open(&paired);
