@@ -13,6 +13,7 @@ test("shows folders, grid, and edit", async () => {
   expect(app.texts()).toContain("162");
   expect(app.texts()).toContain("4");
   expect(app.texts()).toContain("standard");
+  expect(app.texts()).toContain("Dawn");
   expect(app.texts()).toContain("one.jpg");
   expect(app.texts()).toContain("two.jpg");
   expect(app.texts()).toContain("40");

@@ -12,6 +12,7 @@ use nx_render::{Image, OutputSize, render_nxa};
 const MID_GRAY: u8 = 118;
 const SIDECAR_STARS: i64 = 4;
 const STYLE_ID: &str = "standard";
+const CAPTION: &str = "Dawn";
 const TASK_PROGRESS: u8 = 40;
 const TASK_BYTES: u64 = 4096;
 const TASK_RETRIES: u32 = 2;
@@ -49,16 +50,17 @@ impl ExposurePreview {
     }
 }
 
-/// The star rating and style id read back from one scanned jpeg.
+/// The star rating, style id, and caption read back from one scanned jpeg.
 #[class]
 pub struct ScannedRating {
     rating: String,
     style_id: String,
+    caption: String,
 }
 
 #[class]
 impl ScannedRating {
-    /// Stores a rating and a style id, scans the jpeg, and keeps both.
+    /// Stores a rating, a style id, and a caption, scans the jpeg, and keeps all three.
     pub fn new() -> Result<Self, String> {
         let dir = env::temp_dir().join("workstation-scanned-rating");
         fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
@@ -66,6 +68,7 @@ impl ScannedRating {
         fs::write(&jpeg, JPEG).map_err(|err| err.to_string())?;
         Library::set_rating(&jpeg, SIDECAR_STARS).map_err(|err| err.to_string())?;
         Library::set_style(&jpeg, STYLE_ID).map_err(|err| err.to_string())?;
+        Library::set_caption(&jpeg, CAPTION).map_err(|err| err.to_string())?;
         let mut library = Library::new();
         library.scan(&dir).map_err(|err| err.to_string())?;
         let file = library.files().find(|file| file.name == "photo.jpg");
@@ -75,9 +78,13 @@ impl ScannedRating {
         let style_id = file
             .and_then(|file| file.style_id.clone())
             .ok_or_else(|| "scan returned no style id".to_owned())?;
+        let caption = file
+            .and_then(|file| file.caption.clone())
+            .ok_or_else(|| "scan returned no caption".to_owned())?;
         Ok(Self {
             rating: rating.value().to_string(),
             style_id,
+            caption,
         })
     }
 
@@ -89,6 +96,11 @@ impl ScannedRating {
     /// Returns the stored style id as text.
     pub fn style_id(&self) -> String {
         self.style_id.clone()
+    }
+
+    /// Returns the stored caption as text.
+    pub fn caption(&self) -> String {
+        self.caption.clone()
     }
 }
 
