@@ -965,6 +965,41 @@ fn interval_frames_count_up_to_the_cap_and_a_restart_clears_them() {
 }
 
 #[test]
+fn lowering_the_frame_cap_to_a_taken_count_stops_the_interval() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    objects.set_interval(Interval::Seconds(2)).expect("2");
+    objects.set_frame_cap(FrameCap::Frames(2)).expect("2");
+    objects.start_interval().expect("start");
+    objects.count_interval_frame().expect("one");
+    assert_eq!(objects.interval_run(), IntervalRun::Running);
+    assert_eq!(objects.interval_frames(), 1);
+
+    objects.set_frame_cap(FrameCap::Frames(1)).expect("1");
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
+    assert_eq!(objects.interval_frames(), 1);
+    assert_eq!(objects.interval(), Interval::Seconds(2));
+    assert_eq!(objects.frame_cap(), FrameCap::Frames(1));
+
+    objects.set_frame_cap(FrameCap::None).expect("none");
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
+    assert_eq!(objects.interval_frames(), 1);
+    assert_eq!(objects.interval(), Interval::Seconds(2));
+    assert_eq!(objects.frame_cap(), FrameCap::None);
+
+    let mut separate = Objects::open(&paired);
+    separate.set_interval(Interval::Seconds(2)).expect("2");
+    separate.set_frame_cap(FrameCap::Frames(4)).expect("4");
+    separate.start_interval().expect("start");
+    separate.count_interval_frame().expect("one");
+    separate.set_frame_cap(FrameCap::Frames(2)).expect("2");
+    assert_eq!(separate.interval_run(), IntervalRun::Running);
+    assert_eq!(separate.interval_frames(), 1);
+    assert_eq!(separate.interval(), Interval::Seconds(2));
+    assert_eq!(separate.frame_cap(), FrameCap::Frames(2));
+}
+
+#[test]
 fn self_timer_after_pairing_stores_off_or_a_delay() {
     let paired = finish_pairing("cam", &config(1, 2, 1));
     let mut objects = Objects::open(&paired);
