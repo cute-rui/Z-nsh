@@ -1,8 +1,8 @@
 use nx_contract::{ColorProfile, Exposure, Nxa};
 use nx_render::{
     export, log2_histogram, luminance_histogram, passes_precision_gate, preview, render,
-    render_nxa, rgb_histogram, scale_contrast, scale_saturation, shift_channel, thumbnail, Channel,
-    ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
+    render_nxa, rgb_histogram, scale_contrast, scale_saturation, shift_brightness, shift_channel,
+    thumbnail, Channel, ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -188,6 +188,34 @@ fn shift_blue_by_ten_leaves_red_and_green() {
         shift_channel([118, 118, 118], Channel::Blue, 10),
         [118, 118, 128]
     );
+}
+
+#[test]
+fn shift_brightness_by_ten_raises_every_channel() {
+    assert_eq!(shift_brightness([118, 118, 118], 10), [128, 128, 128]);
+}
+
+#[test]
+fn shift_brightness_by_200_clamps_every_channel_to_255() {
+    assert_eq!(shift_brightness([118, 118, 118], 200), [255, 255, 255]);
+}
+
+#[test]
+fn shift_brightness_by_minus_200_clamps_every_channel_to_zero() {
+    assert_eq!(shift_brightness([118, 118, 118], -200), [0, 0, 0]);
+}
+
+#[test]
+fn shift_brightness_adds_the_offset_on_each_channel() {
+    assert_eq!(shift_brightness([10, 118, 200], 10), [20, 128, 210]);
+    assert_eq!(shift_brightness([200, 118, 10], 200), [255, 255, 210]);
+    assert_eq!(shift_brightness([50, 118, 250], -200), [0, 0, 50]);
+}
+
+#[test]
+fn shift_brightness_clamps_the_extreme_offsets() {
+    assert_eq!(shift_brightness([1, 118, 255], i32::MAX), [255, 255, 255]);
+    assert_eq!(shift_brightness([1, 118, 255], i32::MIN), [0, 0, 0]);
 }
 
 #[test]
