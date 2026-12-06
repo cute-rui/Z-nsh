@@ -215,6 +215,7 @@ fn decode_value(value: Value) -> Result<Sidecar, SidecarError> {
     let rights = take_string(&mut map, "rights")?;
     let headline = take_string(&mut map, "headline")?;
     let caption = take_string(&mut map, "caption")?;
+    let author = take_string(&mut map, "author")?;
     let mut extra = BTreeMap::new();
     for (key, leftover) in map {
         match leftover {
@@ -237,6 +238,7 @@ fn decode_value(value: Value) -> Result<Sidecar, SidecarError> {
         rights,
         headline,
         caption,
+        author,
         extra,
     })
 }

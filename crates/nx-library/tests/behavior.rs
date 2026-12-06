@@ -976,6 +976,35 @@ fn jpeg_caption_comes_back_on_the_next_scan() {
 }
 
 #[test]
+fn jpeg_author_comes_back_on_the_next_scan() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    Library::set_rating(&jpeg, 4).unwrap();
+    Library::set_caption(&jpeg, "Dawn").unwrap();
+    Library::set_author(&jpeg, "Ada").unwrap();
+
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    let file = named(&library, "photo.jpg");
+    assert_eq!(file.author.as_deref(), Some("Ada"));
+    assert_eq!(file.caption.as_deref(), Some("Dawn"));
+    assert_eq!(file.rating, Rating::new(4).ok());
+
+    let sidecar = scratch.path.join("photo.nxs");
+    let document = read_sidecar(&sidecar).unwrap();
+    assert_eq!(document.author.as_deref(), Some("Ada"));
+    assert!(document.extra.get("author").is_none());
+    assert_eq!(document.caption.as_deref(), Some("Dawn"));
+    assert_eq!(document.rating.map(|rating| rating.value()), Some(4));
+
+    let before = fs::read(&sidecar).unwrap();
+    let error = Library::set_author(&jpeg, "").unwrap_err();
+    assert!(matches!(error, LibraryError::Author));
+    assert_eq!(fs::read(&sidecar).unwrap(), before);
+}
+
+#[test]
 fn jpeg_rights_comes_back_on_the_next_scan() {
     let scratch = Scratch::new();
     let jpeg = scratch.path.join("photo.jpg");

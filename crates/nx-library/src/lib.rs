@@ -70,6 +70,7 @@ pub struct File {
     pub adjust: Option<Adjust>,
     pub headline: Option<String>,
     pub caption: Option<String>,
+    pub author: Option<String>,
     pub rights: Option<String>,
     pub subject: Vec<String>,
     pub gps: Option<Gps>,
@@ -141,6 +142,7 @@ struct ObservedFile {
     adjust: Option<Adjust>,
     headline: Option<String>,
     caption: Option<String>,
+    author: Option<String>,
     rights: Option<String>,
     subject: Vec<String>,
     gps: Option<Gps>,
@@ -173,6 +175,7 @@ pub enum LibraryError {
     Adjust,
     Headline,
     Caption,
+    Author,
     Rights,
     Subject,
     NotAJpeg,
@@ -198,6 +201,7 @@ impl fmt::Display for LibraryError {
             LibraryError::Adjust => f.write_str("adjust is not valid"),
             LibraryError::Headline => f.write_str("headline is empty"),
             LibraryError::Caption => f.write_str("caption is empty"),
+            LibraryError::Author => f.write_str("author is empty"),
             LibraryError::Rights => f.write_str("rights is empty"),
             LibraryError::Subject => f.write_str("subject is empty"),
             LibraryError::NotAJpeg => f.write_str("only a jpeg stores a sidecar"),
@@ -227,6 +231,7 @@ impl std::error::Error for LibraryError {
             | LibraryError::Adjust
             | LibraryError::Headline
             | LibraryError::Caption
+            | LibraryError::Author
             | LibraryError::Rights
             | LibraryError::Subject
             | LibraryError::NotAJpeg
@@ -531,6 +536,16 @@ impl Library {
         write_jpeg_field(jpeg, "caption", Value::from(text))
     }
 
+    pub fn set_author(jpeg: &Path, text: &str) -> Result<(), LibraryError> {
+        if format_of(jpeg) != "jpeg" {
+            return Err(LibraryError::NotAJpeg);
+        }
+        if text.is_empty() {
+            return Err(LibraryError::Author);
+        }
+        write_jpeg_field(jpeg, "author", Value::from(text))
+    }
+
     pub fn set_rights(jpeg: &Path, text: &str) -> Result<(), LibraryError> {
         if format_of(jpeg) != "jpeg" {
             return Err(LibraryError::NotAJpeg);
@@ -600,6 +615,7 @@ impl Library {
                 file.adjust = observed.adjust;
                 file.headline = observed.headline;
                 file.caption = observed.caption;
+                file.author = observed.author;
                 file.rights = observed.rights;
                 file.subject = observed.subject;
                 file.gps = observed.gps;
@@ -627,6 +643,7 @@ impl Library {
                         adjust: observed.adjust,
                         headline: observed.headline,
                         caption: observed.caption,
+                        author: observed.author,
                         rights: observed.rights,
                         subject: observed.subject,
                         gps: observed.gps,
@@ -695,6 +712,7 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
                 adjust: fields.adjust,
                 headline: fields.headline,
                 caption: fields.caption,
+                author: fields.author,
                 rights: fields.rights,
                 subject: fields.subject,
                 gps: fields.gps,
@@ -811,6 +829,7 @@ struct JpegFields {
     adjust: Option<Adjust>,
     headline: Option<String>,
     caption: Option<String>,
+    author: Option<String>,
     rights: Option<String>,
     subject: Vec<String>,
     gps: Option<Gps>,
@@ -835,6 +854,7 @@ fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
                 adjust: document.adjust,
                 headline: document.headline,
                 caption: document.caption,
+                author: document.author,
                 rights: document.rights,
                 subject: document.subject,
                 gps,
