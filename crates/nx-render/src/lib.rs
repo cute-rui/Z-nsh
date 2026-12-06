@@ -405,6 +405,22 @@ pub fn lift_shadows(rgb: [u8; 3], thousandths: i32) -> Option<[u8; 3]> {
     }))
 }
 
+/// Stretches each channel from `black` to `white` onto 0..=255.
+///
+/// A channel at or below `black` becomes 0. A channel at or above `white` becomes 255.
+/// Between them the result is `(channel - black) * 255 / (white - black)`, truncating.
+/// Returns `None` when `white` is less than or equal to `black`.
+pub fn stretch_levels(rgb: [u8; 3], black: u8, white: u8) -> Option<[u8; 3]> {
+    if white <= black {
+        return None;
+    }
+    let span = i64::from(white) - i64::from(black);
+    Some(rgb.map(|channel| {
+        let stretched = (i64::from(channel) - i64::from(black)) * 255 / span;
+        stretched.clamp(0, 255) as u8
+    }))
+}
+
 /// 256-bin Rec. 709 luminance of row-major 8-bit sRGB.
 ///
 /// Pixel `(r, g, b)` increments bin `(54 * r + 183 * g + 19 * b) / 256`.

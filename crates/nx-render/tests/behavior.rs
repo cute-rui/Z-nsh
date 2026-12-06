@@ -2,8 +2,8 @@ use nx_contract::{ColorProfile, Exposure, Nxa};
 use nx_render::{
     export, lift_shadows, log2_histogram, luminance_histogram, passes_precision_gate, preview,
     pull_highlights, render, render_nxa, rgb_histogram, scale_contrast, scale_saturation,
-    shift_brightness, shift_channel, thumbnail, Channel, ChromaMatrix, Image, OutputSize,
-    ProfileLut, ToneTable,
+    shift_brightness, shift_channel, stretch_levels, thumbnail, Channel, ChromaMatrix, Image,
+    OutputSize, ProfileLut, ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -380,6 +380,38 @@ fn shadows_5000_clamps_0_to_255() {
 #[test]
 fn negative_shadows_returns_no_pixel() {
     assert_eq!(lift_shadows([0, 54, 255], -1), None);
+}
+
+#[test]
+fn levels_black_0_white_255_leave_the_pixel_unchanged() {
+    assert_eq!(stretch_levels([0, 118, 255], 0, 255), Some([0, 118, 255]));
+    assert_eq!(stretch_levels([10, 118, 200], 0, 255), Some([10, 118, 200]));
+}
+
+#[test]
+fn levels_black_10_white_255_turn_10_into_0_and_118_into_112() {
+    assert_eq!(stretch_levels([10, 118, 255], 10, 255), Some([0, 112, 255]));
+}
+
+#[test]
+fn levels_map_outside_black_and_white_to_the_ends() {
+    assert_eq!(stretch_levels([0, 9, 10], 10, 255), Some([0, 0, 0]));
+    assert_eq!(
+        stretch_levels([200, 201, 255], 10, 200),
+        Some([255, 255, 255])
+    );
+}
+
+#[test]
+fn levels_truncate_the_stretch() {
+    assert_eq!(stretch_levels([1, 0, 2], 0, 2), Some([127, 0, 255]));
+    assert_eq!(stretch_levels([11, 118, 199], 10, 200), Some([1, 144, 253]));
+}
+
+#[test]
+fn white_at_or_below_black_returns_no_pixel() {
+    assert_eq!(stretch_levels([118, 118, 118], 10, 10), None);
+    assert_eq!(stretch_levels([0, 118, 255], 255, 0), None);
 }
 
 #[test]
