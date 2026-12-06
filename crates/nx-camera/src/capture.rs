@@ -83,6 +83,27 @@ impl fmt::Display for CompensationError {
 impl std::error::Error for CompensationError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Iso {
+    Auto,
+    Stop(u16),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IsoError {
+    Unsupported,
+}
+
+impl fmt::Display for IsoError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            IsoError::Unsupported => f.write_str("iso is not a supported stop"),
+        }
+    }
+}
+
+impl std::error::Error for IsoError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Compensation(i8);
 
 impl Compensation {
@@ -113,6 +134,7 @@ pub struct Objects {
     next: u64,
     shots: BTreeMap<ObjectId, Vec<u8>>,
     compensation: Compensation,
+    iso: Iso,
 }
 
 impl Objects {
@@ -122,6 +144,7 @@ impl Objects {
             next: 1,
             shots: BTreeMap::new(),
             compensation: Compensation(0),
+            iso: Iso::Auto,
         }
     }
 
@@ -131,6 +154,18 @@ impl Objects {
 
     pub fn set_compensation(&mut self, stops: f64) -> Result<(), CompensationError> {
         self.compensation = Compensation::new(stops)?;
+        Ok(())
+    }
+
+    pub fn iso(&self) -> Iso {
+        self.iso
+    }
+
+    pub fn set_iso(&mut self, iso: Iso) -> Result<(), IsoError> {
+        self.iso = match iso {
+            Iso::Auto | Iso::Stop(100 | 200 | 400 | 800 | 1600 | 3200) => iso,
+            Iso::Stop(_) => return Err(IsoError::Unsupported),
+        };
         Ok(())
     }
 
