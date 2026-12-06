@@ -46,6 +46,7 @@ pub struct File {
     pub sha1_head: String,
     pub rating: Option<Rating>,
     pub label: Option<Label>,
+    pub protect: Option<bool>,
 }
 
 struct ObservedFolder {
@@ -63,6 +64,7 @@ struct ObservedFile {
     sha1_head: String,
     rating: Option<Rating>,
     label: Option<Label>,
+    protect: Option<bool>,
 }
 
 struct Snapshot {
@@ -170,6 +172,13 @@ impl Library {
         write_jpeg_field(jpeg, "label", Value::from(label.as_str()))
     }
 
+    pub fn set_protect(jpeg: &Path, protect: bool) -> Result<(), LibraryError> {
+        if format_of(jpeg) != "jpeg" {
+            return Err(LibraryError::NotAJpeg);
+        }
+        write_jpeg_field(jpeg, "protect", Value::from(protect))
+    }
+
     fn reconcile(&mut self, snapshot: Snapshot) {
         let mut seen_folders = HashSet::with_capacity(snapshot.folders.len());
         for observed in &snapshot.folders {
@@ -213,6 +222,7 @@ impl Library {
                 file.sha1_head = observed.sha1_head;
                 file.rating = observed.rating;
                 file.label = observed.label;
+                file.protect = observed.protect;
             } else {
                 self.next_file += 1;
                 self.files.insert(
@@ -230,6 +240,7 @@ impl Library {
                         sha1_head: observed.sha1_head,
                         rating: observed.rating,
                         label: observed.label,
+                        protect: observed.protect,
                     },
                 );
             }
@@ -282,6 +293,7 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
                 sha1_head: sha1_head(&child)?,
                 rating: fields.rating,
                 label: fields.label,
+                protect: fields.protect,
             });
         }
     }
@@ -371,6 +383,7 @@ fn is_nxs(path: &Path) -> bool {
 struct JpegFields {
     rating: Option<Rating>,
     label: Option<Label>,
+    protect: Option<bool>,
 }
 
 fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
@@ -378,6 +391,7 @@ fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
         Ok(document) => Ok(JpegFields {
             rating: document.rating,
             label: document.label,
+            protect: document.protect,
         }),
         Err(SidecarError::Io(err)) if err.kind() == ErrorKind::NotFound => {
             Ok(JpegFields::default())
