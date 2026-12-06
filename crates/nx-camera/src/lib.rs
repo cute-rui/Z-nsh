@@ -9,8 +9,8 @@ pub use capture::{
     Aperture, ApertureError, CaptureError, CompensationError, FocusMode, FocusModeError,
     FocusPoint, FocusPointError, FrameCap, FrameCapError, Interval, IntervalError, IntervalRun,
     IntervalRunError, Iso, IsoError, ObjectId, Objects, Recording, RecordingError, SelfTimer,
-    SelfTimerError, Shot, ShutterSpeed, ShutterSpeedError, WhiteBalance, WhiteBalanceError,
-    WhiteBalanceFineTune, WhiteBalanceFineTuneError,
+    SelfTimerError, ShootingPresetError, Shot, ShutterSpeed, ShutterSpeedError, WhiteBalance,
+    WhiteBalanceError, WhiteBalanceFineTune, WhiteBalanceFineTuneError,
 };
 pub use discovery::{Advertisement, CameraId, Device, Discovery};
 pub use failure::{LinkFailure, Radio};
