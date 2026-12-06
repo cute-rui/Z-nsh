@@ -973,3 +973,31 @@ fn an_empty_upload_body_is_stored_once() {
     assert_eq!(queue.queued_bytes(), 0);
     assert_eq!(queue.body(first.handle), Some(b"".as_slice()));
 }
+
+#[test]
+fn an_empty_body_fits_when_free_equals_the_reserve() {
+    let mut queue = UploadQueue::default();
+    let empty = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 0,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let accepted = queue
+        .put_leaving_reserve(&empty, b"", 200, 200)
+        .expect("accepted");
+    assert!(accepted.wrote);
+    assert_eq!(queue.queued_bytes(), 0);
+    assert_eq!(queue.body(accepted.handle), Some(b"".as_slice()));
+
+    let byte = PutMeta {
+        name: "b.jpg".to_string(),
+        size: 1,
+        sha256: "b".to_string(),
+        ..empty
+    };
+    assert!(queue.put_leaving_reserve(&byte, b"x", 200, 200).is_none());
+    assert_eq!(queue.queued_bytes(), 0);
+    assert_eq!(queue.body(accepted.handle), Some(b"".as_slice()));
+}
