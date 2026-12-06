@@ -1,6 +1,6 @@
 use std::f64::consts::FRAC_1_SQRT_2;
 
-use nx_contract::Exposure;
+use nx_contract::{Exposure, Nxa};
 
 /// Row-major 2x2 mix of encoded chroma `(q1, q2)`.
 ///
@@ -146,6 +146,15 @@ pub fn render(source: &Image, exposure: Exposure, size: OutputSize) -> Vec<u8> {
         }
     }
     out
+}
+
+pub fn render_nxa(source: &Image, nxa: &Nxa, size: OutputSize) -> Vec<u8> {
+    let exposure = nxa
+        .adjust
+        .as_ref()
+        .and_then(|adjust| adjust.exposure)
+        .unwrap_or(Exposure::new(0.0).expect("zero stops is in range"));
+    render(source, exposure, size)
 }
 
 pub fn preview(source: &Image, exposure: Exposure, size: OutputSize) -> Vec<u8> {

@@ -1,7 +1,7 @@
-use nx_contract::Exposure;
+use nx_contract::{Exposure, Nxa};
 use nx_render::{
-    export, passes_precision_gate, preview, render, thumbnail, ChromaMatrix, Image, OutputSize,
-    ToneTable,
+    export, passes_precision_gate, preview, render, render_nxa, thumbnail, ChromaMatrix, Image,
+    OutputSize, ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -24,6 +24,30 @@ fn exposure_plus_one_doubles_linear_before_encode() {
     let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
     let bytes = preview(&image, Exposure::new(1.0).unwrap(), frame(1, 1));
     assert_eq!(bytes, [162, 162, 162]);
+}
+
+#[test]
+fn nxa_exposure_plus_one_previews_mid_gray_at_162() {
+    let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
+    let nxa = Nxa::from_json(r#"{"schema":1,"name":"grade","adjust":{"exposure":1}}"#).unwrap();
+    let bytes = render_nxa(&image, &nxa, frame(1, 1));
+    assert_eq!(bytes, [162, 162, 162]);
+}
+
+#[test]
+fn nxa_exposure_zero_keeps_mid_gray() {
+    let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
+    let nxa = Nxa::from_json(r#"{"schema":1,"name":"grade","adjust":{"exposure":0}}"#).unwrap();
+    let bytes = render_nxa(&image, &nxa, frame(1, 1));
+    assert_eq!(bytes, [118, 118, 118]);
+}
+
+#[test]
+fn nxa_without_exposure_keeps_mid_gray() {
+    let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
+    let nxa = Nxa::from_json(r#"{"schema":1,"name":"grade"}"#).unwrap();
+    let bytes = render_nxa(&image, &nxa, frame(1, 1));
+    assert_eq!(bytes, [118, 118, 118]);
 }
 
 #[test]
