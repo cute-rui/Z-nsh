@@ -298,6 +298,27 @@ impl fmt::Display for IntervalError {
 impl std::error::Error for IntervalError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameCap {
+    None,
+    Frames(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameCapError {
+    OutOfRange,
+}
+
+impl fmt::Display for FrameCapError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FrameCapError::OutOfRange => f.write_str("frame cap is out of range"),
+        }
+    }
+}
+
+impl std::error::Error for FrameCapError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recording {
     Stopped,
     Recording,
@@ -364,6 +385,7 @@ pub struct Objects {
     focus_point: FocusPoint,
     self_timer: SelfTimer,
     interval: Interval,
+    frame_cap: FrameCap,
     recording: Recording,
     elapsed_seconds: u64,
 }
@@ -385,6 +407,7 @@ impl Objects {
             focus_point: FocusPoint { x: 500, y: 500 },
             self_timer: SelfTimer::Off,
             interval: Interval::Off,
+            frame_cap: FrameCap::None,
             recording: Recording::Stopped,
             elapsed_seconds: 0,
         }
@@ -528,6 +551,18 @@ impl Objects {
         self.interval = match interval {
             Interval::Off | Interval::Seconds(1..=86400) => interval,
             Interval::Seconds(_) => return Err(IntervalError::OutOfRange),
+        };
+        Ok(())
+    }
+
+    pub fn frame_cap(&self) -> FrameCap {
+        self.frame_cap
+    }
+
+    pub fn set_frame_cap(&mut self, cap: FrameCap) -> Result<(), FrameCapError> {
+        self.frame_cap = match cap {
+            FrameCap::None | FrameCap::Frames(1..=10000) => cap,
+            FrameCap::Frames(_) => return Err(FrameCapError::OutOfRange),
         };
         Ok(())
     }
