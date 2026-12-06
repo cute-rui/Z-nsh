@@ -369,6 +369,22 @@ pub fn scale_saturation(rgb: [u8; 3], thousandths: i32) -> Option<[u8; 3]> {
     }))
 }
 
+/// Applies brightness, then contrast, then saturation.
+///
+/// `brightness` is an offset on every channel. `contrast` and `saturation`
+/// are thousandths, where 1000 leaves that step unchanged.
+/// Returns `None` when `contrast` or `saturation` is negative.
+pub fn apply_brightness_contrast_saturation(
+    rgb: [u8; 3],
+    brightness: i32,
+    contrast: i32,
+    saturation: i32,
+) -> Option<[u8; 3]> {
+    let shifted = shift_brightness(rgb, brightness);
+    let contrasted = scale_contrast(shifted, contrast)?;
+    scale_saturation(contrasted, saturation)
+}
+
 /// Pulls each channel above 200 toward 200 by `thousandths` / 1000.
 ///
 /// A channel at or below 200 stays. Above 200, the result is
