@@ -20,6 +20,7 @@ test("shows folders, grid, and edit", async () => {
   expect(app.texts()).toContain("2");
   expect(app.texts()).toContain("1500");
   expect(app.texts()).toContain("NETWORK");
+  expect(app.texts()).toContain("4096,2,1500,NETWORK");
   expect(app.texts()).toContain("1/125");
   expect(app.texts()).toContain("2.8");
   expect(app.texts()).toContain("Daylight");

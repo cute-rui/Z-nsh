@@ -129,7 +129,7 @@ impl ManualAlbum {
     }
 }
 
-/// The progress, transferred bytes, retry count, elapsed milliseconds, and error of one failed library task.
+/// The progress, transferred bytes, retry count, elapsed milliseconds, error, and log line of one failed library task.
 #[class]
 pub struct FailedTask {
     progress: String,
@@ -137,6 +137,7 @@ pub struct FailedTask {
     retries: String,
     elapsed: String,
     error: String,
+    line: String,
 }
 
 #[class]
@@ -159,6 +160,7 @@ impl FailedTask {
         library
             .fail_task(id, TASK_ERROR)
             .map_err(|err| err.to_string())?;
+        let line = library.task_line(id).map_err(|err| err.to_string())?;
         let task = library
             .tasks()
             .find(|task| task.id == id)
@@ -173,6 +175,7 @@ impl FailedTask {
             retries: task.retries.to_string(),
             elapsed: task.elapsed_ms.to_string(),
             error,
+            line,
         })
     }
 
@@ -199,6 +202,11 @@ impl FailedTask {
     /// Returns the stored error code as text.
     pub fn error(&self) -> String {
         self.error.clone()
+    }
+
+    /// Returns the stored task log line as text.
+    pub fn line(&self) -> String {
+        self.line.clone()
     }
 }
 
