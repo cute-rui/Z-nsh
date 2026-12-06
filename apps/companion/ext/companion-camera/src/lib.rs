@@ -230,6 +230,16 @@ impl MockCamera {
         })
     }
 
+    pub fn interval(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_ref() else {
+            return Err("no camera is paired".to_owned());
+        };
+        Ok(match open.objects.interval() {
+            Interval::Off => "off".to_owned(),
+            Interval::Seconds(seconds) => format!("every {seconds}s"),
+        })
+    }
+
     /// Sets the frame cap and returns the stored cap.
     pub fn set_frame_cap(&mut self) -> Result<String, String> {
         let Some(open) = self.open.as_mut() else {
