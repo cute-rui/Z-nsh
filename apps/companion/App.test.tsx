@@ -12,6 +12,7 @@ test("pairs the mock and shows the put handle", async () => {
   expect(app.texts()).not.toContain("1/125");
   expect(app.texts()).not.toContain("2.8");
   expect(app.texts()).not.toContain("Daylight");
+  expect(app.texts()).not.toContain("a+3 g-2");
   expect(app.texts()).not.toContain("MF");
   expect(app.texts()).not.toContain("250,750");
   expect(app.texts()).not.toContain("10s");
@@ -26,6 +27,7 @@ test("pairs the mock and shows the put handle", async () => {
   expect(app.texts()).toContain("1/125");
   expect(app.texts()).toContain("2.8");
   expect(app.texts()).toContain("Daylight");
+  expect(app.texts()).toContain("a+3 g-2");
   expect(app.texts()).toContain("MF");
   expect(app.texts()).toContain("250,750");
   expect(app.texts()).toContain("10s");
@@ -43,6 +45,7 @@ test("pairs the mock and shows the put handle", async () => {
   expect(app.texts()).toContain("1/125");
   expect(app.texts()).toContain("2.8");
   expect(app.texts()).toContain("Daylight");
+  expect(app.texts()).toContain("a+3 g-2");
   expect(app.texts()).toContain("MF");
   expect(app.texts()).toContain("250,750");
   expect(app.texts()).toContain("10s");
