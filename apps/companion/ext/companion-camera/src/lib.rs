@@ -84,6 +84,13 @@ impl MockCamera {
         Ok(format!("{}s", open.objects.elapsed_seconds()))
     }
 
+    pub fn elapsed_seconds(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_ref() else {
+            return Err("no camera is paired".to_owned());
+        };
+        Ok(format!("{}s", open.objects.elapsed_seconds()))
+    }
+
     /// Sets compensation and returns the stored stops.
     pub fn set_compensation(&mut self) -> Result<String, String> {
         let Some(open) = self.open.as_mut() else {
