@@ -16,6 +16,7 @@ const CAPTION: &str = "Dawn";
 const AUTHOR: &str = "Ada";
 const HEADLINE: &str = "Harbor";
 const RIGHTS: &str = "CC-BY";
+const SUBJECT: &str = "bird";
 const TASK_PROGRESS: u8 = 40;
 const TASK_BYTES: u64 = 4096;
 const TASK_RETRIES: u32 = 2;
@@ -53,7 +54,7 @@ impl ExposurePreview {
     }
 }
 
-/// The star rating, style id, caption, author, headline, and rights read back from one scanned jpeg.
+/// The star rating, style id, caption, author, headline, rights, and subject read back from one scanned jpeg.
 #[class]
 pub struct ScannedRating {
     rating: String,
@@ -62,11 +63,12 @@ pub struct ScannedRating {
     author: String,
     headline: String,
     rights: String,
+    subject: String,
 }
 
 #[class]
 impl ScannedRating {
-    /// Stores a rating, a style id, a caption, an author, a headline, and rights, scans the jpeg, and keeps all six.
+    /// Stores a rating, a style id, a caption, an author, a headline, rights, and one subject keyword, scans the jpeg, and keeps all seven.
     pub fn new() -> Result<Self, String> {
         let dir = env::temp_dir().join("workstation-scanned-rating");
         fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
@@ -78,6 +80,7 @@ impl ScannedRating {
         Library::set_author(&jpeg, AUTHOR).map_err(|err| err.to_string())?;
         Library::set_headline(&jpeg, HEADLINE).map_err(|err| err.to_string())?;
         Library::set_rights(&jpeg, RIGHTS).map_err(|err| err.to_string())?;
+        Library::set_subject(&jpeg, &[SUBJECT]).map_err(|err| err.to_string())?;
         let mut library = Library::new();
         library.scan(&dir).map_err(|err| err.to_string())?;
         let file = library.files().find(|file| file.name == "photo.jpg");
@@ -99,6 +102,9 @@ impl ScannedRating {
         let rights = file
             .and_then(|file| file.rights.clone())
             .ok_or_else(|| "scan returned no rights".to_owned())?;
+        let subject = file
+            .and_then(|file| file.subject.first().cloned())
+            .ok_or_else(|| "scan returned no subject".to_owned())?;
         Ok(Self {
             rating: rating.value().to_string(),
             style_id,
@@ -106,6 +112,7 @@ impl ScannedRating {
             author,
             headline,
             rights,
+            subject,
         })
     }
 
@@ -137,6 +144,11 @@ impl ScannedRating {
     /// Returns the stored rights as text.
     pub fn rights(&self) -> String {
         self.rights.clone()
+    }
+
+    /// Returns the stored subject keyword as text.
+    pub fn subject(&self) -> String {
+        self.subject.clone()
     }
 }
 
