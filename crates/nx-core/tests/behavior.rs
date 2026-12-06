@@ -1031,3 +1031,44 @@ fn one_byte_fits_when_free_is_one_above_the_reserve() {
     assert_eq!(queue.queued_bytes(), 1);
     assert_eq!(queue.body(accepted.handle), Some(body.as_slice()));
 }
+
+#[test]
+fn a_queued_byte_uses_the_extra_room() {
+    let mut queue = UploadQueue::default();
+    let first = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 1,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let first_body = b"x";
+    let stored = queue
+        .put_leaving_reserve(&first, first_body, 201, 200)
+        .expect("accepted");
+    assert!(stored.wrote);
+    assert_eq!(queue.queued_bytes(), 1);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+
+    let second = PutMeta {
+        name: "b.jpg".to_string(),
+        size: 1,
+        sha256: "b".to_string(),
+        ..first
+    };
+    let second_body = b"y";
+    assert!(queue
+        .put_leaving_reserve(&second, second_body, 201, 200)
+        .is_none());
+    assert_eq!(queue.queued_bytes(), 1);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+
+    queue.cancel(stored.handle);
+    let accepted = queue
+        .put_leaving_reserve(&second, second_body, 201, 200)
+        .expect("accepted");
+    assert!(accepted.wrote);
+    assert_eq!(queue.queued_bytes(), 1);
+    assert_eq!(queue.body(accepted.handle), Some(second_body.as_slice()));
+    assert_eq!(queue.body(stored.handle), None);
+}
