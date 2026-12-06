@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
-use nx_contract::{Label, Rating};
+use nx_contract::{Crop, Label, Rating};
 use nx_core::{read_sidecar, write_sidecar};
 use nx_library::{File, Library, LibraryError, Relation};
 
@@ -561,6 +561,100 @@ fn set_protect_keeps_rating_and_label() {
     assert_eq!(document.rating.map(|rating| rating.value()), Some(4));
     assert_eq!(document.label.map(Label::as_str), Some("green"));
     assert_eq!(document.protect, Some(false));
+}
+
+#[test]
+fn jpeg_crop_comes_back_on_the_next_scan() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    let id = named(&library, "photo.jpg").id;
+    assert!(named(&library, "photo.jpg").crop.is_none());
+
+    Library::set_crop(&jpeg, "1,2,3,4,0.5").unwrap();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.files().count(), 1);
+    assert_eq!(named(&library, "photo.jpg").id, id);
+    assert_eq!(
+        crop_numbers(named(&library, "photo.jpg").crop),
+        Some((1.0, 2.0, 3.0, 4.0, 0.5))
+    );
+
+    Library::set_crop(&jpeg, "10,20,30,40,90").unwrap();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(
+        crop_numbers(named(&library, "photo.jpg").crop),
+        Some((10.0, 20.0, 30.0, 40.0, 90.0))
+    );
+    assert_eq!(named(&library, "photo.jpg").id, id);
+    assert_eq!(library.files().count(), 1);
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg", "photo.nxs"]);
+}
+
+#[test]
+fn bad_crop_does_not_replace_the_sidecar() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    let error = Library::set_crop(&jpeg, "1,2,3,4").unwrap_err();
+    assert!(matches!(error, LibraryError::Crop));
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg"]);
+
+    let sidecar = scratch.path.join("photo.nxs");
+    write_sidecar(
+        &sidecar,
+        br#"{"schema":1,"editor":"Native Shell/1.0","rating":2,"label":"red","protect":true,"crop":"1,2,3,4,0"}"#,
+    )
+    .unwrap();
+    let before = fs::read(&sidecar).unwrap();
+    let error = Library::set_crop(&jpeg, "1,2,3,4").unwrap_err();
+    assert!(matches!(error, LibraryError::Crop));
+    assert_eq!(fs::read(&sidecar).unwrap(), before);
+
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.files().count(), 1);
+    let file = named(&library, "photo.jpg");
+    assert_eq!(file.rating, Rating::new(2).ok());
+    assert_eq!(file.label.map(Label::as_str), Some("red"));
+    assert_eq!(file.protect, Some(true));
+    assert_eq!(crop_numbers(file.crop), Some((1.0, 2.0, 3.0, 4.0, 0.0)));
+}
+
+#[test]
+fn set_crop_keeps_rating_label_and_protect() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    Library::set_rating(&jpeg, 4).unwrap();
+    Library::set_label(&jpeg, "green").unwrap();
+    Library::set_protect(&jpeg, true).unwrap();
+    Library::set_crop(&jpeg, "8,9,100,200,1.5").unwrap();
+
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    let file = named(&library, "photo.jpg");
+    assert_eq!(file.rating, Rating::new(4).ok());
+    assert_eq!(file.label.map(Label::as_str), Some("green"));
+    assert_eq!(file.protect, Some(true));
+    assert_eq!(crop_numbers(file.crop), Some((8.0, 9.0, 100.0, 200.0, 1.5)));
+    assert_eq!(library.files().count(), 1);
+
+    let document = read_sidecar(&scratch.path.join("photo.nxs")).unwrap();
+    assert_eq!(document.rating.map(|rating| rating.value()), Some(4));
+    assert_eq!(document.label.map(Label::as_str), Some("green"));
+    assert_eq!(document.protect, Some(true));
+    assert_eq!(
+        crop_numbers(document.crop),
+        Some((8.0, 9.0, 100.0, 200.0, 1.5))
+    );
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg", "photo.nxs"]);
+}
+
+fn crop_numbers(crop: Option<Crop>) -> Option<(f64, f64, f64, f64, f64)> {
+    crop.map(|crop| (crop.x, crop.y, crop.w, crop.h, crop.angle))
 }
 
 fn entry_names(dir: &std::path::Path) -> Vec<String> {
