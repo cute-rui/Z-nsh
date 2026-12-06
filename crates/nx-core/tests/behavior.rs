@@ -2102,3 +2102,102 @@ fn two_empty_bodies_still_do_not_use_the_two_byte_slack() {
     assert_eq!(queue.body(first_byte.handle), Some(first_body.as_slice()));
     assert_eq!(queue.body(second_byte.handle), Some(second_body.as_slice()));
 }
+
+#[test]
+fn canceling_one_byte_frees_one_byte_beside_two_empty_bodies() {
+    let mut queue = UploadQueue::default();
+    let first_empty = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 1,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let first_stored = queue
+        .put_leaving_reserve(&first_empty, b"", 202, 200)
+        .expect("accepted");
+    assert!(first_stored.wrote);
+    assert_eq!(queue.queued_bytes(), 0);
+    assert_eq!(queue.body(first_stored.handle), Some(b"".as_slice()));
+
+    let second_empty = PutMeta {
+        name: "b.jpg".to_string(),
+        size: 1,
+        sha256: "b".to_string(),
+        ..first_empty.clone()
+    };
+    let second_stored = queue
+        .put_leaving_reserve(&second_empty, b"", 202, 200)
+        .expect("accepted");
+    assert!(second_stored.wrote);
+    assert_eq!(queue.queued_bytes(), 0);
+    assert_eq!(queue.body(second_stored.handle), Some(b"".as_slice()));
+    assert_eq!(queue.body(first_stored.handle), Some(b"".as_slice()));
+
+    let first = PutMeta {
+        name: "c.jpg".to_string(),
+        size: 1,
+        sha256: "c".to_string(),
+        ..first_empty.clone()
+    };
+    let first_body = b"x";
+    let first_byte = queue
+        .put_leaving_reserve(&first, first_body, 202, 200)
+        .expect("accepted");
+    assert!(first_byte.wrote);
+    assert_eq!(queue.queued_bytes(), 1);
+    assert_eq!(queue.body(first_byte.handle), Some(first_body.as_slice()));
+    assert_eq!(queue.body(first_stored.handle), Some(b"".as_slice()));
+    assert_eq!(queue.body(second_stored.handle), Some(b"".as_slice()));
+
+    let second = PutMeta {
+        name: "d.jpg".to_string(),
+        size: 1,
+        sha256: "d".to_string(),
+        ..first_empty.clone()
+    };
+    let second_body = b"y";
+    let second_byte = queue
+        .put_leaving_reserve(&second, second_body, 202, 200)
+        .expect("accepted");
+    assert!(second_byte.wrote);
+    assert_eq!(queue.queued_bytes(), 2);
+    assert_eq!(queue.body(second_byte.handle), Some(second_body.as_slice()));
+    assert_eq!(queue.body(first_byte.handle), Some(first_body.as_slice()));
+    assert_eq!(queue.body(first_stored.handle), Some(b"".as_slice()));
+    assert_eq!(queue.body(second_stored.handle), Some(b"".as_slice()));
+
+    let third = PutMeta {
+        name: "e.jpg".to_string(),
+        size: 1,
+        sha256: "e".to_string(),
+        ..first_empty
+    };
+    let third_body = b"z";
+    assert!(queue
+        .put_leaving_reserve(&third, third_body, 202, 200)
+        .is_none());
+    assert_eq!(queue.queued_bytes(), 2);
+    assert_eq!(queue.body(first_stored.handle), Some(b"".as_slice()));
+    assert_eq!(queue.body(second_stored.handle), Some(b"".as_slice()));
+    assert_eq!(queue.body(first_byte.handle), Some(first_body.as_slice()));
+    assert_eq!(queue.body(second_byte.handle), Some(second_body.as_slice()));
+
+    queue.cancel(first_byte.handle);
+    assert_eq!(queue.queued_bytes(), 1);
+    assert_eq!(queue.body(first_byte.handle), None);
+    assert_eq!(queue.body(second_byte.handle), Some(second_body.as_slice()));
+    assert_eq!(queue.body(first_stored.handle), Some(b"".as_slice()));
+    assert_eq!(queue.body(second_stored.handle), Some(b"".as_slice()));
+
+    let accepted = queue
+        .put_leaving_reserve(&third, third_body, 202, 200)
+        .expect("accepted");
+    assert!(accepted.wrote);
+    assert_eq!(queue.queued_bytes(), 2);
+    assert_eq!(queue.body(first_byte.handle), None);
+    assert_eq!(queue.body(second_byte.handle), Some(second_body.as_slice()));
+    assert_eq!(queue.body(first_stored.handle), Some(b"".as_slice()));
+    assert_eq!(queue.body(second_stored.handle), Some(b"".as_slice()));
+    assert_eq!(queue.body(accepted.handle), Some(third_body.as_slice()));
+}
