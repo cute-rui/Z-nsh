@@ -2214,6 +2214,29 @@ fn grade_preview_log2_rgb_histogram_black_200_sixty_five_thousand_five_hundred_t
 }
 
 #[test]
+fn grade_preview_log2_rgb_histogram_black_200_sixty_five_thousand_five_hundred_thirty_six_pixels_puts_sixteen_in_bin_0(
+) {
+    let image = Image::new(65536, 1, vec![118; 196608]).unwrap();
+    let mut bins = [0; 256];
+    bins[0] = 16;
+    assert_eq!(
+        grade_preview_log2_rgb_histogram(
+            &image,
+            Exposure::new(1.0).unwrap(),
+            frame(65536, 1),
+            0,
+            1000,
+            1000,
+            0,
+            0,
+            200,
+            255,
+        ),
+        (bins, bins, bins)
+    );
+}
+
+#[test]
 fn nxa_exposure_plus_one_previews_mid_gray_at_162() {
     let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
     let nxa = Nxa::from_json(r#"{"schema":1,"name":"grade","adjust":{"exposure":1}}"#).unwrap();
