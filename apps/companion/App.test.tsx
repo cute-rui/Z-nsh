@@ -87,6 +87,7 @@ test("pairs the mock and shows the put handle", async () => {
   read.setAperture();
   read.setShutterSpeed();
   read.setIso();
+  read.setCompensation();
   read.setWhiteBalance();
   read.setWhiteBalanceFineTune();
   read.startRecording();
@@ -97,6 +98,7 @@ test("pairs the mock and shows the put handle", async () => {
   expect(read.shutterSpeed()).toBe("1/125");
   expect(read.iso()).toBe("3200");
   expect(read.elapsedSeconds()).toBe("12s");
+  expect(read.compensation()).toBe("+5");
   expect(read.whiteBalance()).toBe("Daylight");
   expect(read.whiteBalanceFineTune()).toBe("a+3 g-2");
 });
