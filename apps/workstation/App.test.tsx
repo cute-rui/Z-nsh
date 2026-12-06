@@ -37,4 +37,5 @@ test("shows folders, grid, and edit", async () => {
   expect(app.texts()).toContain("Daylight");
   expect(app.texts()).toContain("MF");
   expect(app.texts()).toContain("3200");
+  expect(app.texts()).toContain("a+3 g-2");
 });
