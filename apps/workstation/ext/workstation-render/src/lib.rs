@@ -14,6 +14,7 @@ const SIDECAR_STARS: i64 = 4;
 const STYLE_ID: &str = "standard";
 const TASK_PROGRESS: u8 = 40;
 const TASK_BYTES: u64 = 4096;
+const TASK_RETRIES: u32 = 2;
 const TASK_ERROR: &str = "NETWORK";
 const APERTURE_TENTHS: u16 = 28;
 const SHUTTER_DENOMINATOR: u16 = 125;
@@ -127,17 +128,18 @@ impl ManualAlbum {
     }
 }
 
-/// The progress, transferred bytes, and error of one failed library task.
+/// The progress, transferred bytes, retry count, and error of one failed library task.
 #[class]
 pub struct FailedTask {
     progress: String,
     bytes: String,
+    retries: String,
     error: String,
 }
 
 #[class]
 impl FailedTask {
-    /// Sets progress and bytes, fails the task, and keeps the stored values.
+    /// Sets progress, bytes, and retries, fails the task, and keeps the stored values.
     pub fn new() -> Result<Self, String> {
         let mut library = Library::new();
         let id = library.enqueue_task("export");
@@ -146,6 +148,9 @@ impl FailedTask {
             .map_err(|err| err.to_string())?;
         library
             .set_task_bytes(id, TASK_BYTES)
+            .map_err(|err| err.to_string())?;
+        library
+            .set_task_retries(id, TASK_RETRIES)
             .map_err(|err| err.to_string())?;
         library
             .fail_task(id, TASK_ERROR)
@@ -161,6 +166,7 @@ impl FailedTask {
         Ok(Self {
             progress: task.progress.value().to_string(),
             bytes: task.bytes.to_string(),
+            retries: task.retries.to_string(),
             error,
         })
     }
@@ -173,6 +179,11 @@ impl FailedTask {
     /// Returns the stored byte count as text.
     pub fn bytes(&self) -> String {
         self.bytes.clone()
+    }
+
+    /// Returns the stored retry count as text.
+    pub fn retries(&self) -> String {
+        self.retries.clone()
     }
 
     /// Returns the stored error code as text.
