@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
-use nx_contract::Rating;
+use nx_contract::{Label, Rating};
 use nx_core::{read_sidecar, write_sidecar};
 use nx_library::{File, Library, LibraryError, Relation};
 
@@ -402,6 +402,68 @@ fn set_rating_keeps_the_rest_of_the_sidecar() {
     library.scan(&scratch.path).unwrap();
     assert_eq!(named(&library, "photo.jpg").rating, Rating::new(5).ok());
     assert_eq!(library.files().count(), 1);
+}
+
+#[test]
+fn jpeg_label_comes_back_on_the_next_scan() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    Library::set_label(&jpeg, "green").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    let file = named(&library, "photo.jpg");
+    let id = file.id;
+    assert_eq!(file.label.map(Label::as_str), Some("green"));
+    assert!(file.rating.is_none());
+    assert_eq!(library.files().count(), 1);
+
+    Library::set_rating(&jpeg, 4).unwrap();
+    for name in ["red", "yellow", "green", "blue", "purple"] {
+        Library::set_label(&jpeg, name).unwrap();
+        library.scan(&scratch.path).unwrap();
+        let file = named(&library, "photo.jpg");
+        assert_eq!(file.id, id);
+        assert_eq!(file.label.map(Label::as_str), Some(name));
+        assert_eq!(file.rating, Rating::new(4).ok());
+        assert_eq!(library.files().count(), 1);
+    }
+
+    let document = read_sidecar(&scratch.path.join("photo.nxs")).unwrap();
+    assert_eq!(document.rating.map(|rating| rating.value()), Some(4));
+    assert_eq!(document.label.map(Label::as_str), Some("purple"));
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg", "photo.nxs"]);
+}
+
+#[test]
+fn unknown_label_does_not_replace_the_sidecar() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    let error = Library::set_label(&jpeg, "pink").unwrap_err();
+    assert!(matches!(error, LibraryError::Label));
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg"]);
+
+    let sidecar = scratch.path.join("photo.nxs");
+    write_sidecar(
+        &sidecar,
+        br#"{"schema":1,"editor":"Native Shell/1.0","rating":2,"label":"red"}"#,
+    )
+    .unwrap();
+    let before = fs::read(&sidecar).unwrap();
+    let error = Library::set_label(&jpeg, "pink").unwrap_err();
+    assert!(matches!(error, LibraryError::Label));
+    assert_eq!(fs::read(&sidecar).unwrap(), before);
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg", "photo.nxs"]);
+
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.files().count(), 1);
+    assert_eq!(named(&library, "photo.jpg").rating, Rating::new(2).ok());
+    assert_eq!(
+        named(&library, "photo.jpg").label.map(Label::as_str),
+        Some("red")
+    );
 }
 
 #[test]
