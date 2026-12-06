@@ -836,6 +836,21 @@ fn grade_preview_rgb_histogram_zero_saturation_collapses_color_onto_one_gray() {
 }
 
 #[test]
+fn grade_preview_histogram_saturation_leaves_luminance_and_moves_rgb() {
+    let image = Image::new(1, 1, vec![200, 40, 40]).unwrap();
+    let exposure = Exposure::new(1.0).unwrap();
+    let size = frame(1, 1);
+    let at_zero = grade_preview_histogram(&image, exposure, size, 0, 1000, 0, 0, 0, 0, 255);
+    let at_1000 = grade_preview_histogram(&image, exposure, size, 0, 1000, 1000, 0, 0, 0, 255);
+    assert_eq!(at_zero, at_1000);
+    assert_eq!(at_zero.iter().sum::<u32>(), 1);
+    assert!(
+        grade_preview_rgb_histogram(&image, exposure, size, 0, 1000, 0, 0, 0, 0, 255)
+            != grade_preview_rgb_histogram(&image, exposure, size, 0, 1000, 1000, 0, 0, 0, 255)
+    );
+}
+
+#[test]
 fn grade_preview_log2_histogram_identity_puts_two_in_bin_162() {
     let image = Image::new(3, 1, vec![118; 9]).unwrap();
     let mut bins = [0; 256];
