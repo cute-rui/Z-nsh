@@ -8,7 +8,7 @@ mod session;
 pub use capture::{
     Aperture, ApertureError, CaptureError, CompensationError, FocusMode, FocusModeError, Iso,
     IsoError, ObjectId, Objects, SelfTimer, SelfTimerError, Shot, ShutterSpeed, ShutterSpeedError,
-    WhiteBalance, WhiteBalanceError,
+    WhiteBalance, WhiteBalanceError, WhiteBalanceFineTune, WhiteBalanceFineTuneError,
 };
 pub use discovery::{Advertisement, CameraId, Device, Discovery};
 pub use failure::{LinkFailure, Radio};

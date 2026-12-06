@@ -173,6 +173,38 @@ impl fmt::Display for WhiteBalanceError {
 impl std::error::Error for WhiteBalanceError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WhiteBalanceFineTune {
+    pub amber: i8,
+    pub green: i8,
+}
+
+impl WhiteBalanceFineTune {
+    const MIN: i8 = -6;
+    const MAX: i8 = 6;
+
+    fn in_range(step: i8) -> bool {
+        (Self::MIN..=Self::MAX).contains(&step)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhiteBalanceFineTuneError {
+    OutOfRange,
+}
+
+impl fmt::Display for WhiteBalanceFineTuneError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WhiteBalanceFineTuneError::OutOfRange => {
+                f.write_str("white balance fine tune is out of range")
+            }
+        }
+    }
+}
+
+impl std::error::Error for WhiteBalanceFineTuneError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FocusMode {
     AfS,
     AfC,
@@ -251,6 +283,7 @@ pub struct Objects {
     aperture: Aperture,
     shutter_speed: ShutterSpeed,
     white_balance: WhiteBalance,
+    white_balance_fine_tune: WhiteBalanceFineTune,
     focus_mode: FocusMode,
     self_timer: SelfTimer,
 }
@@ -267,6 +300,7 @@ impl Objects {
             aperture: Aperture::Auto,
             shutter_speed: ShutterSpeed::Auto,
             white_balance: WhiteBalance::Auto,
+            white_balance_fine_tune: WhiteBalanceFineTune { amber: 0, green: 0 },
             focus_mode: FocusMode::AfS,
             self_timer: SelfTimer::Off,
         }
@@ -345,6 +379,22 @@ impl Objects {
             | WhiteBalance::Custom(2500..=10000) => white_balance,
             WhiteBalance::Custom(_) => return Err(WhiteBalanceError::OutOfRange),
         };
+        Ok(())
+    }
+
+    pub fn white_balance_fine_tune(&self) -> WhiteBalanceFineTune {
+        self.white_balance_fine_tune
+    }
+
+    pub fn set_white_balance_fine_tune(
+        &mut self,
+        amber: i8,
+        green: i8,
+    ) -> Result<(), WhiteBalanceFineTuneError> {
+        if !WhiteBalanceFineTune::in_range(amber) || !WhiteBalanceFineTune::in_range(green) {
+            return Err(WhiteBalanceFineTuneError::OutOfRange);
+        }
+        self.white_balance_fine_tune = WhiteBalanceFineTune { amber, green };
         Ok(())
     }
 
