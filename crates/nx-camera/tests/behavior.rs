@@ -5,8 +5,8 @@ use nx_camera::{
     CompensationError, Discovery, FocusMode, FocusModeError, FocusPoint, FocusPointError, FrameCap,
     FrameCapError, Interval, IntervalError, IntervalRun, IntervalRunError, Iso, IsoError,
     LinkFailure, ObjectId, Objects, PairError, Paired, Pairing, PairingStore, PtpSession, Radio,
-    Recording, RecordingError, SelfTimer, SelfTimerError, SessionConfig, ShutterSpeed,
-    ShutterSpeedError, WhiteBalance, WhiteBalanceError, WhiteBalanceFineTune,
+    Recording, RecordingError, SelfTimer, SelfTimerError, SessionConfig, ShootingPresetError,
+    ShutterSpeed, ShutterSpeedError, WhiteBalance, WhiteBalanceError, WhiteBalanceFineTune,
     WhiteBalanceFineTuneError, RECONNECT_LIMIT,
 };
 use nx_contract::{
@@ -615,6 +615,36 @@ fn frame_cap_after_pairing_stores_a_count_and_leaves_the_interval_off() {
     );
     assert_eq!(objects.frame_cap(), FrameCap::Frames(100));
     assert_eq!(objects.interval(), Interval::Off);
+}
+
+#[test]
+fn shooting_preset_after_pairing_recalls_the_saved_exposure_and_leaves_the_interval_off() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    objects.set_iso(Iso::Stop(3200)).expect("3200");
+    objects
+        .set_shutter_speed(ShutterSpeed::Reciprocal(125))
+        .expect("1/125");
+    objects.set_aperture(Aperture::Stop(28)).expect("28");
+    assert_eq!(objects.save_preset(""), Err(ShootingPresetError::EmptyName));
+    assert_eq!(objects.iso(), Iso::Stop(3200));
+    assert_eq!(objects.shutter_speed(), ShutterSpeed::Reciprocal(125));
+    assert_eq!(objects.aperture(), Aperture::Stop(28));
+    objects.save_preset("day").expect("day");
+    objects.set_iso(Iso::Stop(100)).expect("100");
+    objects.recall_preset("day").expect("recall");
+    assert_eq!(objects.iso(), Iso::Stop(3200));
+    assert_eq!(objects.shutter_speed(), ShutterSpeed::Reciprocal(125));
+    assert_eq!(objects.aperture(), Aperture::Stop(28));
+    assert_eq!(
+        objects.recall_preset("missing"),
+        Err(ShootingPresetError::Missing)
+    );
+    assert_eq!(objects.iso(), Iso::Stop(3200));
+    assert_eq!(objects.shutter_speed(), ShutterSpeed::Reciprocal(125));
+    assert_eq!(objects.aperture(), Aperture::Stop(28));
+    assert_eq!(objects.interval(), Interval::Off);
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
 }
 
 #[test]

@@ -148,6 +148,31 @@ impl fmt::Display for ShutterSpeedError {
 impl std::error::Error for ShutterSpeedError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ShootingPreset {
+    iso: Iso,
+    shutter_speed: ShutterSpeed,
+    aperture: Aperture,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShootingPresetError {
+    EmptyName,
+    Missing,
+}
+
+impl fmt::Display for ShootingPresetError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = match self {
+            ShootingPresetError::EmptyName => "preset name is empty",
+            ShootingPresetError::Missing => "preset is missing",
+        };
+        f.write_str(text)
+    }
+}
+
+impl std::error::Error for ShootingPresetError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WhiteBalance {
     Auto,
     Daylight,
@@ -412,6 +437,7 @@ pub struct Objects {
     iso: Iso,
     aperture: Aperture,
     shutter_speed: ShutterSpeed,
+    presets: BTreeMap<String, ShootingPreset>,
     white_balance: WhiteBalance,
     white_balance_fine_tune: WhiteBalanceFineTune,
     focus_mode: FocusMode,
@@ -434,6 +460,7 @@ impl Objects {
             iso: Iso::Auto,
             aperture: Aperture::Auto,
             shutter_speed: ShutterSpeed::Auto,
+            presets: BTreeMap::new(),
             white_balance: WhiteBalance::Auto,
             white_balance_fine_tune: WhiteBalanceFineTune { amber: 0, green: 0 },
             focus_mode: FocusMode::AfS,
@@ -500,6 +527,36 @@ impl Objects {
             ShutterSpeed::Reciprocal(_) => return Err(ShutterSpeedError::Unsupported),
         };
         Ok(())
+    }
+
+    pub fn save_preset(&mut self, name: &str) -> Result<(), ShootingPresetError> {
+        if name.is_empty() {
+            return Err(ShootingPresetError::EmptyName);
+        }
+        self.presets.insert(
+            name.to_owned(),
+            ShootingPreset {
+                iso: self.iso,
+                shutter_speed: self.shutter_speed,
+                aperture: self.aperture,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn recall_preset(&mut self, name: &str) -> Result<(), ShootingPresetError> {
+        if name.is_empty() {
+            return Err(ShootingPresetError::EmptyName);
+        }
+        match self.presets.get(name).copied() {
+            Some(preset) => {
+                self.iso = preset.iso;
+                self.shutter_speed = preset.shutter_speed;
+                self.aperture = preset.aperture;
+                Ok(())
+            }
+            None => Err(ShootingPresetError::Missing),
+        }
     }
 
     pub fn white_balance(&self) -> WhiteBalance {
