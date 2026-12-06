@@ -50,6 +50,7 @@ function App() {
       aperture.set(link.aperture());
       shutterSpeed.set(link.shutterSpeed());
       iso.set(link.iso());
+      elapsedSeconds.set(link.elapsedSeconds());
       whiteBalance.set(link.whiteBalance());
       whiteBalanceFineTune.set(link.whiteBalanceFineTune());
       focusPoint.set(link.focusPoint());
