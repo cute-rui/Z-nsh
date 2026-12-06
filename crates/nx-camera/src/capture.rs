@@ -155,6 +155,7 @@ struct ShootingPreset {
     white_balance: WhiteBalance,
     white_balance_fine_tune: WhiteBalanceFineTune,
     focus_mode: FocusMode,
+    focus_point: FocusPoint,
     self_timer: SelfTimer,
     compensation: Compensation,
     flash_compensation: Compensation,
@@ -548,6 +549,7 @@ impl Objects {
                 white_balance: self.white_balance,
                 white_balance_fine_tune: self.white_balance_fine_tune,
                 focus_mode: self.focus_mode,
+                focus_point: self.focus_point,
                 self_timer: self.self_timer,
                 compensation: self.compensation,
                 flash_compensation: self.flash_compensation,
@@ -568,6 +570,7 @@ impl Objects {
                 self.white_balance = preset.white_balance;
                 self.white_balance_fine_tune = preset.white_balance_fine_tune;
                 self.focus_mode = preset.focus_mode;
+                self.focus_point = preset.focus_point;
                 self.self_timer = preset.self_timer;
                 self.compensation = preset.compensation;
                 self.flash_compensation = preset.flash_compensation;
