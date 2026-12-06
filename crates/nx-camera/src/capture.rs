@@ -152,6 +152,8 @@ struct ShootingPreset {
     iso: Iso,
     shutter_speed: ShutterSpeed,
     aperture: Aperture,
+    white_balance: WhiteBalance,
+    white_balance_fine_tune: WhiteBalanceFineTune,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -539,6 +541,8 @@ impl Objects {
                 iso: self.iso,
                 shutter_speed: self.shutter_speed,
                 aperture: self.aperture,
+                white_balance: self.white_balance,
+                white_balance_fine_tune: self.white_balance_fine_tune,
             },
         );
         Ok(())
@@ -553,6 +557,8 @@ impl Objects {
                 self.iso = preset.iso;
                 self.shutter_speed = preset.shutter_speed;
                 self.aperture = preset.aperture;
+                self.white_balance = preset.white_balance;
+                self.white_balance_fine_tune = preset.white_balance_fine_tune;
                 Ok(())
             }
             None => Err(ShootingPresetError::Missing),

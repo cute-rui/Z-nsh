@@ -626,16 +626,40 @@ fn shooting_preset_after_pairing_recalls_the_saved_exposure_and_leaves_the_inter
         .set_shutter_speed(ShutterSpeed::Reciprocal(125))
         .expect("1/125");
     objects.set_aperture(Aperture::Stop(28)).expect("28");
+    objects
+        .set_white_balance(WhiteBalance::Daylight)
+        .expect("daylight");
+    objects
+        .set_white_balance_fine_tune(3, -2)
+        .expect("fine tune");
     assert_eq!(objects.save_preset(""), Err(ShootingPresetError::EmptyName));
     assert_eq!(objects.iso(), Iso::Stop(3200));
     assert_eq!(objects.shutter_speed(), ShutterSpeed::Reciprocal(125));
     assert_eq!(objects.aperture(), Aperture::Stop(28));
+    assert_eq!(objects.white_balance(), WhiteBalance::Daylight);
+    assert_eq!(
+        objects.white_balance_fine_tune(),
+        WhiteBalanceFineTune {
+            amber: 3,
+            green: -2
+        }
+    );
     objects.save_preset("day").expect("day");
     objects.set_iso(Iso::Stop(100)).expect("100");
+    objects.set_white_balance(WhiteBalance::Auto).expect("auto");
+    objects.set_white_balance_fine_tune(0, 0).expect("zero");
     objects.recall_preset("day").expect("recall");
     assert_eq!(objects.iso(), Iso::Stop(3200));
     assert_eq!(objects.shutter_speed(), ShutterSpeed::Reciprocal(125));
     assert_eq!(objects.aperture(), Aperture::Stop(28));
+    assert_eq!(objects.white_balance(), WhiteBalance::Daylight);
+    assert_eq!(
+        objects.white_balance_fine_tune(),
+        WhiteBalanceFineTune {
+            amber: 3,
+            green: -2
+        }
+    );
     assert_eq!(
         objects.recall_preset("missing"),
         Err(ShootingPresetError::Missing)
@@ -643,6 +667,14 @@ fn shooting_preset_after_pairing_recalls_the_saved_exposure_and_leaves_the_inter
     assert_eq!(objects.iso(), Iso::Stop(3200));
     assert_eq!(objects.shutter_speed(), ShutterSpeed::Reciprocal(125));
     assert_eq!(objects.aperture(), Aperture::Stop(28));
+    assert_eq!(objects.white_balance(), WhiteBalance::Daylight);
+    assert_eq!(
+        objects.white_balance_fine_tune(),
+        WhiteBalanceFineTune {
+            amber: 3,
+            green: -2
+        }
+    );
     assert_eq!(objects.interval(), Interval::Off);
     assert_eq!(objects.interval_run(), IntervalRun::Idle);
 }
