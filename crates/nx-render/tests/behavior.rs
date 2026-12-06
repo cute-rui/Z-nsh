@@ -765,6 +765,37 @@ fn grade_preview_histogram_highlights_1000_pulls_to_200_and_keeps_162() {
 }
 
 #[test]
+fn grade_preview_histogram_shadows_1000_lifts_to_55_and_keeps_118() {
+    let exposure = Exposure::new(1.0).unwrap();
+    let size = frame(1, 1);
+    let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
+    let mut held = [0; 256];
+    held[118] = 1;
+    assert_eq!(
+        grade_preview_histogram(&image, exposure, size, 0, 0, 1000, 0, 1000, 0, 255),
+        held
+    );
+
+    let source = [0_u8, 0, 0];
+    println!("source pixel {}, {}, {}", source[0], source[1], source[2]);
+    let dark = Image::new(1, 1, source.to_vec()).unwrap();
+    assert_eq!(
+        grade_preview(&dark, exposure, size, 0, 1000, 1000, 0, 0, 0, 255),
+        [0, 0, 0]
+    );
+    assert_eq!(
+        grade_preview(&dark, exposure, size, 0, 1000, 1000, 0, 1000, 0, 255),
+        [55, 55, 55]
+    );
+    let mut lifted = [0; 256];
+    lifted[55] = 1;
+    assert_eq!(
+        grade_preview_histogram(&dark, exposure, size, 0, 1000, 1000, 0, 1000, 0, 255),
+        lifted
+    );
+}
+
+#[test]
 fn grade_preview_histogram_brightness_plus_ten_counts_one_in_bin_172() {
     let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
     let mut bins = [0; 256];
