@@ -4,7 +4,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nx_contract::{Exposure, PutMeta, UploadErrorCode};
-use nx_core::{read_sidecar, write_sidecar, AttemptAction, SidecarError, UploadQueue};
+use nx_core::{
+    read_sidecar, write_leaves_reserve, write_sidecar, AttemptAction, SidecarError, UploadQueue,
+};
 
 const MAX_SIDECAR_BYTES: usize = 256 * 1024;
 
@@ -261,4 +263,14 @@ fn second_put_with_the_same_name_and_sha256_does_not_write() {
     assert!(other_hash.wrote);
     assert_ne!(other_hash.handle, first.handle);
     assert_eq!(queue.body(first.handle), Some(b"one".as_slice()));
+}
+
+#[test]
+fn a_write_must_leave_the_free_byte_reserve() {
+    assert!(write_leaves_reserve(1000, 100, 200));
+    assert!(write_leaves_reserve(1000, 800, 200));
+    assert!(!write_leaves_reserve(1000, 900, 200));
+    assert!(!write_leaves_reserve(100, 200, 0));
+    assert!(write_leaves_reserve(200, 200, 0));
+    assert!(write_leaves_reserve(1000, 100, 0));
 }
