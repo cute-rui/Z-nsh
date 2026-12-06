@@ -37,6 +37,7 @@ const FOCUS_POINT_X: u16 = 250;
 const FOCUS_POINT_Y: u16 = 750;
 const COMPENSATION_STOPS: f64 = 5.0;
 const FLASH_COMPENSATION_STOPS: f64 = 1.0;
+const ELAPSED_SECONDS: u64 = 12;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 /// One rendered pixel for the workstation home.
@@ -563,6 +564,28 @@ impl StoredFlash {
     }
 }
 
+/// The elapsed seconds stored on the paired camera.
+#[class]
+pub struct StoredElapsed;
+
+#[class]
+impl StoredElapsed {
+    /// The home's elapsed seconds.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, stores 12 seconds, and returns that stored elapsed seconds as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        objects.start_recording().map_err(|err| err.to_string())?;
+        objects
+            .set_elapsed_seconds(ELAPSED_SECONDS)
+            .map_err(|err| err.to_string())?;
+        Ok(format!("{}s", objects.elapsed_seconds()))
+    }
+}
+
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -595,4 +618,5 @@ fn native(registry: &mut Registry) {
     registry.class::<StoredFocusPoint>();
     registry.class::<StoredExposure>();
     registry.class::<StoredFlash>();
+    registry.class::<StoredElapsed>();
 }
