@@ -168,6 +168,7 @@ pub enum LibraryError {
     NotManual,
     MissingTask,
     Progress,
+    Failed,
     Io(io::Error),
     Sidecar(SidecarError),
 }
@@ -190,6 +191,7 @@ impl fmt::Display for LibraryError {
             LibraryError::NotManual => f.write_str("album is not manual"),
             LibraryError::MissingTask => f.write_str("task is missing"),
             LibraryError::Progress => f.write_str("progress out of range"),
+            LibraryError::Failed => f.write_str("task has failed"),
             LibraryError::Io(err) => write!(f, "{err}"),
             LibraryError::Sidecar(err) => write!(f, "{err}"),
         }
@@ -215,7 +217,8 @@ impl std::error::Error for LibraryError {
             | LibraryError::MissingAlbum
             | LibraryError::NotManual
             | LibraryError::MissingTask
-            | LibraryError::Progress => None,
+            | LibraryError::Progress
+            | LibraryError::Failed => None,
         }
     }
 }
@@ -320,8 +323,13 @@ impl Library {
         let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) else {
             return Err(LibraryError::MissingTask);
         };
-        task.progress = TaskProgress::new(progress)?;
-        Ok(())
+        match task.state {
+            TaskState::Failed { .. } => Err(LibraryError::Failed),
+            TaskState::Queued => {
+                task.progress = TaskProgress::new(progress)?;
+                Ok(())
+            }
+        }
     }
 
     pub fn fail_task(&mut self, id: TaskId, error_code: &str) -> Result<(), LibraryError> {
