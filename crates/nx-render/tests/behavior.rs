@@ -2,11 +2,11 @@ use nx_contract::{ColorProfile, Exposure, Nxa};
 use nx_render::{
     apply_brightness_contrast_saturation, apply_brightness_contrast_saturation_highlights_shadows,
     apply_brightness_contrast_saturation_highlights_shadows_levels, export, grade_export,
-    grade_preview, grade_preview_histogram, grade_preview_rgb_histogram, grade_thumbnail,
-    lift_shadows, log2_histogram, luminance_histogram, passes_precision_gate, preview,
-    pull_highlights, render, render_nxa, rgb_histogram, scale_contrast, scale_saturation,
-    shift_brightness, shift_channel, stretch_levels, thumbnail, Channel, ChromaMatrix, Image,
-    OutputSize, ProfileLut, ToneTable,
+    grade_preview, grade_preview_histogram, grade_preview_log2_histogram,
+    grade_preview_rgb_histogram, grade_thumbnail, lift_shadows, log2_histogram,
+    luminance_histogram, passes_precision_gate, preview, pull_highlights, render, render_nxa,
+    rgb_histogram, scale_contrast, scale_saturation, shift_brightness, shift_channel,
+    stretch_levels, thumbnail, Channel, ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -808,6 +808,65 @@ fn grade_preview_rgb_histogram_white_at_or_below_black_is_three_zero_arrays() {
     assert_eq!(
         grade_preview_rgb_histogram(&image, exposure, size, 0, 1000, 1000, 0, 0, 255, 0),
         zeros
+    );
+}
+
+#[test]
+fn grade_preview_log2_histogram_identity_puts_two_in_bin_162() {
+    let image = Image::new(3, 1, vec![118; 9]).unwrap();
+    let mut bins = [0; 256];
+    bins[162] = 2;
+    assert_eq!(
+        grade_preview_log2_histogram(
+            &image,
+            Exposure::new(1.0).unwrap(),
+            frame(3, 1),
+            0,
+            1000,
+            1000,
+            0,
+            0,
+            0,
+            255,
+        ),
+        bins
+    );
+}
+
+#[test]
+fn grade_preview_log2_histogram_brightness_plus_ten_puts_two_in_bin_172() {
+    let image = Image::new(3, 1, vec![118; 9]).unwrap();
+    let mut bins = [0; 256];
+    bins[172] = 2;
+    assert_eq!(
+        grade_preview_log2_histogram(
+            &image,
+            Exposure::new(1.0).unwrap(),
+            frame(3, 1),
+            10,
+            1000,
+            1000,
+            0,
+            0,
+            0,
+            255,
+        ),
+        bins
+    );
+}
+
+#[test]
+fn grade_preview_log2_histogram_white_at_or_below_black_is_256_zeros() {
+    let image = Image::new(3, 1, vec![118; 9]).unwrap();
+    let exposure = Exposure::new(1.0).unwrap();
+    let size = frame(3, 1);
+    assert_eq!(
+        grade_preview_log2_histogram(&image, exposure, size, 0, 1000, 1000, 0, 0, 10, 10),
+        [0; 256]
+    );
+    assert_eq!(
+        grade_preview_log2_histogram(&image, exposure, size, 0, 1000, 1000, 0, 0, 255, 0),
+        [0; 256]
     );
 }
 
