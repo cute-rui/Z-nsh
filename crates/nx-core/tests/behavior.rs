@@ -3163,3 +3163,32 @@ fn canceling_an_empty_zero_size_body_does_not_free_a_byte() {
         Some(second_body.as_slice())
     );
 }
+
+#[test]
+fn a_two_byte_body_with_meta_size_zero_uses_two_bytes_of_slack() {
+    let mut queue = UploadQueue::default();
+    let two = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 0,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let two_body = b"xy";
+    let stored = queue
+        .put_leaving_reserve(&two, two_body, 202, 200)
+        .expect("accepted");
+    assert!(stored.wrote);
+    assert_eq!(queue.queued_bytes(), 2);
+    assert_eq!(queue.body(stored.handle), Some(two_body.as_slice()));
+
+    let one = PutMeta {
+        name: "b.jpg".to_string(),
+        size: 0,
+        sha256: "b".to_string(),
+        ..two
+    };
+    assert!(queue.put_leaving_reserve(&one, b"z", 202, 200).is_none());
+    assert_eq!(queue.queued_bytes(), 2);
+    assert_eq!(queue.body(stored.handle), Some(two_body.as_slice()));
+}
