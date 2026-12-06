@@ -715,6 +715,24 @@ fn grade_preview_histogram_identity_counts_one_in_bin_162() {
 }
 
 #[test]
+fn grade_preview_histogram_zero_contrast_counts_one_in_bin_118() {
+    let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
+    let exposure = Exposure::new(1.0).unwrap();
+    let size = frame(1, 1);
+    let mut bins = [0; 256];
+    bins[118] = 1;
+    assert_eq!(
+        grade_preview_histogram(&image, exposure, size, 0, 0, 1000, 0, 0, 0, 255),
+        bins
+    );
+    let color = Image::new(1, 1, vec![200, 40, 40]).unwrap();
+    assert_eq!(
+        grade_preview_rgb_histogram(&color, exposure, size, 0, 0, 1000, 0, 0, 0, 255),
+        (bins, bins, bins)
+    );
+}
+
+#[test]
 fn grade_preview_histogram_brightness_plus_ten_counts_one_in_bin_172() {
     let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
     let mut bins = [0; 256];
