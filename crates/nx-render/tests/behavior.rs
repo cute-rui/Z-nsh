@@ -1,8 +1,9 @@
 use nx_contract::{ColorProfile, Exposure, Nxa};
 use nx_render::{
-    export, log2_histogram, luminance_histogram, passes_precision_gate, preview, pull_highlights,
-    render, render_nxa, rgb_histogram, scale_contrast, scale_saturation, shift_brightness,
-    shift_channel, thumbnail, Channel, ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
+    export, lift_shadows, log2_histogram, luminance_histogram, passes_precision_gate, preview,
+    pull_highlights, render, render_nxa, rgb_histogram, scale_contrast, scale_saturation,
+    shift_brightness, shift_channel, thumbnail, Channel, ChromaMatrix, Image, OutputSize,
+    ProfileLut, ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -344,6 +345,41 @@ fn highlights_5000_clamps_255_to_zero() {
 #[test]
 fn negative_highlights_returns_no_pixel() {
     assert_eq!(pull_highlights([255, 200, 0], -1), None);
+}
+
+#[test]
+fn shadows_zero_leaves_the_pixel_unchanged() {
+    assert_eq!(lift_shadows([0, 54, 200], 0), Some([0, 54, 200]));
+}
+
+#[test]
+fn shadows_keep_channels_at_or_above_55() {
+    assert_eq!(lift_shadows([55, 56, 255], 1000), Some([55, 56, 255]));
+}
+
+#[test]
+fn shadows_1000_turns_0_into_55() {
+    assert_eq!(lift_shadows([0, 54, 200], 1000), Some([55, 55, 200]));
+}
+
+#[test]
+fn shadows_500_turns_0_into_27() {
+    assert_eq!(lift_shadows([0, 55, 200], 500), Some([27, 55, 200]));
+}
+
+#[test]
+fn shadows_500_truncates_toward_zero() {
+    assert_eq!(lift_shadows([2, 54, 55], 500), Some([28, 54, 55]));
+}
+
+#[test]
+fn shadows_5000_clamps_0_to_255() {
+    assert_eq!(lift_shadows([0, 54, 55], 5000), Some([255, 59, 55]));
+}
+
+#[test]
+fn negative_shadows_returns_no_pixel() {
+    assert_eq!(lift_shadows([0, 54, 255], -1), None);
 }
 
 #[test]
