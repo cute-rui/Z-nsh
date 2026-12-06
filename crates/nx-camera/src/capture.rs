@@ -227,6 +227,35 @@ impl fmt::Display for FocusModeError {
 impl std::error::Error for FocusModeError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FocusPoint {
+    pub x: u16,
+    pub y: u16,
+}
+
+impl FocusPoint {
+    const MAX: u16 = 1000;
+
+    fn in_range(axis: u16) -> bool {
+        axis <= Self::MAX
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusPointError {
+    OutOfRange,
+}
+
+impl fmt::Display for FocusPointError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            FocusPointError::OutOfRange => f.write_str("focus point is out of range"),
+        }
+    }
+}
+
+impl std::error::Error for FocusPointError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelfTimer {
     Off,
     Seconds(u16),
@@ -285,6 +314,7 @@ pub struct Objects {
     white_balance: WhiteBalance,
     white_balance_fine_tune: WhiteBalanceFineTune,
     focus_mode: FocusMode,
+    focus_point: FocusPoint,
     self_timer: SelfTimer,
 }
 
@@ -302,6 +332,7 @@ impl Objects {
             white_balance: WhiteBalance::Auto,
             white_balance_fine_tune: WhiteBalanceFineTune { amber: 0, green: 0 },
             focus_mode: FocusMode::AfS,
+            focus_point: FocusPoint { x: 500, y: 500 },
             self_timer: SelfTimer::Off,
         }
     }
@@ -409,6 +440,18 @@ impl Objects {
             "MF" => FocusMode::Mf,
             _ => return Err(FocusModeError::Unknown),
         };
+        Ok(())
+    }
+
+    pub fn focus_point(&self) -> FocusPoint {
+        self.focus_point
+    }
+
+    pub fn set_focus_point(&mut self, x: u16, y: u16) -> Result<(), FocusPointError> {
+        if !FocusPoint::in_range(x) || !FocusPoint::in_range(y) {
+            return Err(FocusPointError::OutOfRange);
+        }
+        self.focus_point = FocusPoint { x, y };
         Ok(())
     }
 
