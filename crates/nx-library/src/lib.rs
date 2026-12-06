@@ -48,6 +48,7 @@ pub struct File {
     pub label: Option<Label>,
     pub protect: Option<bool>,
     pub crop: Option<Crop>,
+    pub style_id: Option<String>,
 }
 
 struct ObservedFolder {
@@ -67,6 +68,7 @@ struct ObservedFile {
     label: Option<Label>,
     protect: Option<bool>,
     crop: Option<Crop>,
+    style_id: Option<String>,
 }
 
 struct Snapshot {
@@ -90,6 +92,7 @@ pub enum LibraryError {
     Rating,
     Label,
     Crop,
+    Style,
     NotAJpeg,
     Document,
     Io(io::Error),
@@ -102,6 +105,7 @@ impl fmt::Display for LibraryError {
             LibraryError::Rating => f.write_str("rating out of range"),
             LibraryError::Label => f.write_str("unknown label"),
             LibraryError::Crop => f.write_str("crop is not x,y,w,h,angle"),
+            LibraryError::Style => f.write_str("style id is empty or a path"),
             LibraryError::NotAJpeg => f.write_str("only a jpeg stores a sidecar"),
             LibraryError::Document => f.write_str("sidecar document cannot be updated"),
             LibraryError::Io(err) => write!(f, "{err}"),
@@ -118,6 +122,7 @@ impl std::error::Error for LibraryError {
             LibraryError::Rating
             | LibraryError::Label
             | LibraryError::Crop
+            | LibraryError::Style
             | LibraryError::NotAJpeg
             | LibraryError::Document => None,
         }
@@ -192,6 +197,16 @@ impl Library {
         write_jpeg_field(jpeg, "crop", Value::from(crop.to_string()))
     }
 
+    pub fn set_style(jpeg: &Path, id: &str) -> Result<(), LibraryError> {
+        if format_of(jpeg) != "jpeg" {
+            return Err(LibraryError::NotAJpeg);
+        }
+        if id.is_empty() || id.contains('/') || id.contains('\\') {
+            return Err(LibraryError::Style);
+        }
+        write_jpeg_field(jpeg, "styleId", Value::from(id))
+    }
+
     fn reconcile(&mut self, snapshot: Snapshot) {
         let mut seen_folders = HashSet::with_capacity(snapshot.folders.len());
         for observed in &snapshot.folders {
@@ -237,6 +252,7 @@ impl Library {
                 file.label = observed.label;
                 file.protect = observed.protect;
                 file.crop = observed.crop;
+                file.style_id = observed.style_id;
             } else {
                 self.next_file += 1;
                 self.files.insert(
@@ -256,6 +272,7 @@ impl Library {
                         label: observed.label,
                         protect: observed.protect,
                         crop: observed.crop,
+                        style_id: observed.style_id,
                     },
                 );
             }
@@ -310,6 +327,7 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
                 label: fields.label,
                 protect: fields.protect,
                 crop: fields.crop,
+                style_id: fields.style_id,
             });
         }
     }
@@ -401,6 +419,7 @@ struct JpegFields {
     label: Option<Label>,
     protect: Option<bool>,
     crop: Option<Crop>,
+    style_id: Option<String>,
 }
 
 fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
@@ -410,6 +429,7 @@ fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
             label: document.label,
             protect: document.protect,
             crop: document.crop,
+            style_id: document.style_id,
         }),
         Err(SidecarError::Io(err)) if err.kind() == ErrorKind::NotFound => {
             Ok(JpegFields::default())
