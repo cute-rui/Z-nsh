@@ -182,6 +182,7 @@ pub struct Sidecar {
     pub subject: Vec<String>,
     pub rights: Option<String>,
     pub headline: Option<String>,
+    pub caption: Option<String>,
     pub extra: BTreeMap<String, String>,
 }
 
