@@ -157,6 +157,7 @@ struct ShootingPreset {
     focus_mode: FocusMode,
     self_timer: SelfTimer,
     compensation: Compensation,
+    flash_compensation: Compensation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -549,6 +550,7 @@ impl Objects {
                 focus_mode: self.focus_mode,
                 self_timer: self.self_timer,
                 compensation: self.compensation,
+                flash_compensation: self.flash_compensation,
             },
         );
         Ok(())
@@ -568,6 +570,7 @@ impl Objects {
                 self.focus_mode = preset.focus_mode;
                 self.self_timer = preset.self_timer;
                 self.compensation = preset.compensation;
+                self.flash_compensation = preset.flash_compensation;
                 Ok(())
             }
             None => Err(ShootingPresetError::Missing),
