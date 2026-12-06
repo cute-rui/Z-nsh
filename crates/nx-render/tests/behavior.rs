@@ -1,7 +1,7 @@
 use nx_contract::{ColorProfile, Exposure, Nxa};
 use nx_render::{
-    export, passes_precision_gate, preview, render, render_nxa, thumbnail, ChromaMatrix, Image,
-    OutputSize, ProfileLut, ToneTable,
+    export, luminance_histogram, passes_precision_gate, preview, render, render_nxa, thumbnail,
+    ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -11,6 +11,62 @@ fn frame(width: u32, height: u32) -> OutputSize {
 // IEC 61966-2-1 sRGB, 8-bit.
 // Channel 118 is mid-gray, linear 0.1811642442.
 // Exposure +1 doubles it to 0.3623284885, which encodes to 162.
+
+#[test]
+fn empty_pixels_count_as_256_zeros() {
+    assert_eq!(luminance_histogram(&[]), [0; 256]);
+}
+
+#[test]
+fn gray_118_increments_only_bin_118() {
+    let mut bins = [0; 256];
+    bins[118] = 1;
+    assert_eq!(luminance_histogram(&[118, 118, 118]), bins);
+}
+
+#[test]
+fn gray_pixel_lands_in_its_own_bin() {
+    let mut bins = [0; 256];
+    bins[0] = 1;
+    bins[255] = 1;
+    assert_eq!(luminance_histogram(&[0, 0, 0, 255, 255, 255]), bins);
+}
+
+#[test]
+fn rec709_weights_place_pure_channels() {
+    let mut red = [0; 256];
+    red[53] = 1;
+    assert_eq!(luminance_histogram(&[255, 0, 0]), red);
+    let mut green = [0; 256];
+    green[182] = 1;
+    assert_eq!(luminance_histogram(&[0, 255, 0]), green);
+    let mut blue = [0; 256];
+    blue[18] = 1;
+    assert_eq!(luminance_histogram(&[0, 0, 255]), blue);
+}
+
+#[test]
+fn luminance_truncates_the_integer_division() {
+    let mut bins = [0; 256];
+    bins[118] = 1;
+    assert_eq!(luminance_histogram(&[118, 118, 129]), bins);
+}
+
+#[test]
+fn two_gray_118_pixels_count_two() {
+    let mut bins = [0; 256];
+    bins[118] = 2;
+    assert_eq!(luminance_histogram(&[118, 118, 118, 118, 118, 118]), bins);
+}
+
+#[test]
+fn histogram_counts_the_preview_pixels() {
+    let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
+    let bytes = preview(&image, Exposure::new(0.0).unwrap(), frame(1, 1));
+    let mut bins = [0; 256];
+    bins[118] = 1;
+    assert_eq!(luminance_histogram(&bytes), bins);
+}
 
 #[test]
 fn exposure_zero_keeps_mid_gray() {
