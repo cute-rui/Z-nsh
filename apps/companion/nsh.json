@@ -2,5 +2,10 @@
   "name": "Camera companion",
   "id": "com.example.cameracompanion",
   "version": "1.0.0",
-  "build": 1
+  "build": 1,
+  "dependencies": {
+    "companion-camera": {
+      "path": "ext/companion-camera"
+    }
+  }
 }

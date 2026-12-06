@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "companion-camera",
+      "version": "0.1.0",
+      "path": "ext/companion-camera",
+      "module": "companion-camera"
+    }
+  ]
+}
