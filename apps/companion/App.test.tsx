@@ -1,7 +1,18 @@
 import { expect, open, test } from "nsh/test";
 
-test("shows the empty camera list", async () => {
+test("pairs the mock and shows the shot id", async () => {
   const app = await open("./App.tsx", { platform: "android" });
   expect(app.texts()).toContain("Camera list");
   expect(app.texts()).toContain("No camera is paired.");
+  expect(app.texts()).not.toContain("1");
+
+  await app.press("text:Pair");
+  await app.waitFor("text:mock");
+  expect(app.texts()).toContain("mock");
+  expect(app.texts()).not.toContain("No camera is paired.");
+  expect(app.texts()).not.toContain("1");
+
+  await app.press("text:Shutter");
+  await app.waitFor("text:1");
+  expect(app.texts()).toContain("1");
 });
