@@ -155,6 +155,7 @@ struct ShootingPreset {
     white_balance: WhiteBalance,
     white_balance_fine_tune: WhiteBalanceFineTune,
     focus_mode: FocusMode,
+    self_timer: SelfTimer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -545,6 +546,7 @@ impl Objects {
                 white_balance: self.white_balance,
                 white_balance_fine_tune: self.white_balance_fine_tune,
                 focus_mode: self.focus_mode,
+                self_timer: self.self_timer,
             },
         );
         Ok(())
@@ -562,6 +564,7 @@ impl Objects {
                 self.white_balance = preset.white_balance;
                 self.white_balance_fine_tune = preset.white_balance_fine_tune;
                 self.focus_mode = preset.focus_mode;
+                self.self_timer = preset.self_timer;
                 Ok(())
             }
             None => Err(ShootingPresetError::Missing),
