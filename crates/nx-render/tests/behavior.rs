@@ -812,6 +812,30 @@ fn grade_preview_rgb_histogram_white_at_or_below_black_is_three_zero_arrays() {
 }
 
 #[test]
+fn grade_preview_rgb_histogram_zero_saturation_collapses_color_onto_one_gray() {
+    let image = Image::new(1, 1, vec![200, 40, 40]).unwrap();
+    let exposure = Exposure::new(1.0).unwrap();
+    let size = frame(1, 1);
+    let (red, green, blue) =
+        grade_preview_rgb_histogram(&image, exposure, size, 0, 1000, 1000, 0, 0, 0, 255);
+    assert!(red != green || green != blue);
+    let (red, green, blue) =
+        grade_preview_rgb_histogram(&image, exposure, size, 0, 1000, 0, 0, 0, 0, 255);
+    assert_eq!(red, green);
+    assert_eq!(green, blue);
+    assert_eq!(red.iter().sum::<u32>(), 1);
+    let zeros = ([0; 256], [0; 256], [0; 256]);
+    assert_eq!(
+        grade_preview_rgb_histogram(&image, exposure, size, 0, 1000, 1000, 0, 0, 10, 10),
+        zeros
+    );
+    assert_eq!(
+        grade_preview_rgb_histogram(&image, exposure, size, 0, 1000, 1000, 0, 0, 255, 0),
+        zeros
+    );
+}
+
+#[test]
 fn grade_preview_log2_histogram_identity_puts_two_in_bin_162() {
     let image = Image::new(3, 1, vec![118; 9]).unwrap();
     let mut bins = [0; 256];
