@@ -1,4 +1,4 @@
-import { ExposurePreview, FailedTask, ManualAlbum, ScannedRating, StoredAperture, StoredElapsed, StoredExposure, StoredFineTune, StoredFlash, StoredFocusMode, StoredFocusPoint, StoredIso, StoredSelfTimer, StoredShutter, StoredWhiteBalance } from "workstation-render";
+import { ExposurePreview, FailedTask, ManualAlbum, ScannedRating, StoredAperture, StoredElapsed, StoredExposure, StoredFineTune, StoredFlash, StoredFocusMode, StoredFocusPoint, StoredInterval, StoredIso, StoredSelfTimer, StoredShutter, StoredWhiteBalance } from "workstation-render";
 import { Text, View, mount } from "nsh";
 import { Window } from "nsh/desktop";
 
@@ -14,6 +14,7 @@ const exposure = new StoredExposure().text();
 const flash = new StoredFlash().text();
 const elapsed = new StoredElapsed().text();
 const selfTimer = new StoredSelfTimer().text();
+const interval = new StoredInterval().text();
 const scanned = new ScannedRating();
 const rating = scanned.text();
 const styleId = scanned.styleId();
@@ -65,6 +66,7 @@ function App() {
           <Text class="text-sm text-foreground">{flash}</Text>
           <Text class="text-sm text-foreground">{elapsed}</Text>
           <Text class="text-sm text-foreground">{selfTimer}</Text>
+          <Text class="text-sm text-foreground">{interval}</Text>
           <Text class="text-sm text-foreground">{rating}</Text>
           <Text class="text-sm text-foreground">{styleId}</Text>
           <Text class="text-sm text-foreground">{caption}</Text>

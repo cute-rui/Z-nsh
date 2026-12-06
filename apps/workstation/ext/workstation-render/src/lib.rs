@@ -3,7 +3,7 @@ use std::fs;
 
 use nsh_core::prelude::*;
 use nx_camera::{
-    Aperture, CameraId, FocusMode, Iso, Objects, Pairing, Radio, SelfTimer, ShutterSpeed,
+    Aperture, CameraId, FocusMode, Interval, Iso, Objects, Pairing, Radio, SelfTimer, ShutterSpeed,
     WhiteBalance,
 };
 use nx_contract::{NetworkConfig, Nxa, PASSPHRASE_OCTETS, SSID_OCTETS};
@@ -40,6 +40,7 @@ const COMPENSATION_STOPS: f64 = 5.0;
 const FLASH_COMPENSATION_STOPS: f64 = 1.0;
 const ELAPSED_SECONDS: u64 = 12;
 const SELF_TIMER_SECONDS: u16 = 10;
+const INTERVAL_SECONDS: u32 = 2;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 /// One rendered pixel for the workstation home.
@@ -612,6 +613,30 @@ impl StoredSelfTimer {
     }
 }
 
+/// The interval stored on the paired camera.
+#[class]
+pub struct StoredInterval;
+
+#[class]
+impl StoredInterval {
+    /// The home's interval.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, stores 2 seconds, and returns that stored interval as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        objects
+            .set_interval(Interval::Seconds(INTERVAL_SECONDS))
+            .map_err(|err| err.to_string())?;
+        Ok(match objects.interval() {
+            Interval::Off => "off".to_owned(),
+            Interval::Seconds(seconds) => format!("every {seconds}s"),
+        })
+    }
+}
+
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -646,4 +671,5 @@ fn native(registry: &mut Registry) {
     registry.class::<StoredFlash>();
     registry.class::<StoredElapsed>();
     registry.class::<StoredSelfTimer>();
+    registry.class::<StoredInterval>();
 }
