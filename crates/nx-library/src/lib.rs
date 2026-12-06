@@ -5,7 +5,7 @@ use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use nx_contract::{Label, Rating};
+use nx_contract::{Crop, Label, Rating};
 use nx_core::{read_sidecar, write_sidecar, SidecarError};
 use serde_json::Value;
 
@@ -32,7 +32,7 @@ pub struct Folder {
     pub mtime: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct File {
     pub id: FileId,
     pub folder_id: FolderId,
@@ -47,6 +47,7 @@ pub struct File {
     pub rating: Option<Rating>,
     pub label: Option<Label>,
     pub protect: Option<bool>,
+    pub crop: Option<Crop>,
 }
 
 struct ObservedFolder {
@@ -65,6 +66,7 @@ struct ObservedFile {
     rating: Option<Rating>,
     label: Option<Label>,
     protect: Option<bool>,
+    crop: Option<Crop>,
 }
 
 struct Snapshot {
@@ -87,6 +89,7 @@ enum PairSide {
 pub enum LibraryError {
     Rating,
     Label,
+    Crop,
     NotAJpeg,
     Document,
     Io(io::Error),
@@ -98,6 +101,7 @@ impl fmt::Display for LibraryError {
         match self {
             LibraryError::Rating => f.write_str("rating out of range"),
             LibraryError::Label => f.write_str("unknown label"),
+            LibraryError::Crop => f.write_str("crop is not x,y,w,h,angle"),
             LibraryError::NotAJpeg => f.write_str("only a jpeg stores a sidecar"),
             LibraryError::Document => f.write_str("sidecar document cannot be updated"),
             LibraryError::Io(err) => write!(f, "{err}"),
@@ -113,6 +117,7 @@ impl std::error::Error for LibraryError {
             LibraryError::Sidecar(err) => Some(err),
             LibraryError::Rating
             | LibraryError::Label
+            | LibraryError::Crop
             | LibraryError::NotAJpeg
             | LibraryError::Document => None,
         }
@@ -179,6 +184,14 @@ impl Library {
         write_jpeg_field(jpeg, "protect", Value::from(protect))
     }
 
+    pub fn set_crop(jpeg: &Path, text: &str) -> Result<(), LibraryError> {
+        if format_of(jpeg) != "jpeg" {
+            return Err(LibraryError::NotAJpeg);
+        }
+        let crop = Crop::parse(text).map_err(|_| LibraryError::Crop)?;
+        write_jpeg_field(jpeg, "crop", Value::from(crop.to_string()))
+    }
+
     fn reconcile(&mut self, snapshot: Snapshot) {
         let mut seen_folders = HashSet::with_capacity(snapshot.folders.len());
         for observed in &snapshot.folders {
@@ -223,6 +236,7 @@ impl Library {
                 file.rating = observed.rating;
                 file.label = observed.label;
                 file.protect = observed.protect;
+                file.crop = observed.crop;
             } else {
                 self.next_file += 1;
                 self.files.insert(
@@ -241,6 +255,7 @@ impl Library {
                         rating: observed.rating,
                         label: observed.label,
                         protect: observed.protect,
+                        crop: observed.crop,
                     },
                 );
             }
@@ -294,6 +309,7 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
                 rating: fields.rating,
                 label: fields.label,
                 protect: fields.protect,
+                crop: fields.crop,
             });
         }
     }
@@ -384,6 +400,7 @@ struct JpegFields {
     rating: Option<Rating>,
     label: Option<Label>,
     protect: Option<bool>,
+    crop: Option<Crop>,
 }
 
 fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
@@ -392,6 +409,7 @@ fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
             rating: document.rating,
             label: document.label,
             protect: document.protect,
+            crop: document.crop,
         }),
         Err(SidecarError::Io(err)) if err.kind() == ErrorKind::NotFound => {
             Ok(JpegFields::default())
