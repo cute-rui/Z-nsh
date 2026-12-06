@@ -1,8 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
+
+mod sha1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FolderId(u64);
@@ -29,7 +31,7 @@ pub struct File {
     pub shot_at: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
-    pub sha1_head: Option<String>,
+    pub sha1_head: String,
 }
 
 struct ObservedFolder {
@@ -44,6 +46,7 @@ struct ObservedFile {
     size: u64,
     mtime: i64,
     format: String,
+    sha1_head: String,
 }
 
 struct Snapshot {
@@ -122,6 +125,7 @@ impl Library {
                 file.size = observed.size;
                 file.mtime = observed.mtime;
                 file.format = observed.format;
+                file.sha1_head = observed.sha1_head;
             } else {
                 self.next_file += 1;
                 self.files.insert(
@@ -136,7 +140,7 @@ impl Library {
                         shot_at: None,
                         width: None,
                         height: None,
-                        sha1_head: None,
+                        sha1_head: observed.sha1_head,
                     },
                 );
             }
@@ -179,6 +183,7 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
                 size: meta.len(),
                 mtime: unix_mtime(&meta)?,
                 format: extension(&child),
+                sha1_head: sha1_head(&child)?,
             });
         }
     }
@@ -192,6 +197,15 @@ fn unix_mtime(meta: &fs::Metadata) -> io::Result<i64> {
         .unwrap_or_default()
         .as_secs();
     Ok(secs as i64)
+}
+
+const HEAD_BYTES: u64 = 64 * 1024;
+
+fn sha1_head(path: &Path) -> io::Result<String> {
+    let file = fs::File::open(path)?;
+    let mut bytes = Vec::with_capacity(HEAD_BYTES as usize);
+    file.take(HEAD_BYTES).read_to_end(&mut bytes)?;
+    Ok(sha1::hex(&bytes))
 }
 
 fn extension(path: &Path) -> String {
