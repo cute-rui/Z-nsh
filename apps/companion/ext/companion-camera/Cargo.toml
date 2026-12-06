@@ -13,3 +13,4 @@ keywords = ["nshm"]
 nsh-core = "0.8.1"
 nx-camera = { path = "../../../../crates/nx-camera" }
 nx-contract = { path = "../../../../crates/nx-contract" }
+nx-core = { path = "../../../../crates/nx-core" }
