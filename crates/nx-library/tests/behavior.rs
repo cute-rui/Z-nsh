@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
-use nx_contract::{Adjust, Crop, Exposure, Label, Rating};
+use nx_contract::{Adjust, Crop, Exposure, Gps, Label, Rating};
 use nx_core::{read_sidecar, write_sidecar};
 use nx_library::{AlbumRule, File, Library, LibraryError, Relation, Task, TaskId, TaskState};
 
@@ -357,6 +357,32 @@ fn jpeg_rating_comes_back_on_the_next_scan() {
     assert!(named(&library, "photo.jpg").rating.is_none());
     assert_eq!(named(&library, "photo.jpg").id, id);
     assert_eq!(library.files().count(), 1);
+}
+
+#[test]
+fn jpeg_gps_comes_back_on_the_next_scan() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert!(named(&library, "photo.jpg").gps.is_none());
+
+    Library::set_rating(&jpeg, 4).unwrap();
+    let gps = Gps::new(31_230_416, 121_473_701).unwrap();
+    Library::set_gps(&jpeg, 31_230_416, 121_473_701).unwrap();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(named(&library, "photo.jpg").gps, Some(gps));
+    assert_eq!(named(&library, "photo.jpg").rating, Rating::new(4).ok());
+
+    let sidecar = scratch.path.join("photo.nxs");
+    let before = fs::read(&sidecar).unwrap();
+    let error = Library::set_gps(&jpeg, 90_000_001, 121_473_701).unwrap_err();
+    assert!(matches!(error, LibraryError::Gps));
+    assert_eq!(fs::read(&sidecar).unwrap(), before);
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(named(&library, "photo.jpg").gps, Some(gps));
+    assert_eq!(named(&library, "photo.jpg").rating, Rating::new(4).ok());
 }
 
 #[test]
