@@ -1,6 +1,6 @@
 use nx_contract::{
-    Adjust, ColorProfile, Crop, Error, Exposure, Label, Nxa, PutMeta, Rating, Retry, SchemaVersion,
-    UploadErrorCode, UploadKind, Value,
+    Adjust, ColorProfile, Crop, Error, Exposure, Gps, Label, Nxa, PutMeta, Rating, Retry,
+    SchemaVersion, UploadErrorCode, UploadKind, Value,
 };
 
 const EXAMPLE: &str = r#"{
@@ -161,6 +161,23 @@ fn adjust_bounds_follow_the_spec() {
         Adjust::from_json(r#"{"wb":{"gains":[1,2]}}"#).unwrap_err(),
         Error::Shape
     );
+}
+
+#[test]
+fn gps_is_one_pair_of_microdegrees() {
+    let south_west = Gps::new(-90_000_000, -180_000_000).unwrap();
+    let north_east = Gps::new(90_000_000, 180_000_000).unwrap();
+    assert_eq!(south_west.latitude(), -90_000_000);
+    assert_eq!(south_west.longitude(), -180_000_000);
+    assert_eq!(north_east.latitude(), 90_000_000);
+    assert_eq!(north_east.longitude(), 180_000_000);
+    assert_eq!(south_west.to_string(), "-90000000,-180000000");
+    assert_eq!(Gps::parse(&north_east.to_string()).unwrap(), north_east);
+    assert_eq!(Gps::new(90_000_001, 0), Err(Error::Range));
+    assert_eq!(Gps::new(-90_000_001, 0), Err(Error::Range));
+    assert_eq!(Gps::new(0, 180_000_001), Err(Error::Range));
+    assert_eq!(Gps::new(0, -180_000_001), Err(Error::Range));
+    assert_eq!(Gps::parse("90000000"), Err(Error::Shape));
 }
 
 #[test]

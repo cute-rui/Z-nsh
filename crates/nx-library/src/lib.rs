@@ -5,7 +5,7 @@ use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use nx_contract::{Adjust, Crop, Label, Rating};
+use nx_contract::{Adjust, Crop, Gps, Label, Rating};
 use nx_core::{read_sidecar, write_sidecar, SidecarError};
 use serde_json::Value;
 
@@ -70,6 +70,7 @@ pub struct File {
     pub headline: Option<String>,
     pub rights: Option<String>,
     pub subject: Vec<String>,
+    pub gps: Option<Gps>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,6 +139,7 @@ struct ObservedFile {
     headline: Option<String>,
     rights: Option<String>,
     subject: Vec<String>,
+    gps: Option<Gps>,
 }
 
 struct Snapshot {
@@ -159,6 +161,7 @@ enum PairSide {
 #[derive(Debug)]
 pub enum LibraryError {
     Rating,
+    Gps,
     Label,
     Crop,
     Style,
@@ -182,6 +185,7 @@ impl fmt::Display for LibraryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             LibraryError::Rating => f.write_str("rating out of range"),
+            LibraryError::Gps => f.write_str("gps out of range"),
             LibraryError::Label => f.write_str("unknown label"),
             LibraryError::Crop => f.write_str("crop is not x,y,w,h,angle"),
             LibraryError::Style => f.write_str("style id is empty or a path"),
@@ -209,6 +213,7 @@ impl std::error::Error for LibraryError {
             LibraryError::Io(err) => Some(err),
             LibraryError::Sidecar(err) => Some(err),
             LibraryError::Rating
+            | LibraryError::Gps
             | LibraryError::Label
             | LibraryError::Crop
             | LibraryError::Style
@@ -435,6 +440,14 @@ impl Library {
         write_jpeg_field(jpeg, "rating", Value::from(u64::from(rating.value())))
     }
 
+    pub fn set_gps(jpeg: &Path, latitude: i64, longitude: i64) -> Result<(), LibraryError> {
+        if format_of(jpeg) != "jpeg" {
+            return Err(LibraryError::NotAJpeg);
+        }
+        let gps = Gps::new(latitude, longitude).map_err(|_| LibraryError::Gps)?;
+        write_jpeg_field(jpeg, Gps::KEY, Value::from(gps.to_string()))
+    }
+
     pub fn set_label(jpeg: &Path, name: &str) -> Result<(), LibraryError> {
         if format_of(jpeg) != "jpeg" {
             return Err(LibraryError::NotAJpeg);
@@ -558,6 +571,7 @@ impl Library {
                 file.headline = observed.headline;
                 file.rights = observed.rights;
                 file.subject = observed.subject;
+                file.gps = observed.gps;
             } else {
                 self.next_file += 1;
                 self.files.insert(
@@ -582,6 +596,7 @@ impl Library {
                         headline: observed.headline,
                         rights: observed.rights,
                         subject: observed.subject,
+                        gps: observed.gps,
                     },
                 );
             }
@@ -647,6 +662,7 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
                 headline: fields.headline,
                 rights: fields.rights,
                 subject: fields.subject,
+                gps: fields.gps,
             });
         }
     }
@@ -757,21 +773,28 @@ struct JpegFields {
     headline: Option<String>,
     rights: Option<String>,
     subject: Vec<String>,
+    gps: Option<Gps>,
 }
 
 fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
     match read_sidecar(&path.with_extension("nxs")) {
-        Ok(document) => Ok(JpegFields {
-            rating: document.rating,
-            label: document.label,
-            protect: document.protect,
-            crop: document.crop,
-            style_id: document.style_id,
-            adjust: document.adjust,
-            headline: document.headline,
-            rights: document.rights,
-            subject: document.subject,
-        }),
+        Ok(document) => {
+            let gps = document
+                .gps()
+                .map_err(|err| io::Error::new(ErrorKind::InvalidData, err))?;
+            Ok(JpegFields {
+                rating: document.rating,
+                label: document.label,
+                protect: document.protect,
+                crop: document.crop,
+                style_id: document.style_id,
+                adjust: document.adjust,
+                headline: document.headline,
+                rights: document.rights,
+                subject: document.subject,
+                gps,
+            })
+        }
         Err(SidecarError::Io(err)) if err.kind() == ErrorKind::NotFound => {
             Ok(JpegFields::default())
         }
