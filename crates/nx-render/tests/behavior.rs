@@ -1,8 +1,8 @@
 use nx_contract::{ColorProfile, Exposure, Nxa};
 use nx_render::{
     export, log2_histogram, luminance_histogram, passes_precision_gate, preview, render,
-    render_nxa, rgb_histogram, scale_contrast, shift_channel, thumbnail, Channel, ChromaMatrix,
-    Image, OutputSize, ProfileLut, ToneTable,
+    render_nxa, rgb_histogram, scale_contrast, scale_saturation, shift_channel, thumbnail, Channel,
+    ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -223,6 +223,61 @@ fn negative_contrast_returns_no_pixel() {
 #[test]
 fn contrast_10_truncates_small_distances_to_118() {
     assert_eq!(scale_contrast([200, 118, 100], 10), Some([118, 118, 118]));
+}
+
+#[test]
+fn saturation_1000_leaves_the_pixel_unchanged() {
+    assert_eq!(scale_saturation([200, 118, 0], 1000), Some([200, 118, 0]));
+}
+
+#[test]
+fn saturation_zero_turns_pure_red_into_53() {
+    assert_eq!(scale_saturation([255, 0, 0], 0), Some([53, 53, 53]));
+}
+
+#[test]
+fn saturation_zero_turns_pure_green_into_182() {
+    assert_eq!(scale_saturation([0, 255, 0], 0), Some([182, 182, 182]));
+}
+
+#[test]
+fn saturation_zero_turns_pure_blue_into_18() {
+    assert_eq!(scale_saturation([0, 0, 255], 0), Some([18, 18, 18]));
+}
+
+#[test]
+fn saturation_zero_truncates_weighted_luminance() {
+    assert_eq!(scale_saturation([118, 118, 129], 0), Some([118, 118, 118]));
+}
+
+#[test]
+fn saturation_500_truncates_toward_zero() {
+    assert_eq!(scale_saturation([255, 0, 0], 500), Some([154, 27, 27]));
+}
+
+#[test]
+fn saturation_10_truncates_small_distances_to_luminance() {
+    assert_eq!(scale_saturation([200, 118, 100], 10), Some([133, 133, 133]));
+}
+
+#[test]
+fn saturation_2000_clamps_channels_into_the_byte() {
+    assert_eq!(scale_saturation([200, 10, 10], 2000), Some([255, 0, 0]));
+}
+
+#[test]
+fn gray_stays_itself_at_0_500_1000_and_2000() {
+    for thousandths in [0, 500, 1000, 2000] {
+        assert_eq!(
+            scale_saturation([118, 118, 118], thousandths),
+            Some([118, 118, 118])
+        );
+    }
+}
+
+#[test]
+fn negative_saturation_returns_no_pixel() {
+    assert_eq!(scale_saturation([255, 0, 0], -1), None);
 }
 
 #[test]
