@@ -202,6 +202,14 @@ impl MockCamera {
         Ok(format!("{},{}", point.x, point.y))
     }
 
+    pub fn focus_point(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_ref() else {
+            return Err("no camera is paired".to_owned());
+        };
+        let point = open.objects.focus_point();
+        Ok(format!("{},{}", point.x, point.y))
+    }
+
     /// Sets the self-timer and returns the stored delay.
     pub fn set_self_timer(&mut self) -> Result<String, String> {
         let Some(open) = self.open.as_mut() else {
