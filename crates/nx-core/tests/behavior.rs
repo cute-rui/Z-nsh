@@ -849,3 +849,39 @@ fn the_reserve_follows_the_body_length() {
     assert_eq!(queue.queued_bytes(), 100);
     assert_eq!(queue.body(accepted.handle), Some(small_body.as_slice()));
 }
+
+#[test]
+fn a_duplicate_upload_skips_the_reserve() {
+    let mut queue = UploadQueue::default();
+    let meta = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 100,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let stored_body = vec![b'a'; 100];
+    let stored = queue.put(&meta, &stored_body);
+    assert!(stored.wrote);
+    assert_eq!(queue.queued_bytes(), 100);
+    assert_eq!(queue.body(stored.handle), Some(stored_body.as_slice()));
+
+    let wide_body = vec![b'b'; 900];
+    let again = queue
+        .put_leaving_reserve(&meta, &wide_body, 1000, 200)
+        .expect("stored");
+    assert!(!again.wrote);
+    assert_eq!(again.handle, stored.handle);
+    assert_eq!(queue.queued_bytes(), 100);
+    assert_eq!(queue.body(stored.handle), Some(stored_body.as_slice()));
+
+    let other = PutMeta {
+        name: "b.jpg".to_string(),
+        ..meta
+    };
+    assert!(queue
+        .put_leaving_reserve(&other, &wide_body, 1000, 200)
+        .is_none());
+    assert_eq!(queue.queued_bytes(), 100);
+    assert_eq!(queue.body(stored.handle), Some(stored_body.as_slice()));
+}
