@@ -310,6 +310,19 @@ pub fn export(source: &Image, exposure: Exposure, size: OutputSize) -> Vec<u8> {
     render(source, exposure, size)
 }
 
+/// 256-bin Rec. 709 luminance of row-major 8-bit sRGB.
+///
+/// Pixel `(r, g, b)` increments bin `(54 * r + 183 * g + 19 * b) / 256`.
+/// An empty buffer is 256 zeros. Gray `(v, v, v)` lands in bin `v`.
+pub fn luminance_histogram(rgb: &[u8]) -> [u32; 256] {
+    let mut bins = [0u32; 256];
+    for pixel in rgb.chunks_exact(3) {
+        let y = u16::from(pixel[0]) * 54 + u16::from(pixel[1]) * 183 + u16::from(pixel[2]) * 19;
+        bins[usize::from(y / 256)] += 1;
+    }
+    bins
+}
+
 pub fn passes_precision_gate(rmse: f64, psnr_db: f64) -> bool {
     const MAX_RMSE_OF_FULL_SCALE: f64 = 0.015;
     const MIN_PSNR_DB: f64 = 37.0;
