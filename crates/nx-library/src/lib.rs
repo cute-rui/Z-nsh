@@ -27,6 +27,7 @@ pub enum AlbumRule {
     SubjectIncludes(String),
     Format(String),
     CaptureTimeAtLeast(CaptureTime),
+    Author(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -755,6 +756,7 @@ fn matches_rule(file: &File, rule: &AlbumRule) -> bool {
         AlbumRule::CaptureTimeAtLeast(min) => file
             .capture_time
             .is_some_and(|time| time.seconds() >= min.seconds()),
+        AlbumRule::Author(name) => file.author.as_ref() == Some(name),
     }
 }
 

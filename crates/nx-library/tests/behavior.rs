@@ -1251,6 +1251,25 @@ fn capture_time_album_keeps_files_at_or_after_the_second() {
 }
 
 #[test]
+fn author_album_keeps_only_the_exact_name() {
+    let scratch = Scratch::new();
+    let ada = scratch.path.join("ada.jpg");
+    let lower = scratch.path.join("lower.jpg");
+    let plain = scratch.path.join("plain.jpg");
+    fs::write(&ada, b"ada").unwrap();
+    fs::write(&lower, b"lower").unwrap();
+    fs::write(&plain, b"plain").unwrap();
+    Library::set_author(&ada, "Ada").unwrap();
+    Library::set_author(&lower, "ada").unwrap();
+
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.files().count(), 3);
+    library.add_album("adas", AlbumRule::Author("Ada".to_owned()));
+    assert_eq!(album_file_names(&library, "adas"), ["ada.jpg"]);
+}
+
+#[test]
 fn manual_album_lists_both_added_jpegs() {
     let scratch = Scratch::new();
     let one = scratch.path.join("one.jpg");
