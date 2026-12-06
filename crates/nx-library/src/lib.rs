@@ -5,7 +5,7 @@ use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use nx_contract::{Crop, Label, Rating};
+use nx_contract::{Adjust, Crop, Label, Rating};
 use nx_core::{read_sidecar, write_sidecar, SidecarError};
 use serde_json::Value;
 
@@ -49,6 +49,7 @@ pub struct File {
     pub protect: Option<bool>,
     pub crop: Option<Crop>,
     pub style_id: Option<String>,
+    pub adjust: Option<Adjust>,
 }
 
 struct ObservedFolder {
@@ -69,6 +70,7 @@ struct ObservedFile {
     protect: Option<bool>,
     crop: Option<Crop>,
     style_id: Option<String>,
+    adjust: Option<Adjust>,
 }
 
 struct Snapshot {
@@ -93,6 +95,7 @@ pub enum LibraryError {
     Label,
     Crop,
     Style,
+    Adjust,
     NotAJpeg,
     Document,
     Io(io::Error),
@@ -106,6 +109,7 @@ impl fmt::Display for LibraryError {
             LibraryError::Label => f.write_str("unknown label"),
             LibraryError::Crop => f.write_str("crop is not x,y,w,h,angle"),
             LibraryError::Style => f.write_str("style id is empty or a path"),
+            LibraryError::Adjust => f.write_str("adjust is not valid"),
             LibraryError::NotAJpeg => f.write_str("only a jpeg stores a sidecar"),
             LibraryError::Document => f.write_str("sidecar document cannot be updated"),
             LibraryError::Io(err) => write!(f, "{err}"),
@@ -123,6 +127,7 @@ impl std::error::Error for LibraryError {
             | LibraryError::Label
             | LibraryError::Crop
             | LibraryError::Style
+            | LibraryError::Adjust
             | LibraryError::NotAJpeg
             | LibraryError::Document => None,
         }
@@ -207,6 +212,16 @@ impl Library {
         write_jpeg_field(jpeg, "styleId", Value::from(id))
     }
 
+    pub fn set_adjust(jpeg: &Path, text: &str) -> Result<(), LibraryError> {
+        if format_of(jpeg) != "jpeg" {
+            return Err(LibraryError::NotAJpeg);
+        }
+        let adjust = Adjust::from_json(text).map_err(|_| LibraryError::Adjust)?;
+        let json = adjust.to_json().map_err(|_| LibraryError::Adjust)?;
+        let value = serde_json::from_str(&json).map_err(|_| LibraryError::Adjust)?;
+        write_jpeg_field(jpeg, "adjust", value)
+    }
+
     fn reconcile(&mut self, snapshot: Snapshot) {
         let mut seen_folders = HashSet::with_capacity(snapshot.folders.len());
         for observed in &snapshot.folders {
@@ -253,6 +268,7 @@ impl Library {
                 file.protect = observed.protect;
                 file.crop = observed.crop;
                 file.style_id = observed.style_id;
+                file.adjust = observed.adjust;
             } else {
                 self.next_file += 1;
                 self.files.insert(
@@ -273,6 +289,7 @@ impl Library {
                         protect: observed.protect,
                         crop: observed.crop,
                         style_id: observed.style_id,
+                        adjust: observed.adjust,
                     },
                 );
             }
@@ -328,6 +345,7 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
                 protect: fields.protect,
                 crop: fields.crop,
                 style_id: fields.style_id,
+                adjust: fields.adjust,
             });
         }
     }
@@ -420,6 +438,7 @@ struct JpegFields {
     protect: Option<bool>,
     crop: Option<Crop>,
     style_id: Option<String>,
+    adjust: Option<Adjust>,
 }
 
 fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
@@ -430,6 +449,7 @@ fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
             protect: document.protect,
             crop: document.crop,
             style_id: document.style_id,
+            adjust: document.adjust,
         }),
         Err(SidecarError::Io(err)) if err.kind() == ErrorKind::NotFound => {
             Ok(JpegFields::default())
