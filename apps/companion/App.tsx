@@ -17,6 +17,7 @@ function App() {
   const aperture = signal("");
   const whiteBalance = signal("");
   const focusMode = signal("");
+  const selfTimer = signal("");
   const press = () => {
     if (camera() === "") {
       camera.set(link.pair());
@@ -26,6 +27,7 @@ function App() {
       aperture.set(link.setAperture());
       whiteBalance.set(link.setWhiteBalance());
       focusMode.set(link.setFocusMode());
+      selfTimer.set(link.setSelfTimer());
       frames.set(link.burst());
       return;
     }
@@ -71,6 +73,9 @@ function App() {
             )}
             {focusMode() === "" ? null : (
               <Text class="text-base text-foreground">{focusMode()}</Text>
+            )}
+            {selfTimer() === "" ? null : (
+              <Text class="text-base text-foreground">{selfTimer()}</Text>
             )}
             {frames() === "" ? null : <Text class="text-base text-foreground">{frames()}</Text>}
             {shot() === "" ? null : <Text class="text-base text-foreground">{shot()}</Text>}
