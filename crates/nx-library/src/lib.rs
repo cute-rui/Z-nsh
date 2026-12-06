@@ -182,7 +182,7 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
                 name: entry.file_name().to_string_lossy().into_owned(),
                 size: meta.len(),
                 mtime: unix_mtime(&meta)?,
-                format: extension(&child),
+                format: format_of(&child),
                 sha1_head: sha1_head(&child)?,
             });
         }
@@ -208,9 +208,18 @@ fn sha1_head(path: &Path) -> io::Result<String> {
     Ok(sha1::hex(&bytes))
 }
 
-fn extension(path: &Path) -> String {
-    path.extension()
+fn format_of(path: &Path) -> String {
+    let ext = path
+        .extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or("")
-        .to_owned()
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" => "jpeg",
+        "nef" => "nef",
+        "heif" | "heic" => "heif",
+        "mov" => "mov",
+        _ => "unknown",
+    }
+    .to_owned()
 }

@@ -173,6 +173,28 @@ fn sha1_head_ignores_bytes_past_64_kib() {
 }
 
 #[test]
+fn scan_sets_format_from_the_file_name() {
+    let scratch = Scratch::new();
+    let files = [
+        ("photo.JPG", "jpeg"),
+        ("other.JPEG", "jpeg"),
+        ("raw.NeF", "nef"),
+        ("still.Heif", "heif"),
+        ("still.HEIC", "heif"),
+        ("clip.Mov", "mov"),
+        ("notes.TXT", "unknown"),
+    ];
+    for (name, _) in files {
+        fs::write(scratch.path.join(name), b"x").unwrap();
+    }
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    for (name, format) in files {
+        assert_eq!(named(&library, name).format, format);
+    }
+}
+
+#[test]
 fn missing_root_keeps_existing_rows() {
     let scratch = Scratch::new();
     fs::write(scratch.path.join("a.txt"), b"a").unwrap();
