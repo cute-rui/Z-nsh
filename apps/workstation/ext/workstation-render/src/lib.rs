@@ -827,6 +827,43 @@ impl StoredIntervalFourFrames {
     }
 }
 
+/// The interval five frames stored on the paired camera.
+#[class]
+pub struct StoredIntervalFiveFrames;
+
+#[class]
+impl StoredIntervalFiveFrames {
+    /// The home's interval five frames.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, stores 2 seconds, starts the interval, counts five frames, and returns that stored interval five frames as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        objects
+            .set_interval(Interval::Seconds(INTERVAL_SECONDS))
+            .map_err(|err| err.to_string())?;
+        objects.start_interval().map_err(|err| err.to_string())?;
+        objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        Ok(format!("frames {}", objects.interval_frames()))
+    }
+}
+
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -869,4 +906,5 @@ fn native(registry: &mut Registry) {
     registry.class::<StoredIntervalTwoFrames>();
     registry.class::<StoredIntervalThreeFrames>();
     registry.class::<StoredIntervalFourFrames>();
+    registry.class::<StoredIntervalFiveFrames>();
 }
