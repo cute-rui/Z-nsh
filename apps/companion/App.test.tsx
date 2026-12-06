@@ -12,12 +12,14 @@ test("pairs the mock and shows the put handle", async () => {
   await app.press("text:Pair");
   await app.waitFor("text:mock");
   expect(app.texts()).toContain("mock");
+  expect(app.texts()).toContain("3");
   expect(app.texts()).not.toContain("No camera is paired.");
   expect(app.texts()).not.toContain("Handle(1)");
 
   await app.press("text:Shutter");
   await app.waitFor("text:Handle(1)");
   expect(app.texts()).toContain("Handle(1)");
+  expect(app.texts()).toContain("3");
   expect(app.texts()).toContain("one.jpg");
   expect(app.texts()).toContain("two.jpg");
 });
