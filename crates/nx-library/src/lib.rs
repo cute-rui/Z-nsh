@@ -113,6 +113,7 @@ pub struct Task {
     pub progress: TaskProgress,
     pub bytes: u64,
     pub retries: u32,
+    pub elapsed_ms: u64,
 }
 
 struct ObservedFolder {
@@ -321,6 +322,7 @@ impl Library {
             progress: TaskProgress(0),
             bytes: 0,
             retries: 0,
+            elapsed_ms: 0,
         });
         id
     }
@@ -359,6 +361,19 @@ impl Library {
             TaskState::Failed { .. } => Err(LibraryError::Failed),
             TaskState::Queued => {
                 task.retries = retries;
+                Ok(())
+            }
+        }
+    }
+
+    pub fn set_task_elapsed(&mut self, id: TaskId, elapsed_ms: u64) -> Result<(), LibraryError> {
+        let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) else {
+            return Err(LibraryError::MissingTask);
+        };
+        match task.state {
+            TaskState::Failed { .. } => Err(LibraryError::Failed),
+            TaskState::Queued => {
+                task.elapsed_ms = elapsed_ms;
                 Ok(())
             }
         }
