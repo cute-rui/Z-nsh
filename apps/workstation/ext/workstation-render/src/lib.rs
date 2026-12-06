@@ -3,8 +3,8 @@ use std::fs;
 
 use nsh_core::prelude::*;
 use nx_camera::{
-    Aperture, CameraId, FocusMode, FrameCap, Interval, Iso, Objects, Pairing, Radio, SelfTimer,
-    ShutterSpeed, WhiteBalance,
+    Aperture, CameraId, FocusMode, FrameCap, Interval, Iso, Objects, Pairing, Radio, Recording,
+    SelfTimer, ShutterSpeed, WhiteBalance,
 };
 use nx_contract::{NetworkConfig, Nxa, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_library::{Library, TaskState};
@@ -662,6 +662,28 @@ impl StoredFrameCap {
     }
 }
 
+/// The recording state stored on the paired camera.
+#[class]
+pub struct StoredRecording;
+
+#[class]
+impl StoredRecording {
+    /// The home's recording state.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, starts recording, and returns that stored recording state as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        objects.start_recording().map_err(|err| err.to_string())?;
+        Ok(match objects.recording() {
+            Recording::Stopped => String::new(),
+            Recording::Recording => "recording".to_owned(),
+        })
+    }
+}
+
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -698,4 +720,5 @@ fn native(registry: &mut Registry) {
     registry.class::<StoredSelfTimer>();
     registry.class::<StoredInterval>();
     registry.class::<StoredFrameCap>();
+    registry.class::<StoredRecording>();
 }
