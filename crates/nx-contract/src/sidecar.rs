@@ -98,6 +98,51 @@ fn parse_coord(text: &str) -> Result<f64, Error> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gps {
+    latitude: i32,
+    longitude: i32,
+}
+
+impl Gps {
+    pub const KEY: &str = "gps";
+
+    pub fn new(latitude: i64, longitude: i64) -> Result<Self, Error> {
+        if !(-90_000_000..=90_000_000).contains(&latitude)
+            || !(-180_000_000..=180_000_000).contains(&longitude)
+        {
+            return Err(Error::Range);
+        }
+        Ok(Self {
+            latitude: latitude as i32,
+            longitude: longitude as i32,
+        })
+    }
+
+    pub fn latitude(self) -> i32 {
+        self.latitude
+    }
+
+    pub fn longitude(self) -> i32 {
+        self.longitude
+    }
+
+    pub fn parse(text: &str) -> Result<Self, Error> {
+        let Some((latitude, longitude)) = text.split_once(',') else {
+            return Err(Error::Shape);
+        };
+        let latitude = latitude.trim().parse().map_err(|_| Error::Shape)?;
+        let longitude = longitude.trim().parse().map_err(|_| Error::Shape)?;
+        Self::new(latitude, longitude)
+    }
+}
+
+impl fmt::Display for Gps {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{},{}", self.latitude, self.longitude)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sidecar {
     pub schema: SchemaVersion,
@@ -112,4 +157,13 @@ pub struct Sidecar {
     pub rights: Option<String>,
     pub headline: Option<String>,
     pub extra: BTreeMap<String, String>,
+}
+
+impl Sidecar {
+    pub fn gps(&self) -> Result<Option<Gps>, Error> {
+        match self.extra.get(Gps::KEY) {
+            None => Ok(None),
+            Some(text) => Gps::parse(text).map(Some),
+        }
+    }
 }
