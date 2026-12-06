@@ -5,7 +5,7 @@ use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use nx_contract::Rating;
+use nx_contract::{Label, Rating};
 use nx_core::{read_sidecar, write_sidecar, SidecarError};
 use serde_json::Value;
 
@@ -45,6 +45,7 @@ pub struct File {
     pub height: Option<u32>,
     pub sha1_head: String,
     pub rating: Option<Rating>,
+    pub label: Option<Label>,
 }
 
 struct ObservedFolder {
@@ -61,6 +62,7 @@ struct ObservedFile {
     format: String,
     sha1_head: String,
     rating: Option<Rating>,
+    label: Option<Label>,
 }
 
 struct Snapshot {
@@ -82,6 +84,7 @@ enum PairSide {
 #[derive(Debug)]
 pub enum LibraryError {
     Rating,
+    Label,
     NotAJpeg,
     Document,
     Io(io::Error),
@@ -92,7 +95,8 @@ impl fmt::Display for LibraryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             LibraryError::Rating => f.write_str("rating out of range"),
-            LibraryError::NotAJpeg => f.write_str("rating applies to a jpeg"),
+            LibraryError::Label => f.write_str("unknown label"),
+            LibraryError::NotAJpeg => f.write_str("only a jpeg stores a sidecar"),
             LibraryError::Document => f.write_str("sidecar document cannot be updated"),
             LibraryError::Io(err) => write!(f, "{err}"),
             LibraryError::Sidecar(err) => write!(f, "{err}"),
@@ -105,7 +109,10 @@ impl std::error::Error for LibraryError {
         match self {
             LibraryError::Io(err) => Some(err),
             LibraryError::Sidecar(err) => Some(err),
-            LibraryError::Rating | LibraryError::NotAJpeg | LibraryError::Document => None,
+            LibraryError::Rating
+            | LibraryError::Label
+            | LibraryError::NotAJpeg
+            | LibraryError::Document => None,
         }
     }
 }
@@ -152,9 +159,15 @@ impl Library {
             return Err(LibraryError::NotAJpeg);
         }
         let rating = Rating::new(stars).map_err(|_| LibraryError::Rating)?;
-        let sidecar = jpeg.with_extension("nxs");
-        let document = document_with_rating(&sidecar, rating)?;
-        write_sidecar(&sidecar, &document).map_err(LibraryError::Sidecar)
+        write_jpeg_field(jpeg, "rating", Value::from(u64::from(rating.value())))
+    }
+
+    pub fn set_label(jpeg: &Path, name: &str) -> Result<(), LibraryError> {
+        if format_of(jpeg) != "jpeg" {
+            return Err(LibraryError::NotAJpeg);
+        }
+        let label = Label::parse(name).map_err(|_| LibraryError::Label)?;
+        write_jpeg_field(jpeg, "label", Value::from(label.as_str()))
     }
 
     fn reconcile(&mut self, snapshot: Snapshot) {
@@ -199,6 +212,7 @@ impl Library {
                 file.format = observed.format;
                 file.sha1_head = observed.sha1_head;
                 file.rating = observed.rating;
+                file.label = observed.label;
             } else {
                 self.next_file += 1;
                 self.files.insert(
@@ -215,6 +229,7 @@ impl Library {
                         height: None,
                         sha1_head: observed.sha1_head,
                         rating: observed.rating,
+                        label: observed.label,
                     },
                 );
             }
@@ -253,10 +268,10 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
         } else if file_type.is_file() && !is_nxs(&child) {
             let meta = entry.metadata()?;
             let format = format_of(&child);
-            let rating = if format == "jpeg" {
-                jpeg_rating(&child)?
+            let fields = if format == "jpeg" {
+                jpeg_fields(&child)?
             } else {
-                None
+                JpegFields::default()
             };
             snapshot.files.push(ObservedFile {
                 folder: path.to_path_buf(),
@@ -265,7 +280,8 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
                 mtime: unix_mtime(&meta)?,
                 format,
                 sha1_head: sha1_head(&child)?,
-                rating,
+                rating: fields.rating,
+                label: fields.label,
             });
         }
     }
@@ -351,10 +367,21 @@ fn is_nxs(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("nxs"))
 }
 
-fn jpeg_rating(path: &Path) -> io::Result<Option<Rating>> {
+#[derive(Default)]
+struct JpegFields {
+    rating: Option<Rating>,
+    label: Option<Label>,
+}
+
+fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
     match read_sidecar(&path.with_extension("nxs")) {
-        Ok(document) => Ok(document.rating),
-        Err(SidecarError::Io(err)) if err.kind() == ErrorKind::NotFound => Ok(None),
+        Ok(document) => Ok(JpegFields {
+            rating: document.rating,
+            label: document.label,
+        }),
+        Err(SidecarError::Io(err)) if err.kind() == ErrorKind::NotFound => {
+            Ok(JpegFields::default())
+        }
         Err(SidecarError::Io(err)) => Err(err),
         Err(err) => Err(io::Error::new(ErrorKind::InvalidData, err)),
     }
@@ -362,8 +389,9 @@ fn jpeg_rating(path: &Path) -> io::Result<Option<Rating>> {
 
 const SIDECAR_EDITOR: &str = "Native Shell/1.0";
 
-fn document_with_rating(sidecar: &Path, rating: Rating) -> Result<Vec<u8>, LibraryError> {
-    let mut value = match fs::read(sidecar) {
+fn write_jpeg_field(jpeg: &Path, key: &str, value: Value) -> Result<(), LibraryError> {
+    let sidecar = jpeg.with_extension("nxs");
+    let mut document = match fs::read(&sidecar) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| LibraryError::Document)?,
         Err(err) if err.kind() == ErrorKind::NotFound => serde_json::json!({
             "schema": 1,
@@ -371,9 +399,10 @@ fn document_with_rating(sidecar: &Path, rating: Rating) -> Result<Vec<u8>, Libra
         }),
         Err(err) => return Err(LibraryError::Io(err)),
     };
-    let Some(map) = value.as_object_mut() else {
+    let Some(map) = document.as_object_mut() else {
         return Err(LibraryError::Document);
     };
-    map.insert("rating".to_owned(), Value::from(u64::from(rating.value())));
-    serde_json::to_vec(&value).map_err(|_| LibraryError::Document)
+    map.insert(key.to_owned(), value);
+    let bytes = serde_json::to_vec(&document).map_err(|_| LibraryError::Document)?;
+    write_sidecar(&sidecar, &bytes).map_err(LibraryError::Sidecar)
 }
