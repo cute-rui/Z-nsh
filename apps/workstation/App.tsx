@@ -1,0 +1,22 @@
+import { Text, View, mount } from "nsh";
+import { Window } from "nsh/desktop";
+
+function App() {
+  return (
+    <Window id="main" title="Imaging workstation">
+      <View class="flex-1 flex-row bg-background">
+        <View class="w-56 border-r border-border p-3" role="region">
+          <Text class="text-sm font-medium text-foreground">Folders</Text>
+        </View>
+        <View class="flex-1 p-3" role="region">
+          <Text class="text-sm font-medium text-foreground">Grid</Text>
+        </View>
+        <View class="w-72 border-l border-border p-3" role="region">
+          <Text class="text-sm font-medium text-foreground">Edit</Text>
+        </View>
+      </View>
+    </Window>
+  );
+}
+
+mount(App);
