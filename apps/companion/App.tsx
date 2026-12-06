@@ -17,6 +17,7 @@ function App() {
   const aperture = signal("");
   const whiteBalance = signal("");
   const focusMode = signal("");
+  const focusPoint = signal("");
   const selfTimer = signal("");
   const flashCompensation = signal("");
   const press = () => {
@@ -28,6 +29,7 @@ function App() {
       aperture.set(link.setAperture());
       whiteBalance.set(link.setWhiteBalance());
       focusMode.set(link.setFocusMode());
+      focusPoint.set(link.setFocusPoint());
       selfTimer.set(link.setSelfTimer());
       flashCompensation.set(link.setFlashCompensation());
       frames.set(link.burst());
@@ -75,6 +77,9 @@ function App() {
             )}
             {focusMode() === "" ? null : (
               <Text class="text-base text-foreground">{focusMode()}</Text>
+            )}
+            {focusPoint() === "" ? null : (
+              <Text class="text-base text-foreground">{focusPoint()}</Text>
             )}
             {selfTimer() === "" ? null : (
               <Text class="text-base text-foreground">{selfTimer()}</Text>
