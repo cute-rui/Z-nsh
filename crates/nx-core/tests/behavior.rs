@@ -1584,3 +1584,68 @@ fn canceling_both_queued_bytes_frees_the_whole_slack() {
     assert_eq!(queue.body(accepted.handle), Some(third_body.as_slice()));
     assert_eq!(queue.body(next.handle), Some(fourth_body.as_slice()));
 }
+
+#[test]
+fn a_paused_empty_queue_still_refuses_a_one_byte_put() {
+    let mut queue = UploadQueue::default();
+    let first = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 1,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let first_body = b"x";
+    let stored = queue
+        .put_leaving_reserve(&first, first_body, 202, 200)
+        .expect("accepted");
+    assert!(stored.wrote);
+    assert_eq!(queue.queued_bytes(), 1);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+
+    let second = PutMeta {
+        name: "b.jpg".to_string(),
+        size: 1,
+        sha256: "b".to_string(),
+        ..first.clone()
+    };
+    let second_body = b"y";
+    let queued = queue
+        .put_leaving_reserve(&second, second_body, 202, 200)
+        .expect("accepted");
+    assert!(queued.wrote);
+    assert_eq!(queue.queued_bytes(), 2);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+    assert_eq!(queue.body(queued.handle), Some(second_body.as_slice()));
+
+    queue.cancel(stored.handle);
+    queue.cancel(queued.handle);
+    assert_eq!(queue.queued_bytes(), 0);
+    assert_eq!(queue.body(stored.handle), None);
+    assert_eq!(queue.body(queued.handle), None);
+
+    queue.pause();
+    let third = PutMeta {
+        name: "c.jpg".to_string(),
+        size: 1,
+        sha256: "c".to_string(),
+        ..first
+    };
+    let third_body = b"z";
+    assert!(queue
+        .put_leaving_reserve(&third, third_body, 202, 200)
+        .is_none());
+    assert_eq!(queue.queued_bytes(), 0);
+    assert_eq!(queue.body(stored.handle), None);
+    assert_eq!(queue.body(queued.handle), None);
+
+    queue.resume();
+    let accepted = queue
+        .put_leaving_reserve(&third, third_body, 202, 200)
+        .expect("accepted");
+    assert!(accepted.wrote);
+    assert_eq!(queue.queued_bytes(), 1);
+    assert_eq!(queue.body(accepted.handle), Some(third_body.as_slice()));
+    assert_eq!(queue.body(stored.handle), None);
+    assert_eq!(queue.body(queued.handle), None);
+}
