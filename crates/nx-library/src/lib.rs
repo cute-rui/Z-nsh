@@ -111,6 +111,7 @@ pub struct Task {
     pub kind: String,
     pub state: TaskState,
     pub progress: TaskProgress,
+    pub bytes: u64,
 }
 
 struct ObservedFolder {
@@ -317,6 +318,7 @@ impl Library {
             kind: kind.to_owned(),
             state: TaskState::Queued,
             progress: TaskProgress(0),
+            bytes: 0,
         });
         id
     }
@@ -329,6 +331,19 @@ impl Library {
             TaskState::Failed { .. } => Err(LibraryError::Failed),
             TaskState::Queued => {
                 task.progress = TaskProgress::new(progress)?;
+                Ok(())
+            }
+        }
+    }
+
+    pub fn set_task_bytes(&mut self, id: TaskId, bytes: u64) -> Result<(), LibraryError> {
+        let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) else {
+            return Err(LibraryError::MissingTask);
+        };
+        match task.state {
+            TaskState::Failed { .. } => Err(LibraryError::Failed),
+            TaskState::Queued => {
+                task.bytes = bytes;
                 Ok(())
             }
         }

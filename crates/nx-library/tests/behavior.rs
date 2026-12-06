@@ -1243,18 +1243,53 @@ fn a_failed_task_rejects_a_later_progress_update() {
 }
 
 #[test]
+fn a_failed_task_keeps_its_bytes_and_rejects_later_updates() {
+    let mut library = Library::new();
+    let id = library.enqueue_task("upload");
+    assert_eq!(stored_task(&library, id).bytes, 0);
+    library.set_task_bytes(id, 4096).unwrap();
+    assert_eq!(stored_task(&library, id).bytes, 4096);
+    library.set_task_bytes(id, 8192).unwrap();
+    assert_eq!(stored_task(&library, id).bytes, 8192);
+    library.set_task_bytes(id, 4096).unwrap();
+    library.set_task_progress(id, 30).unwrap();
+    library.fail_task(id, "NETWORK").unwrap();
+    let failed = TaskState::Failed {
+        error_code: "NETWORK".to_owned(),
+    };
+    let task = stored_task(&library, id);
+    assert_eq!(task.bytes, 4096);
+    assert_eq!(task.progress.value(), 30);
+    assert_eq!(task.state, failed);
+
+    let progress_error = library.set_task_progress(id, 90).unwrap_err();
+    assert!(matches!(progress_error, LibraryError::Failed));
+    assert_eq!(stored_task(&library, id).progress.value(), 30);
+    let bytes_error = library.set_task_bytes(id, 8192).unwrap_err();
+    assert!(matches!(bytes_error, LibraryError::Failed));
+    let task = stored_task(&library, id);
+    assert_eq!(task.bytes, 4096);
+    assert_eq!(task.progress.value(), 30);
+    assert_eq!(task.state, failed);
+}
+
+#[test]
 fn updating_an_unknown_task_leaves_the_stored_row() {
     let mut library = Library::new();
     let id = library.enqueue_task("export");
     library.set_task_progress(id, 10).unwrap();
+    library.set_task_bytes(id, 2048).unwrap();
     let mut other = Library::new();
     other.enqueue_task("other");
     let unknown = other.enqueue_task("later");
     let progress_error = library.set_task_progress(unknown, 50).unwrap_err();
     assert!(matches!(progress_error, LibraryError::MissingTask));
+    let bytes_error = library.set_task_bytes(unknown, 4096).unwrap_err();
+    assert!(matches!(bytes_error, LibraryError::MissingTask));
     let fail_error = library.fail_task(unknown, "NETWORK").unwrap_err();
     assert!(matches!(fail_error, LibraryError::MissingTask));
     let task = stored_task(&library, id);
+    assert_eq!(task.bytes, 2048);
     assert_eq!(task.progress.value(), 10);
     assert_eq!(task.state, TaskState::Queued);
     assert_eq!(library.tasks().count(), 1);
