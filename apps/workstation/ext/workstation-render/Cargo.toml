@@ -1,0 +1,15 @@
+[workspace]
+
+[package]
+name = "workstation-render"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+description = "Renders one mid-gray pixel at exposure +1 for the workstation home."
+keywords = ["nshm"]
+
+[dependencies]
+nsh-core = "0.8.1"
+nx-contract = { path = "../../../../crates/nx-contract" }
+nx-render = { path = "../../../../crates/nx-render" }
