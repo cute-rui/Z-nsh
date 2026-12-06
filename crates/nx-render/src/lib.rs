@@ -1,6 +1,6 @@
 use std::f64::consts::FRAC_1_SQRT_2;
 
-use nx_contract::{Exposure, Nxa};
+use nx_contract::{ColorProfile, Exposure, Nxa};
 
 /// Row-major 2x2 mix of encoded chroma `(q1, q2)`.
 ///
@@ -97,6 +97,19 @@ impl Image {
     pub fn with_tone(mut self, tone: ToneTable) -> Self {
         self.tone = Some(tone);
         self
+    }
+
+    /// Returns `None` when a sample rounds outside 0..=255, or the codes are empty or decrease.
+    pub fn with_profile(self, profile: &ColorProfile) -> Option<Self> {
+        let mut codes = Vec::with_capacity(profile.tone.len());
+        for sample in &profile.tone {
+            let rounded = sample.round();
+            if !(0.0..=255.0).contains(&rounded) {
+                return None;
+            }
+            codes.push(rounded as u8);
+        }
+        Some(self.with_tone(ToneTable::new(codes)?))
     }
 }
 
