@@ -1,9 +1,10 @@
-import { MockCamera, ScannedRating } from "companion-camera";
+import { ManualAlbum, MockCamera, ScannedRating } from "companion-camera";
 import { Text, View, mount, signal } from "nsh";
 import { NavPage, NavStack, createNavStack } from "nsh/base";
 
 const link = new MockCamera();
 const rating = new ScannedRating().text();
+const albumNames = new ManualAlbum().text();
 
 function App() {
   const cameras = createNavStack(["cameras"]);
@@ -30,6 +31,9 @@ function App() {
         >
           <View class="flex-1 items-center justify-center gap-3 px-6">
             <Text class="text-base text-foreground">{rating}</Text>
+            {albumNames.map((name) => (
+              <Text class="text-base text-foreground">{name}</Text>
+            ))}
             {camera() === "" ? (
               <Text class="text-base text-foreground">No camera is paired.</Text>
             ) : (

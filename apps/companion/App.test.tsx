@@ -4,6 +4,8 @@ test("pairs the mock and shows the put handle", async () => {
   const app = await open("./App.tsx", { platform: "android" });
   expect(app.texts()).toContain("Camera list");
   expect(app.texts()).toContain("4");
+  expect(app.texts()).toContain("one.jpg");
+  expect(app.texts()).toContain("two.jpg");
   expect(app.texts()).toContain("No camera is paired.");
   expect(app.texts()).not.toContain("Handle(1)");
 
@@ -16,4 +18,6 @@ test("pairs the mock and shows the put handle", async () => {
   await app.press("text:Shutter");
   await app.waitFor("text:Handle(1)");
   expect(app.texts()).toContain("Handle(1)");
+  expect(app.texts()).toContain("one.jpg");
+  expect(app.texts()).toContain("two.jpg");
 });

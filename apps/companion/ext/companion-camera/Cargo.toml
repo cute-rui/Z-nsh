@@ -6,7 +6,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
 publish = false
-description = "Pairs the in-memory camera and takes a shot for the companion home."
+description = "Pairs the in-memory camera, takes a shot, and lists a manual album for the companion home."
 keywords = ["nshm"]
 
 [dependencies]
