@@ -13,6 +13,7 @@ const MID_GRAY: u8 = 118;
 const SIDECAR_STARS: i64 = 4;
 const STYLE_ID: &str = "standard";
 const CAPTION: &str = "Dawn";
+const AUTHOR: &str = "Ada";
 const TASK_PROGRESS: u8 = 40;
 const TASK_BYTES: u64 = 4096;
 const TASK_RETRIES: u32 = 2;
@@ -50,17 +51,18 @@ impl ExposurePreview {
     }
 }
 
-/// The star rating, style id, and caption read back from one scanned jpeg.
+/// The star rating, style id, caption, and author read back from one scanned jpeg.
 #[class]
 pub struct ScannedRating {
     rating: String,
     style_id: String,
     caption: String,
+    author: String,
 }
 
 #[class]
 impl ScannedRating {
-    /// Stores a rating, a style id, and a caption, scans the jpeg, and keeps all three.
+    /// Stores a rating, a style id, a caption, and an author, scans the jpeg, and keeps all four.
     pub fn new() -> Result<Self, String> {
         let dir = env::temp_dir().join("workstation-scanned-rating");
         fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
@@ -69,6 +71,7 @@ impl ScannedRating {
         Library::set_rating(&jpeg, SIDECAR_STARS).map_err(|err| err.to_string())?;
         Library::set_style(&jpeg, STYLE_ID).map_err(|err| err.to_string())?;
         Library::set_caption(&jpeg, CAPTION).map_err(|err| err.to_string())?;
+        Library::set_author(&jpeg, AUTHOR).map_err(|err| err.to_string())?;
         let mut library = Library::new();
         library.scan(&dir).map_err(|err| err.to_string())?;
         let file = library.files().find(|file| file.name == "photo.jpg");
@@ -81,10 +84,14 @@ impl ScannedRating {
         let caption = file
             .and_then(|file| file.caption.clone())
             .ok_or_else(|| "scan returned no caption".to_owned())?;
+        let author = file
+            .and_then(|file| file.author.clone())
+            .ok_or_else(|| "scan returned no author".to_owned())?;
         Ok(Self {
             rating: rating.value().to_string(),
             style_id,
             caption,
+            author,
         })
     }
 
@@ -101,6 +108,11 @@ impl ScannedRating {
     /// Returns the stored caption as text.
     pub fn caption(&self) -> String {
         self.caption.clone()
+    }
+
+    /// Returns the stored author as text.
+    pub fn author(&self) -> String {
+        self.author.clone()
     }
 }
 
