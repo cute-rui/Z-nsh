@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use nx_camera::{
-    Advertisement, CameraId, Discovery, LinkFailure, PairError, Paired, Pairing, PairingStore,
-    PtpSession, Radio, SessionConfig, RECONNECT_LIMIT,
+    Advertisement, CameraId, CaptureError, Discovery, LinkFailure, ObjectId, Objects, PairError,
+    Paired, Pairing, PairingStore, PtpSession, Radio, SessionConfig, RECONNECT_LIMIT,
 };
 use nx_contract::{
     ConfigCharacteristic, NetworkConfig, BLE_CONFIG_BASE, BLE_DEVICE_INFO, DEFAULT_PTP_PORT,
@@ -227,4 +227,66 @@ fn deleting_a_pairing_removes_the_passphrase() {
     assert!(!left.contains(&dropped.passphrase));
     assert!(left.contains(&keep.passphrase));
     assert!(store.get(&id("keep")).is_some());
+}
+
+#[test]
+fn shutter_after_pairing_returns_a_body_and_a_new_id() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    let session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("open");
+    let first = objects.shutter(&session).expect("shutter");
+    assert!(!first.body().is_empty());
+    let second = objects.shutter(&session).expect("second");
+    assert_ne!(first.id(), second.id());
+    let got = objects
+        .download(first.id(), 0, usize::MAX)
+        .expect("download");
+    assert_eq!(got, first.body());
+    let got = objects
+        .download(second.id(), 0, usize::MAX)
+        .expect("second download");
+    assert_eq!(got, second.body());
+}
+
+#[test]
+fn download_resumes_from_the_offset_after_the_link_drops() {
+    let paired = finish_pairing("cam", &config(4, 5, 1));
+    let mut objects = Objects::open(&paired);
+    let mut session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("open");
+    let shot = objects.shutter(&session).expect("shutter");
+    let offset = 4;
+    assert!(shot.body().len() > offset);
+    let head = objects.download(shot.id(), 0, offset).expect("head");
+    assert_eq!(head.len(), offset);
+    session.drop_link();
+    assert_eq!(
+        objects.shutter(&session),
+        Err(CaptureError::Link(LinkFailure::Timeout))
+    );
+    let tail = objects
+        .download(shot.id(), offset, usize::MAX)
+        .expect("tail");
+    let again = objects
+        .download(shot.id(), offset, usize::MAX)
+        .expect("retry");
+    assert_eq!(again, tail);
+    let mut stored = head;
+    stored.extend(tail);
+    assert_eq!(stored, shot.body());
+}
+
+#[test]
+fn download_of_an_unknown_object_fails() {
+    let paired = finish_pairing("cam", &config(6, 7, 1));
+    let mut objects = Objects::open(&paired);
+    let session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("open");
+    let shot = objects.shutter(&session).expect("shutter");
+    let missing = ObjectId::from_raw(0);
+    assert_ne!(missing, shot.id());
+    let err = objects
+        .download(missing, 0, usize::MAX)
+        .expect_err("missing");
+    assert_eq!(err, CaptureError::UnknownObject);
+    let got = objects.download(shot.id(), 0, usize::MAX).expect("known");
+    assert_eq!(got, shot.body());
 }
