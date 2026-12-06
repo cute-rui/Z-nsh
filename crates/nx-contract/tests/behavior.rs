@@ -1,6 +1,6 @@
 use nx_contract::{
-    Adjust, ColorProfile, Crop, Error, Exposure, Gps, Label, Nxa, PutMeta, Rating, Retry,
-    SchemaVersion, UploadErrorCode, UploadKind, Value,
+    Adjust, CaptureTime, ColorProfile, Crop, Error, Exposure, Gps, Label, Nxa, PutMeta, Rating,
+    Retry, SchemaVersion, UploadErrorCode, UploadKind, Value,
 };
 
 const EXAMPLE: &str = r#"{
@@ -178,6 +178,16 @@ fn gps_is_one_pair_of_microdegrees() {
     assert_eq!(Gps::new(0, 180_000_001), Err(Error::Range));
     assert_eq!(Gps::new(0, -180_000_001), Err(Error::Range));
     assert_eq!(Gps::parse("90000000"), Err(Error::Shape));
+}
+
+#[test]
+fn capture_time_is_unix_seconds() {
+    let time = CaptureTime::new(1_700_000_000);
+    assert_eq!(time.seconds(), 1_700_000_000);
+    assert_eq!(time.to_string(), "1700000000");
+    assert_eq!(CaptureTime::parse(&time.to_string()).unwrap(), time);
+    assert_eq!(CaptureTime::parse("1700000000.5"), Err(Error::Shape));
+    assert_eq!(CaptureTime::parse("-1"), Err(Error::Shape));
 }
 
 #[test]
