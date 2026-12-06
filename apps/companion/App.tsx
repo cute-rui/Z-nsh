@@ -1,8 +1,9 @@
-import { MockCamera } from "companion-camera";
+import { MockCamera, ScannedRating } from "companion-camera";
 import { Text, View, mount, signal } from "nsh";
 import { NavPage, NavStack, createNavStack } from "nsh/base";
 
 const link = new MockCamera();
+const rating = new ScannedRating().text();
 
 function App() {
   const cameras = createNavStack(["cameras"]);
@@ -21,20 +22,21 @@ function App() {
         <NavPage
           class="flex-1 bg-background"
           header={
-            <View class="px-4 py-3">
+            <View class="px-3 py-3">
               <Text class="text-lg font-semibold text-foreground">Camera list</Text>
             </View>
           }
           title="Camera list"
         >
-          <View class="flex-1 items-center justify-center gap-4 px-6">
+          <View class="flex-1 items-center justify-center gap-3 px-6">
+            <Text class="text-base text-foreground">{rating}</Text>
             {camera() === "" ? (
               <Text class="text-base text-foreground">No camera is paired.</Text>
             ) : (
               <Text class="text-base text-foreground">{camera()}</Text>
             )}
             {shot() === "" ? null : <Text class="text-base text-foreground">{shot()}</Text>}
-            <View class="rounded-lg border border-border px-4 py-3" onPress={press} role="button">
+            <View class="rounded-lg border border-border px-3 py-3" onPress={press} role="button">
               <Text class="text-base text-foreground">{camera() === "" ? "Pair" : "Shutter"}</Text>
             </View>
           </View>

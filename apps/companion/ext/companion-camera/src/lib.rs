@@ -1,9 +1,15 @@
+use std::env;
+use std::fs;
+
 use nsh_core::prelude::*;
 use nx_camera::{handoff, CameraId, Objects, Pairing, PtpSession, Radio, SessionConfig};
 use nx_contract::{NetworkConfig, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_core::UploadQueue;
+use nx_library::Library;
 
 const MOCK_ID: &str = "mock";
+const SIDECAR_STARS: i64 = 4;
+const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 struct OpenCamera {
     camera: String,
@@ -76,7 +82,37 @@ fn open_mock() -> Result<OpenCamera, String> {
     })
 }
 
+/// The star rating read back from a scanned jpeg sidecar.
+#[class]
+pub struct ScannedRating;
+
+#[class]
+impl ScannedRating {
+    /// The home's scanned rating.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Returns the scanned rating as text.
+    pub fn text(&self) -> Result<String, String> {
+        let dir = env::temp_dir().join("companion-scanned-rating");
+        fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+        let jpeg = dir.join("photo.jpg");
+        fs::write(&jpeg, JPEG).map_err(|err| err.to_string())?;
+        Library::set_rating(&jpeg, SIDECAR_STARS).map_err(|err| err.to_string())?;
+        let mut library = Library::new();
+        library.scan(&dir).map_err(|err| err.to_string())?;
+        let rating = library
+            .files()
+            .find(|file| file.name == "photo.jpg")
+            .and_then(|file| file.rating)
+            .ok_or_else(|| "scan returned no rating".to_owned())?;
+        Ok(rating.value().to_string())
+    }
+}
+
 #[native_module("companion-camera")]
 fn native(registry: &mut Registry) {
     registry.class::<MockCamera>();
+    registry.class::<ScannedRating>();
 }
