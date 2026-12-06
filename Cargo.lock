@@ -101,6 +101,11 @@ dependencies = [
 [[package]]
 name = "nx-library"
 version = "0.1.0"
+dependencies = [
+ "nx-contract",
+ "nx-core",
+ "serde_json",
+]
 
 [[package]]
 name = "nx-render"

@@ -4,3 +4,8 @@ version = "0.1.0"
 edition = "2021"
 description = "In-memory folder index for the Z-nsh desktop library"
 publish = false
+
+[dependencies]
+nx-contract = { path = "../nx-contract" }
+nx-core = { path = "../nx-core" }
+serde_json = "1.0.133"

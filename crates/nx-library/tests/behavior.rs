@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
-use nx_library::{File, Library, Relation};
+use nx_contract::Rating;
+use nx_core::{read_sidecar, write_sidecar};
+use nx_library::{File, Library, LibraryError, Relation};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -324,4 +326,132 @@ fn missing_root_keeps_existing_rows() {
     let missing = scratch.path.join("nope");
     assert!(library.scan(&missing).is_err());
     assert_eq!(named(&library, "a.txt").size, 1);
+}
+
+#[test]
+fn jpeg_rating_comes_back_on_the_next_scan() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    let id = named(&library, "photo.jpg").id;
+    let sha1_head = named(&library, "photo.jpg").sha1_head.clone();
+    assert!(named(&library, "photo.jpg").rating.is_none());
+
+    Library::set_rating(&jpeg, 4).unwrap();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.files().count(), 1);
+    assert_eq!(named(&library, "photo.jpg").id, id);
+    assert_eq!(named(&library, "photo.jpg").sha1_head, sha1_head);
+    assert_eq!(named(&library, "photo.jpg").rating, Rating::new(4).ok());
+
+    Library::set_rating(&jpeg, 0).unwrap();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(named(&library, "photo.jpg").rating, Rating::new(0).ok());
+    assert_eq!(named(&library, "photo.jpg").id, id);
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg", "photo.nxs"]);
+
+    fs::remove_file(scratch.path.join("photo.nxs")).unwrap();
+    library.scan(&scratch.path).unwrap();
+    assert!(named(&library, "photo.jpg").rating.is_none());
+    assert_eq!(named(&library, "photo.jpg").id, id);
+    assert_eq!(library.files().count(), 1);
+}
+
+#[test]
+fn rating_six_does_not_leave_a_sidecar() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    let error = Library::set_rating(&jpeg, 6).unwrap_err();
+    assert!(matches!(error, LibraryError::Rating));
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg"]);
+
+    let sidecar = scratch.path.join("photo.nxs");
+    write_sidecar(
+        &sidecar,
+        br#"{"schema":1,"editor":"Native Shell/1.0","rating":2}"#,
+    )
+    .unwrap();
+    let before = fs::read(&sidecar).unwrap();
+    let error = Library::set_rating(&jpeg, 6).unwrap_err();
+    assert!(matches!(error, LibraryError::Rating));
+    assert_eq!(fs::read(&sidecar).unwrap(), before);
+    assert_eq!(entry_names(&scratch.path), ["photo.jpg", "photo.nxs"]);
+}
+
+#[test]
+fn set_rating_keeps_the_rest_of_the_sidecar() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("photo.jpg");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    let sidecar = scratch.path.join("photo.nxs");
+    write_sidecar(
+        &sidecar,
+        br#"{"schema":1,"editor":"Native Shell/1.0","note":"keep","rating":1}"#,
+    )
+    .unwrap();
+    Library::set_rating(&jpeg, 5).unwrap();
+    let document = read_sidecar(&sidecar).unwrap();
+    assert_eq!(document.rating.map(|rating| rating.value()), Some(5));
+    assert_eq!(document.editor, "Native Shell/1.0");
+    assert_eq!(document.extra.get("note").map(String::as_str), Some("keep"));
+
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(named(&library, "photo.jpg").rating, Rating::new(5).ok());
+    assert_eq!(library.files().count(), 1);
+}
+
+#[test]
+fn a_sidecar_alone_is_not_a_file_row() {
+    let scratch = Scratch::new();
+    fs::write(scratch.path.join("photo.nxs"), b"{}").unwrap();
+    fs::write(scratch.path.join("Photo.NXS"), b"{}").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.files().count(), 0);
+}
+
+#[test]
+fn rating_a_nef_writes_nothing() {
+    let scratch = Scratch::new();
+    let raw = scratch.path.join("photo.nef");
+    fs::write(&raw, b"nef").unwrap();
+    let error = Library::set_rating(&raw, 4).unwrap_err();
+    assert!(matches!(error, LibraryError::NotAJpeg));
+    assert_eq!(entry_names(&scratch.path), ["photo.nef"]);
+}
+
+#[test]
+fn jpeg_rating_does_not_change_the_raw_pair() {
+    let scratch = Scratch::new();
+    let jpeg = scratch.path.join("Photo.JPG");
+    fs::write(&jpeg, b"jpeg").unwrap();
+    fs::write(scratch.path.join("photo.NEF"), b"nef").unwrap();
+    Library::set_rating(&jpeg, 3).unwrap();
+    assert!(scratch.path.join("Photo.nxs").is_file());
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.files().count(), 2);
+    assert_eq!(
+        only_relation(&library),
+        Relation {
+            a_id: named(&library, "photo.NEF").id,
+            b_id: named(&library, "Photo.JPG").id,
+            kind: "raw-jpeg",
+        }
+    );
+    assert_eq!(named(&library, "Photo.JPG").rating, Rating::new(3).ok());
+    assert!(named(&library, "photo.NEF").rating.is_none());
+}
+
+fn entry_names(dir: &std::path::Path) -> Vec<String> {
+    let mut names = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    names.sort();
+    names
 }
