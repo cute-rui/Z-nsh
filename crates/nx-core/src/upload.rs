@@ -31,6 +31,7 @@ pub struct UploadQueue {
     next_handle: u64,
     objects: BTreeMap<(String, String), Stored>,
     attempts: Vec<AttemptAction>,
+    paused: bool,
 }
 
 impl UploadQueue {
@@ -46,6 +47,14 @@ impl UploadQueue {
         self.insert(key, body)
     }
 
+    pub fn pause(&mut self) {
+        self.paused = true;
+    }
+
+    pub fn resume(&mut self) {
+        self.paused = false;
+    }
+
     pub fn put_leaving_reserve(
         &mut self,
         meta: &PutMeta,
@@ -53,6 +62,9 @@ impl UploadQueue {
         free: u64,
         reserve: u64,
     ) -> Option<PutResult> {
+        if self.paused {
+            return None;
+        }
         let key = (meta.name.clone(), meta.sha256.clone());
         if let Some(result) = self.already_stored(&key) {
             return Some(result);

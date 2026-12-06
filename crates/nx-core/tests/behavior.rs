@@ -376,3 +376,39 @@ fn bytes_already_queued_count_against_the_reserve() {
     assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
     assert!(queue.attempts().is_empty());
 }
+
+#[test]
+fn a_paused_queue_refuses_a_put_that_fits_the_reserve() {
+    let mut queue = UploadQueue::default();
+    let queued = PutMeta {
+        name: "queued.jpg".to_string(),
+        size: 4,
+        sha256: "queued".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let first = queue.put(&queued, b"keep");
+    assert!(first.wrote);
+    assert_eq!(queue.len(), 1);
+
+    queue.pause();
+    let next = PutMeta {
+        name: "next.jpg".to_string(),
+        size: 100,
+        sha256: "next".to_string(),
+        ..queued
+    };
+    let body = vec![b'b'; 100];
+    assert!(queue.put_leaving_reserve(&next, &body, 1000, 200).is_none());
+    assert_eq!(queue.len(), 1);
+    assert_eq!(queue.body(first.handle), Some(b"keep".as_slice()));
+
+    queue.resume();
+    let accepted = queue
+        .put_leaving_reserve(&next, &body, 1000, 200)
+        .expect("accepted");
+    assert!(accepted.wrote);
+    assert_eq!(queue.len(), 2);
+    assert_eq!(queue.body(first.handle), Some(b"keep".as_slice()));
+    assert_eq!(queue.body(accepted.handle), Some(body.as_slice()));
+}
