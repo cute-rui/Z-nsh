@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
-use nx_library::{File, Library};
+use nx_library::{File, Library, Relation};
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -192,6 +192,127 @@ fn scan_sets_format_from_the_file_name() {
     for (name, format) in files {
         assert_eq!(named(&library, name).format, format);
     }
+}
+
+#[test]
+fn same_stem_jpeg_and_nef_are_one_relation() {
+    let scratch = Scratch::new();
+    fs::write(scratch.path.join("photo.jpg"), b"jpeg").unwrap();
+    fs::write(scratch.path.join("photo.nef"), b"nef").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    let jpeg = named(&library, "photo.jpg").id;
+    let nef = named(&library, "photo.nef").id;
+    assert_eq!(
+        only_relation(&library),
+        Relation {
+            a_id: nef,
+            b_id: jpeg,
+            kind: "raw-jpeg",
+        }
+    );
+
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(
+        only_relation(&library),
+        Relation {
+            a_id: nef,
+            b_id: jpeg,
+            kind: "raw-jpeg",
+        }
+    );
+}
+
+#[test]
+fn stem_and_extension_case_still_pairs() {
+    let scratch = Scratch::new();
+    fs::write(scratch.path.join("Photo.JPG"), b"jpeg").unwrap();
+    fs::write(scratch.path.join("photo.NEF"), b"nef").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(
+        only_relation(&library),
+        Relation {
+            a_id: named(&library, "photo.NEF").id,
+            b_id: named(&library, "Photo.JPG").id,
+            kind: "raw-jpeg",
+        }
+    );
+}
+
+#[test]
+fn different_stems_do_not_pair() {
+    let scratch = Scratch::new();
+    fs::write(scratch.path.join("photo.jpg"), b"jpeg").unwrap();
+    fs::write(scratch.path.join("other.nef"), b"nef").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.relations().count(), 0);
+}
+
+#[test]
+fn two_jpegs_with_the_same_stem_do_not_pair() {
+    let scratch = Scratch::new();
+    fs::write(scratch.path.join("photo.jpg"), b"a").unwrap();
+    fs::write(scratch.path.join("photo.jpeg"), b"b").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.relations().count(), 0);
+}
+
+#[test]
+fn jpeg_and_nef_in_different_folders_do_not_pair() {
+    let scratch = Scratch::new();
+    fs::write(scratch.path.join("photo.jpg"), b"jpeg").unwrap();
+    let roll = scratch.path.join("roll");
+    fs::create_dir(&roll).unwrap();
+    fs::write(roll.join("photo.nef"), b"nef").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.relations().count(), 0);
+}
+
+#[test]
+fn each_shared_stem_is_its_own_relation() {
+    let scratch = Scratch::new();
+    for name in ["photo.jpg", "photo.nef", "other.jpg", "other.nef"] {
+        fs::write(scratch.path.join(name), b"x").unwrap();
+    }
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    let relations: Vec<Relation> = library.relations().copied().collect();
+    assert_eq!(relations.len(), 2);
+    assert!(relations.contains(&Relation {
+        a_id: named(&library, "photo.nef").id,
+        b_id: named(&library, "photo.jpg").id,
+        kind: "raw-jpeg",
+    }));
+    assert!(relations.contains(&Relation {
+        a_id: named(&library, "other.nef").id,
+        b_id: named(&library, "other.jpg").id,
+        kind: "raw-jpeg",
+    }));
+}
+
+#[test]
+fn deleted_nef_drops_the_relation() {
+    let scratch = Scratch::new();
+    fs::write(scratch.path.join("photo.jpg"), b"j").unwrap();
+    fs::write(scratch.path.join("photo.nef"), b"n").unwrap();
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.relations().count(), 1);
+    fs::remove_file(scratch.path.join("photo.nef")).unwrap();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.relations().count(), 0);
+    assert_eq!(named(&library, "photo.jpg").size, 1);
+}
+
+fn only_relation(library: &Library) -> Relation {
+    let mut relations = library.relations().copied();
+    let relation = relations.next().expect("relation");
+    assert!(relations.next().is_none());
+    relation
 }
 
 #[test]

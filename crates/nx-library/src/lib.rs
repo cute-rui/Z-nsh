@@ -12,6 +12,13 @@ pub struct FolderId(u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FileId(u64);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Relation {
+    pub a_id: FileId,
+    pub b_id: FileId,
+    pub kind: &'static str,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Folder {
     pub id: FolderId,
@@ -54,11 +61,23 @@ struct Snapshot {
     files: Vec<ObservedFile>,
 }
 
+#[derive(Default)]
+struct StemGroup {
+    jpegs: Vec<FileId>,
+    nefs: Vec<FileId>,
+}
+
+enum PairSide {
+    Jpeg,
+    Nef,
+}
+
 pub struct Library {
     next_folder: u64,
     next_file: u64,
     folders: HashMap<PathBuf, Folder>,
     files: HashMap<(PathBuf, String), File>,
+    relations: Vec<Relation>,
 }
 
 impl Library {
@@ -68,6 +87,7 @@ impl Library {
             next_file: 0,
             folders: HashMap::new(),
             files: HashMap::new(),
+            relations: Vec::new(),
         }
     }
 
@@ -83,6 +103,10 @@ impl Library {
 
     pub fn files(&self) -> impl Iterator<Item = &File> {
         self.files.values()
+    }
+
+    pub fn relations(&self) -> impl Iterator<Item = &Relation> {
+        self.relations.iter()
     }
 
     fn reconcile(&mut self, snapshot: Snapshot) {
@@ -146,6 +170,7 @@ impl Library {
             }
         }
         self.files.retain(|key, _| seen_files.contains(key));
+        self.relations = pair_raw_jpeg(self.files.values());
     }
 }
 
@@ -206,6 +231,45 @@ fn sha1_head(path: &Path) -> io::Result<String> {
     let mut bytes = Vec::with_capacity(HEAD_BYTES as usize);
     file.take(HEAD_BYTES).read_to_end(&mut bytes)?;
     Ok(sha1::hex(&bytes))
+}
+
+const RAW_JPEG: &str = "raw-jpeg";
+
+fn pair_raw_jpeg<'a>(files: impl Iterator<Item = &'a File>) -> Vec<Relation> {
+    let mut groups: HashMap<(FolderId, String), StemGroup> = HashMap::new();
+    for file in files {
+        let side = match file.format.as_str() {
+            "jpeg" => PairSide::Jpeg,
+            "nef" => PairSide::Nef,
+            _ => continue,
+        };
+        let Some(stem) = file_stem_key(&file.name) else {
+            continue;
+        };
+        let group = groups.entry((file.folder_id, stem)).or_default();
+        match side {
+            PairSide::Jpeg => group.jpegs.push(file.id),
+            PairSide::Nef => group.nefs.push(file.id),
+        }
+    }
+
+    let mut relations = Vec::new();
+    for group in groups.into_values() {
+        if group.jpegs.len() == 1 && group.nefs.len() == 1 {
+            relations.push(Relation {
+                a_id: group.nefs[0],
+                b_id: group.jpegs[0],
+                kind: RAW_JPEG,
+            });
+        }
+    }
+    relations.sort_by_key(|relation| (relation.a_id.0, relation.b_id.0));
+    relations
+}
+
+fn file_stem_key(name: &str) -> Option<String> {
+    let stem = Path::new(name).file_stem()?.to_str()?;
+    Some(stem.to_ascii_lowercase())
 }
 
 fn format_of(path: &Path) -> String {
