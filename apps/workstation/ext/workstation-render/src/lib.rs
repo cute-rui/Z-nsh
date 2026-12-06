@@ -18,6 +18,7 @@ const HEADLINE: &str = "Harbor";
 const RIGHTS: &str = "CC-BY";
 const SUBJECT: &str = "bird";
 const LABEL: &str = "red";
+const CAPTURE_SECONDS: u64 = 1_710_000_000;
 const TASK_PROGRESS: u8 = 40;
 const TASK_BYTES: u64 = 4096;
 const TASK_RETRIES: u32 = 2;
@@ -55,7 +56,7 @@ impl ExposurePreview {
     }
 }
 
-/// The star rating, style id, caption, author, headline, rights, subject, protect flag, and color label read back from one scanned jpeg.
+/// The star rating, style id, caption, author, headline, rights, subject, protect flag, color label, and capture time read back from one scanned jpeg.
 #[class]
 pub struct ScannedRating {
     rating: String,
@@ -67,6 +68,7 @@ pub struct ScannedRating {
     subject: String,
     protect: String,
     label: String,
+    capture_time: String,
 }
 
 #[class]
@@ -86,6 +88,7 @@ impl ScannedRating {
         Library::set_subject(&jpeg, &[SUBJECT]).map_err(|err| err.to_string())?;
         Library::set_protect(&jpeg, true).map_err(|err| err.to_string())?;
         Library::set_label(&jpeg, LABEL).map_err(|err| err.to_string())?;
+        Library::set_capture_time(&jpeg, CAPTURE_SECONDS).map_err(|err| err.to_string())?;
         let mut library = Library::new();
         library.scan(&dir).map_err(|err| err.to_string())?;
         let file = library.files().find(|file| file.name == "photo.jpg");
@@ -117,6 +120,9 @@ impl ScannedRating {
         let label = file
             .and_then(|file| file.label)
             .ok_or_else(|| "scan returned no label".to_owned())?;
+        let capture_time = file
+            .and_then(|file| file.capture_time)
+            .ok_or_else(|| "scan returned no capture time".to_owned())?;
         Ok(Self {
             rating: rating.value().to_string(),
             style_id,
@@ -127,6 +133,7 @@ impl ScannedRating {
             subject,
             protect,
             label: label.as_str().to_owned(),
+            capture_time: capture_time.seconds().to_string(),
         })
     }
 
@@ -173,6 +180,11 @@ impl ScannedRating {
     /// Returns the stored color label as text.
     pub fn label(&self) -> String {
         self.label.clone()
+    }
+
+    /// Returns the stored capture time as seconds.
+    pub fn capture_time(&self) -> String {
+        self.capture_time.clone()
     }
 }
 
