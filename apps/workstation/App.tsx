@@ -20,6 +20,7 @@ const label = scanned.label();
 const captureTime = scanned.captureTime();
 const gps = scanned.gps();
 const crop = scanned.crop();
+const adjust = scanned.adjust();
 const albumNames = new ManualAlbum().text();
 const task = new FailedTask();
 const taskProgress = task.progress();
@@ -62,6 +63,7 @@ function App() {
           <Text class="text-sm text-foreground">{captureTime}</Text>
           <Text class="text-sm text-foreground">{gps}</Text>
           <Text class="text-sm text-foreground">{crop}</Text>
+          <Text class="text-sm text-foreground">{adjust}</Text>
           <Text class="text-sm text-foreground">{taskProgress}</Text>
           <Text class="text-sm text-foreground">{taskBytes}</Text>
           <Text class="text-sm text-foreground">{taskRetries}</Text>
