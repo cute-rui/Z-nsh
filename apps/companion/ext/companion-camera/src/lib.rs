@@ -109,6 +109,16 @@ impl MockCamera {
         })
     }
 
+    pub fn iso(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_ref() else {
+            return Err("no camera is paired".to_owned());
+        };
+        Ok(match open.objects.iso() {
+            Iso::Auto => "auto".to_owned(),
+            Iso::Stop(stop) => stop.to_string(),
+        })
+    }
+
     /// Sets the shutter speed and returns the stored value.
     pub fn set_shutter_speed(&mut self) -> Result<String, String> {
         let Some(open) = self.open.as_mut() else {
