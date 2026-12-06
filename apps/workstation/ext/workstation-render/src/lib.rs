@@ -2,7 +2,9 @@ use std::env;
 use std::fs;
 
 use nsh_core::prelude::*;
-use nx_camera::{Aperture, CameraId, Objects, Pairing, Radio, ShutterSpeed, WhiteBalance};
+use nx_camera::{
+    Aperture, CameraId, FocusMode, Objects, Pairing, Radio, ShutterSpeed, WhiteBalance,
+};
 use nx_contract::{NetworkConfig, Nxa, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_library::{Library, TaskState};
 use nx_render::{Image, OutputSize, render_nxa};
@@ -242,6 +244,31 @@ impl StoredWhiteBalance {
     }
 }
 
+/// The focus mode stored on the paired camera.
+#[class]
+pub struct StoredFocusMode;
+
+#[class]
+impl StoredFocusMode {
+    /// The home's focus mode.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, stores MF, and returns that stored mode as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        objects
+            .set_focus_mode("MF")
+            .map_err(|err| err.to_string())?;
+        Ok(match objects.focus_mode() {
+            FocusMode::AfS => "AF-S".to_owned(),
+            FocusMode::AfC => "AF-C".to_owned(),
+            FocusMode::Mf => "MF".to_owned(),
+        })
+    }
+}
+
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -269,4 +296,5 @@ fn native(registry: &mut Registry) {
     registry.class::<StoredShutter>();
     registry.class::<StoredAperture>();
     registry.class::<StoredWhiteBalance>();
+    registry.class::<StoredFocusMode>();
 }
