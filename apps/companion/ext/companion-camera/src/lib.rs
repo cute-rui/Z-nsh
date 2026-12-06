@@ -2,7 +2,7 @@ use std::env;
 use std::fs;
 
 use nsh_core::prelude::*;
-use nx_camera::{handoff, CameraId, Objects, Pairing, PtpSession, Radio, SessionConfig};
+use nx_camera::{handoff, CameraId, Iso, Objects, Pairing, PtpSession, Radio, SessionConfig};
 use nx_contract::{NetworkConfig, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_core::UploadQueue;
 use nx_library::Library;
@@ -10,6 +10,7 @@ use nx_library::Library;
 const MOCK_ID: &str = "mock";
 const SIDECAR_STARS: i64 = 4;
 const COMPENSATION_STOPS: f64 = 5.0;
+const ISO_STOP: u16 = 3200;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 struct OpenCamera {
@@ -52,6 +53,20 @@ impl MockCamera {
             .set_compensation(COMPENSATION_STOPS)
             .map_err(|err| err.to_string())?;
         Ok(format!("{:+}", open.objects.compensation()))
+    }
+
+    /// Sets ISO and returns the stored value.
+    pub fn set_iso(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        open.objects
+            .set_iso(Iso::Stop(ISO_STOP))
+            .map_err(|err| err.to_string())?;
+        Ok(match open.objects.iso() {
+            Iso::Auto => "auto".to_owned(),
+            Iso::Stop(stop) => stop.to_string(),
+        })
     }
 
     /// Returns how many frames the burst captured.

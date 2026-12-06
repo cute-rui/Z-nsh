@@ -12,10 +12,12 @@ function App() {
   const shot = signal("");
   const frames = signal("");
   const compensation = signal("");
+  const iso = signal("");
   const press = () => {
     if (camera() === "") {
       camera.set(link.pair());
       compensation.set(link.setCompensation());
+      iso.set(link.setIso());
       frames.set(link.burst());
       return;
     }
@@ -46,6 +48,7 @@ function App() {
             {compensation() === "" ? null : (
               <Text class="text-base text-foreground">{compensation()}</Text>
             )}
+            {iso() === "" ? null : <Text class="text-base text-foreground">{iso()}</Text>}
             {frames() === "" ? null : <Text class="text-base text-foreground">{frames()}</Text>}
             {shot() === "" ? null : <Text class="text-base text-foreground">{shot()}</Text>}
             <View class="rounded-lg border border-border px-3 py-3" onPress={press} role="button">
