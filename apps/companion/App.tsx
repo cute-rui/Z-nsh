@@ -10,9 +10,11 @@ function App() {
   const cameras = createNavStack(["cameras"]);
   const camera = signal("");
   const shot = signal("");
+  const frames = signal("");
   const press = () => {
     if (camera() === "") {
       camera.set(link.pair());
+      frames.set(link.burst());
       return;
     }
     shot.set(link.shutter());
@@ -39,6 +41,7 @@ function App() {
             ) : (
               <Text class="text-base text-foreground">{camera()}</Text>
             )}
+            {frames() === "" ? null : <Text class="text-base text-foreground">{frames()}</Text>}
             {shot() === "" ? null : <Text class="text-base text-foreground">{shot()}</Text>}
             <View class="rounded-lg border border-border px-3 py-3" onPress={press} role="button">
               <Text class="text-base text-foreground">{camera() === "" ? "Pair" : "Shutter"}</Text>
