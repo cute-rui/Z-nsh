@@ -1,0 +1,13 @@
+import { expect, open, test } from "nsh/test";
+
+test("shows folders, grid, and edit", async () => {
+  const app = await open("./App.tsx", {
+    height: 800,
+    platform: "linux",
+    width: 1200,
+  });
+  expect(app.windowIds()).toContain("main");
+  expect(app.texts()).toContain("Folders");
+  expect(app.texts()).toContain("Grid");
+  expect(app.texts()).toContain("Edit");
+});
