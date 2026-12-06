@@ -8,6 +8,7 @@ use nx_render::{Image, OutputSize, render_nxa};
 
 const MID_GRAY: u8 = 118;
 const SIDECAR_STARS: i64 = 4;
+const TASK_PROGRESS: u8 = 40;
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 /// One rendered pixel for the workstation home.
@@ -104,9 +105,38 @@ impl ManualAlbum {
     }
 }
 
+/// The progress of one queued library task.
+#[class]
+pub struct TaskProgress;
+
+#[class]
+impl TaskProgress {
+    /// The home's task progress.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Enqueues a task, sets its progress, and returns that progress as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut library = Library::new();
+        let id = library.enqueue_task("export");
+        library
+            .set_task_progress(id, TASK_PROGRESS)
+            .map_err(|err| err.to_string())?;
+        let progress = library
+            .tasks()
+            .find(|task| task.id == id)
+            .expect("enqueued task")
+            .progress
+            .value();
+        Ok(progress.to_string())
+    }
+}
+
 #[native_module("workstation-render")]
 fn native(registry: &mut Registry) {
     registry.class::<ExposurePreview>();
     registry.class::<ScannedRating>();
     registry.class::<ManualAlbum>();
+    registry.class::<TaskProgress>();
 }
