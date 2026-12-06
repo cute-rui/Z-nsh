@@ -47,4 +47,5 @@ test("shows folders, grid, and edit", async () => {
   expect(app.texts()).toContain("cap 24");
   expect(app.texts()).toContain("recording");
   expect(app.texts()).toContain("running");
+  expect(app.texts()).toContain("frames 1");
 });
