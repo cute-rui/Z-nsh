@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 test("shows folders, grid, and edit", async () => {
   const app = await open("./App.tsx", {
-    height: 800,
+    height: 960,
     platform: "linux",
     width: 1200,
   });
@@ -51,4 +51,5 @@ test("shows folders, grid, and edit", async () => {
   expect(app.texts()).toContain("frames 2");
   expect(app.texts()).toContain("frames 3");
   expect(app.texts()).toContain("frames 4");
+  expect(app.texts()).toContain("frames 5");
 });
