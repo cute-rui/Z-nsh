@@ -1188,6 +1188,32 @@ fn failing_a_task_stores_the_error_code() {
 }
 
 #[test]
+fn a_failed_task_rejects_a_later_progress_update() {
+    let mut library = Library::new();
+    let failed = library.enqueue_task("export");
+    library.set_task_progress(failed, 20).unwrap();
+    library.fail_task(failed, "DISK").unwrap();
+
+    let error = library.set_task_progress(failed, 80).unwrap_err();
+    assert!(matches!(error, LibraryError::Failed));
+    let task = stored_task(&library, failed);
+    assert_eq!(task.progress.value(), 20);
+    assert_eq!(
+        task.state,
+        TaskState::Failed {
+            error_code: "DISK".to_owned(),
+        }
+    );
+
+    let live = library.enqueue_task("copy");
+    library.set_task_progress(live, 20).unwrap();
+    library.set_task_progress(live, 80).unwrap();
+    let task = stored_task(&library, live);
+    assert_eq!(task.progress.value(), 80);
+    assert_eq!(task.state, TaskState::Queued);
+}
+
+#[test]
 fn updating_an_unknown_task_leaves_the_stored_row() {
     let mut library = Library::new();
     let id = library.enqueue_task("export");
