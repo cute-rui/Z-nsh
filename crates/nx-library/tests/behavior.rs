@@ -1176,10 +1176,12 @@ fn enqueue_returns_a_different_id_each_time() {
     assert_eq!(export.kind, "export");
     assert_eq!(export.state, TaskState::Queued);
     assert_eq!(export.progress.value(), 0);
+    assert_eq!(export.retries, 0);
     let copy = stored_task(&library, second);
     assert_eq!(copy.kind, "copy");
     assert_eq!(copy.state, TaskState::Queued);
     assert_eq!(copy.progress.value(), 0);
+    assert_eq!(copy.retries, 0);
     assert_eq!(library.tasks().count(), 2);
 }
 
@@ -1274,11 +1276,44 @@ fn a_failed_task_keeps_its_bytes_and_rejects_later_updates() {
 }
 
 #[test]
+fn a_failed_task_keeps_its_retries_and_rejects_a_later_write() {
+    let mut library = Library::new();
+    let id = library.enqueue_task("upload");
+    assert_eq!(stored_task(&library, id).retries, 0);
+    library.set_task_retries(id, 1).unwrap();
+    assert_eq!(stored_task(&library, id).retries, 1);
+    library.set_task_retries(id, 2).unwrap();
+    assert_eq!(stored_task(&library, id).retries, 2);
+    library.set_task_bytes(id, 4096).unwrap();
+    library.set_task_progress(id, 30).unwrap();
+    library.fail_task(id, "NETWORK").unwrap();
+    let failed = TaskState::Failed {
+        error_code: "NETWORK".to_owned(),
+    };
+    let task = stored_task(&library, id);
+    assert_eq!(task.retries, 2);
+    assert_eq!(task.bytes, 4096);
+    assert_eq!(task.progress.value(), 30);
+    assert_eq!(task.state, failed);
+
+    let retries_error = library.set_task_retries(id, 3).unwrap_err();
+    assert!(matches!(retries_error, LibraryError::Failed));
+    let progress_error = library.set_task_progress(id, 90).unwrap_err();
+    assert!(matches!(progress_error, LibraryError::Failed));
+    let task = stored_task(&library, id);
+    assert_eq!(task.retries, 2);
+    assert_eq!(task.bytes, 4096);
+    assert_eq!(task.progress.value(), 30);
+    assert_eq!(task.state, failed);
+}
+
+#[test]
 fn updating_an_unknown_task_leaves_the_stored_row() {
     let mut library = Library::new();
     let id = library.enqueue_task("export");
     library.set_task_progress(id, 10).unwrap();
     library.set_task_bytes(id, 2048).unwrap();
+    library.set_task_retries(id, 2).unwrap();
     let mut other = Library::new();
     other.enqueue_task("other");
     let unknown = other.enqueue_task("later");
@@ -1286,10 +1321,13 @@ fn updating_an_unknown_task_leaves_the_stored_row() {
     assert!(matches!(progress_error, LibraryError::MissingTask));
     let bytes_error = library.set_task_bytes(unknown, 4096).unwrap_err();
     assert!(matches!(bytes_error, LibraryError::MissingTask));
+    let retries_error = library.set_task_retries(unknown, 4).unwrap_err();
+    assert!(matches!(retries_error, LibraryError::MissingTask));
     let fail_error = library.fail_task(unknown, "NETWORK").unwrap_err();
     assert!(matches!(fail_error, LibraryError::MissingTask));
     let task = stored_task(&library, id);
     assert_eq!(task.bytes, 2048);
+    assert_eq!(task.retries, 2);
     assert_eq!(task.progress.value(), 10);
     assert_eq!(task.state, TaskState::Queued);
     assert_eq!(library.tasks().count(), 1);

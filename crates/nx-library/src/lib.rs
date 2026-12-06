@@ -112,6 +112,7 @@ pub struct Task {
     pub state: TaskState,
     pub progress: TaskProgress,
     pub bytes: u64,
+    pub retries: u32,
 }
 
 struct ObservedFolder {
@@ -319,6 +320,7 @@ impl Library {
             state: TaskState::Queued,
             progress: TaskProgress(0),
             bytes: 0,
+            retries: 0,
         });
         id
     }
@@ -344,6 +346,19 @@ impl Library {
             TaskState::Failed { .. } => Err(LibraryError::Failed),
             TaskState::Queued => {
                 task.bytes = bytes;
+                Ok(())
+            }
+        }
+    }
+
+    pub fn set_task_retries(&mut self, id: TaskId, retries: u32) -> Result<(), LibraryError> {
+        let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) else {
+            return Err(LibraryError::MissingTask);
+        };
+        match task.state {
+            TaskState::Failed { .. } => Err(LibraryError::Failed),
+            TaskState::Queued => {
+                task.retries = retries;
                 Ok(())
             }
         }
