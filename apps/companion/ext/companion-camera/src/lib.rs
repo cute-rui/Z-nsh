@@ -216,6 +216,16 @@ impl MockCamera {
         })
     }
 
+    pub fn self_timer(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_ref() else {
+            return Err("no camera is paired".to_owned());
+        };
+        Ok(match open.objects.self_timer() {
+            SelfTimer::Off => "off".to_owned(),
+            SelfTimer::Seconds(seconds) => format!("{seconds}s"),
+        })
+    }
+
     /// Sets the interval and returns the stored spacing.
     pub fn set_interval(&mut self) -> Result<String, String> {
         let Some(open) = self.open.as_mut() else {
