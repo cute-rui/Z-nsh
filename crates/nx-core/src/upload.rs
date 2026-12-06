@@ -39,6 +39,12 @@ impl UploadQueue {
         self.objects.len()
     }
 
+    pub fn queued_bytes(&self) -> u64 {
+        self.objects.values().fold(0u64, |total, stored| {
+            total.saturating_add(stored.body.len() as u64)
+        })
+    }
+
     pub fn put(&mut self, meta: &PutMeta, body: &[u8]) -> PutResult {
         let key = (meta.name.clone(), meta.sha256.clone());
         if let Some(result) = self.already_stored(&key) {
