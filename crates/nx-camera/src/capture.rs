@@ -73,8 +73,8 @@ pub enum CompensationError {
 impl fmt::Display for CompensationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
-            CompensationError::OutOfRange => "exposure compensation out of range",
-            CompensationError::NotThird => "exposure compensation is not a third stop",
+            CompensationError::OutOfRange => "compensation out of range",
+            CompensationError::NotThird => "compensation is not a third stop",
         };
         f.write_str(text)
     }
