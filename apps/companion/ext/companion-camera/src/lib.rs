@@ -25,6 +25,7 @@ const FOCUS_POINT_Y: u16 = 750;
 const ELAPSED_SECONDS: u64 = 12;
 const INTERVAL_SECONDS: u32 = 2;
 const FRAME_CAP: u32 = 24;
+const PRESET_NAME: &str = "day";
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xD9];
 
 struct OpenCamera {
@@ -265,6 +266,20 @@ impl MockCamera {
             IntervalRun::Running => "interval on".to_owned(),
             IntervalRun::Idle => String::new(),
         })
+    }
+
+    /// Saves the day preset, recalls it, and returns its readout.
+    pub fn save_and_recall_preset(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        open.objects
+            .save_preset(PRESET_NAME)
+            .map_err(|err| err.to_string())?;
+        open.objects
+            .recall_preset(PRESET_NAME)
+            .map_err(|err| err.to_string())?;
+        Ok(format!("preset {PRESET_NAME}"))
     }
 
     /// Sets flash compensation and returns the stored stops.
