@@ -359,6 +359,23 @@ pub fn grade_export(
     )
 }
 
+pub fn grade_thumbnail(
+    source: &Image,
+    exposure: Exposure,
+    size: OutputSize,
+    brightness: i32,
+    contrast: i32,
+    saturation: i32,
+    highlights: i32,
+    shadows: i32,
+    black: u8,
+    white: u8,
+) -> Vec<u8> {
+    grade_preview(
+        source, exposure, size, brightness, contrast, saturation, highlights, shadows, black, white,
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
     Red,
