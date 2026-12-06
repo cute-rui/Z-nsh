@@ -1,9 +1,9 @@
 use nx_contract::{ColorProfile, Exposure, Nxa};
 use nx_render::{
-    export, lift_shadows, log2_histogram, luminance_histogram, passes_precision_gate, preview,
-    pull_highlights, render, render_nxa, rgb_histogram, scale_contrast, scale_saturation,
-    shift_brightness, shift_channel, stretch_levels, thumbnail, Channel, ChromaMatrix, Image,
-    OutputSize, ProfileLut, ToneTable,
+    apply_brightness_contrast_saturation, export, lift_shadows, log2_histogram,
+    luminance_histogram, passes_precision_gate, preview, pull_highlights, render, render_nxa,
+    rgb_histogram, scale_contrast, scale_saturation, shift_brightness, shift_channel,
+    stretch_levels, thumbnail, Channel, ChromaMatrix, Image, OutputSize, ProfileLut, ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -307,6 +307,42 @@ fn gray_stays_itself_at_0_500_1000_and_2000() {
 #[test]
 fn negative_saturation_returns_no_pixel() {
     assert_eq!(scale_saturation([255, 0, 0], -1), None);
+}
+
+#[test]
+fn brightness_contrast_saturation_lifts_mid_gray_to_128() {
+    assert_eq!(
+        apply_brightness_contrast_saturation([118, 118, 118], 10, 1000, 1000),
+        Some([128, 128, 128])
+    );
+}
+
+#[test]
+fn brightness_contrast_saturation_turns_pure_red_into_53() {
+    assert_eq!(
+        apply_brightness_contrast_saturation([255, 0, 0], 0, 1000, 0),
+        Some([53, 53, 53])
+    );
+}
+
+#[test]
+fn brightness_then_contrast_then_saturation_reaches_152() {
+    assert_eq!(
+        apply_brightness_contrast_saturation([200, 118, 0], 10, 2000, 0),
+        Some([152, 152, 152])
+    );
+}
+
+#[test]
+fn negative_contrast_or_saturation_returns_no_pixel() {
+    assert_eq!(
+        apply_brightness_contrast_saturation([255, 0, 0], 10, -1, 1000),
+        None
+    );
+    assert_eq!(
+        apply_brightness_contrast_saturation([255, 0, 0], 10, 1000, -1),
+        None
+    );
 }
 
 #[test]
