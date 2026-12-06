@@ -10,6 +10,7 @@ test("pairs the mock and shows the put handle", async () => {
   expect(app.texts()).not.toContain("Handle(1)");
   expect(app.texts()).not.toContain("1/125");
   expect(app.texts()).not.toContain("2.8");
+  expect(app.texts()).not.toContain("Daylight");
 
   await app.press("text:Pair");
   await app.waitFor("text:mock");
@@ -19,6 +20,7 @@ test("pairs the mock and shows the put handle", async () => {
   expect(app.texts()).toContain("3200");
   expect(app.texts()).toContain("1/125");
   expect(app.texts()).toContain("2.8");
+  expect(app.texts()).toContain("Daylight");
   expect(app.texts()).not.toContain("No camera is paired.");
   expect(app.texts()).not.toContain("Handle(1)");
 
@@ -30,6 +32,7 @@ test("pairs the mock and shows the put handle", async () => {
   expect(app.texts()).toContain("3200");
   expect(app.texts()).toContain("1/125");
   expect(app.texts()).toContain("2.8");
+  expect(app.texts()).toContain("Daylight");
   expect(app.texts()).toContain("one.jpg");
   expect(app.texts()).toContain("two.jpg");
 });

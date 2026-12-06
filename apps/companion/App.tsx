@@ -15,6 +15,7 @@ function App() {
   const iso = signal("");
   const shutterSpeed = signal("");
   const aperture = signal("");
+  const whiteBalance = signal("");
   const press = () => {
     if (camera() === "") {
       camera.set(link.pair());
@@ -22,6 +23,7 @@ function App() {
       iso.set(link.setIso());
       shutterSpeed.set(link.setShutterSpeed());
       aperture.set(link.setAperture());
+      whiteBalance.set(link.setWhiteBalance());
       frames.set(link.burst());
       return;
     }
@@ -58,6 +60,9 @@ function App() {
             )}
             {aperture() === "" ? null : (
               <Text class="text-base text-foreground">{aperture()}</Text>
+            )}
+            {whiteBalance() === "" ? null : (
+              <Text class="text-base text-foreground">{whiteBalance()}</Text>
             )}
             {frames() === "" ? null : <Text class="text-base text-foreground">{frames()}</Text>}
             {shot() === "" ? null : <Text class="text-base text-foreground">{shot()}</Text>}
