@@ -47,6 +47,7 @@ function App() {
       intervalFrames.set(link.startAndCountIntervalFrame());
       preset.set(link.saveAndRecallPreset());
       focusMode.set(link.focusMode());
+      whiteBalanceFineTune.set(link.whiteBalanceFineTune());
       focusPoint.set(link.focusPoint());
       selfTimer.set(link.selfTimer());
       interval.set(link.interval());
