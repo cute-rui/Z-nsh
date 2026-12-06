@@ -749,6 +749,13 @@ impl Objects {
             FrameCap::None | FrameCap::Frames(1..=10000) => cap,
             FrameCap::Frames(_) => return Err(FrameCapError::OutOfRange),
         };
+        if let IntervalTimer::Running(seconds) = self.interval {
+            if let FrameCap::Frames(frames) = self.frame_cap {
+                if self.interval_frames >= frames {
+                    self.interval = IntervalTimer::Idle(seconds);
+                }
+            }
+        }
         Ok(())
     }
 
