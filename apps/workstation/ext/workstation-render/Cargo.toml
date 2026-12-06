@@ -6,7 +6,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
 publish = false
-description = "Renders one mid-gray pixel at exposure +1, reads back a scanned sidecar rating, style id, caption, author, headline, rights, subject, protect flag, color label, capture time, gps point, crop, and adjust, lists a manual album, returns one failed task's progress, transferred bytes, retry count, elapsed milliseconds, error code, and log line, and returns the paired camera's stored shutter speed, aperture, white balance, focus mode, ISO, fine tune, focus point, exposure compensation, flash compensation, elapsed seconds, self-timer, interval, frame cap, recording state, interval run, interval frames, two interval frames, three interval frames, four interval frames, five interval frames, six interval frames, seven interval frames, and eight interval frames for the workstation home."
+description = "Renders one mid-gray pixel at exposure +1, reads back a scanned sidecar rating, style id, caption, author, headline, rights, subject, protect flag, color label, capture time, gps point, crop, and adjust, lists a manual album, returns one failed task's progress, transferred bytes, retry count, elapsed milliseconds, error code, and log line, and returns the paired camera's stored shutter speed, aperture, white balance, focus mode, ISO, fine tune, focus point, exposure compensation, flash compensation, elapsed seconds, self-timer, interval, frame cap, recording state, interval run, interval frames, two interval frames, three interval frames, four interval frames, five interval frames, six interval frames, seven interval frames, eight interval frames, and nine interval frames for the workstation home."
 keywords = ["nshm"]
 
 [dependencies]
