@@ -1168,6 +1168,28 @@ fn format_album_keeps_only_files_of_that_format() {
 }
 
 #[test]
+fn capture_time_album_keeps_files_at_or_after_the_second() {
+    let scratch = Scratch::new();
+    let later = scratch.path.join("later.jpg");
+    let earlier = scratch.path.join("earlier.jpg");
+    let plain = scratch.path.join("plain.jpg");
+    fs::write(&later, b"later").unwrap();
+    fs::write(&earlier, b"earlier").unwrap();
+    fs::write(&plain, b"plain").unwrap();
+    Library::set_capture_time(&later, 1_700_000_000).unwrap();
+    Library::set_capture_time(&earlier, 1_699_999_999).unwrap();
+
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.files().count(), 3);
+    library.add_album(
+        "recent",
+        AlbumRule::CaptureTimeAtLeast(CaptureTime::new(1_700_000_000)),
+    );
+    assert_eq!(album_file_names(&library, "recent"), ["later.jpg"]);
+}
+
+#[test]
 fn manual_album_lists_both_added_jpegs() {
     let scratch = Scratch::new();
     let one = scratch.path.join("one.jpg");

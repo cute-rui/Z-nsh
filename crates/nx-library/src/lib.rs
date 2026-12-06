@@ -26,6 +26,7 @@ pub enum AlbumRule {
     Label(Label),
     SubjectIncludes(String),
     Format(String),
+    CaptureTimeAtLeast(CaptureTime),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -715,6 +716,9 @@ fn matches_rule(file: &File, rule: &AlbumRule) -> bool {
             .iter()
             .any(|keyword| keyword.eq_ignore_ascii_case(word)),
         AlbumRule::Format(format) => file.format == *format,
+        AlbumRule::CaptureTimeAtLeast(min) => file
+            .capture_time
+            .is_some_and(|time| time.seconds() >= min.seconds()),
     }
 }
 
