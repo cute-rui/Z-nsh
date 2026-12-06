@@ -15,6 +15,7 @@ const STYLE_ID: &str = "standard";
 const CAPTION: &str = "Dawn";
 const AUTHOR: &str = "Ada";
 const HEADLINE: &str = "Harbor";
+const RIGHTS: &str = "CC-BY";
 const TASK_PROGRESS: u8 = 40;
 const TASK_BYTES: u64 = 4096;
 const TASK_RETRIES: u32 = 2;
@@ -52,7 +53,7 @@ impl ExposurePreview {
     }
 }
 
-/// The star rating, style id, caption, author, and headline read back from one scanned jpeg.
+/// The star rating, style id, caption, author, headline, and rights read back from one scanned jpeg.
 #[class]
 pub struct ScannedRating {
     rating: String,
@@ -60,11 +61,12 @@ pub struct ScannedRating {
     caption: String,
     author: String,
     headline: String,
+    rights: String,
 }
 
 #[class]
 impl ScannedRating {
-    /// Stores a rating, a style id, a caption, an author, and a headline, scans the jpeg, and keeps all five.
+    /// Stores a rating, a style id, a caption, an author, a headline, and rights, scans the jpeg, and keeps all six.
     pub fn new() -> Result<Self, String> {
         let dir = env::temp_dir().join("workstation-scanned-rating");
         fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
@@ -75,6 +77,7 @@ impl ScannedRating {
         Library::set_caption(&jpeg, CAPTION).map_err(|err| err.to_string())?;
         Library::set_author(&jpeg, AUTHOR).map_err(|err| err.to_string())?;
         Library::set_headline(&jpeg, HEADLINE).map_err(|err| err.to_string())?;
+        Library::set_rights(&jpeg, RIGHTS).map_err(|err| err.to_string())?;
         let mut library = Library::new();
         library.scan(&dir).map_err(|err| err.to_string())?;
         let file = library.files().find(|file| file.name == "photo.jpg");
@@ -93,12 +96,16 @@ impl ScannedRating {
         let headline = file
             .and_then(|file| file.headline.clone())
             .ok_or_else(|| "scan returned no headline".to_owned())?;
+        let rights = file
+            .and_then(|file| file.rights.clone())
+            .ok_or_else(|| "scan returned no rights".to_owned())?;
         Ok(Self {
             rating: rating.value().to_string(),
             style_id,
             caption,
             author,
             headline,
+            rights,
         })
     }
 
@@ -125,6 +132,11 @@ impl ScannedRating {
     /// Returns the stored headline as text.
     pub fn headline(&self) -> String {
         self.headline.clone()
+    }
+
+    /// Returns the stored rights as text.
+    pub fn rights(&self) -> String {
+        self.rights.clone()
     }
 }
 
