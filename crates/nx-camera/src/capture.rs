@@ -95,6 +95,14 @@ impl Objects {
         })
     }
 
+    pub fn burst(&mut self, session: &PtpSession) -> Result<[Shot; 3], CaptureError> {
+        Ok([
+            self.shutter(session)?,
+            self.shutter(session)?,
+            self.shutter(session)?,
+        ])
+    }
+
     pub fn download(
         &self,
         id: ObjectId,
