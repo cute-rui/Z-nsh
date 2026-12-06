@@ -6,7 +6,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
 publish = false
-description = "Renders one mid-gray pixel at exposure +1, reads back a scanned sidecar rating, lists a manual album, returns one task's progress, returns one failed task's error code, and returns the paired camera's stored shutter speed and aperture for the workstation home."
+description = "Renders one mid-gray pixel at exposure +1, reads back a scanned sidecar rating, lists a manual album, returns one task's progress, returns one failed task's error code, and returns the paired camera's stored shutter speed, aperture, and white balance for the workstation home."
 keywords = ["nshm"]
 
 [dependencies]
