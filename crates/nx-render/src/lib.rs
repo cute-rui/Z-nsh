@@ -40,6 +40,26 @@ impl ChromaMatrix {
     }
 }
 
+#[derive(Debug)]
+struct ChromaTable {
+    matrices: Vec<ChromaMatrix>,
+}
+
+impl ChromaTable {
+    fn new(matrices: Vec<ChromaMatrix>) -> Option<Self> {
+        if matrices.is_empty() {
+            return None;
+        }
+        Some(Self { matrices })
+    }
+
+    fn mix(&self, rgb: [u8; 3]) -> [u8; 3] {
+        let p = (u16::from(rgb[0]) + u16::from(rgb[1]) + u16::from(rgb[2])) / 3;
+        let bin = usize::from(p) * self.matrices.len() / 256;
+        self.matrices[bin].mix(rgb)
+    }
+}
+
 /// Monotonic output codes, one per brightness bin.
 ///
 /// Encoded channel `c` reads bin `c * len / 256`.
@@ -68,7 +88,7 @@ pub struct Image {
     width: u32,
     height: u32,
     rgb: Vec<u8>,
-    chroma: Option<ChromaMatrix>,
+    chroma: Option<ChromaTable>,
     tone: Option<ToneTable>,
 }
 
@@ -90,7 +110,7 @@ impl Image {
     }
 
     pub fn with_chroma(mut self, chroma: ChromaMatrix) -> Self {
-        self.chroma = Some(chroma);
+        self.chroma = ChromaTable::new(vec![chroma]);
         self
     }
 
@@ -99,7 +119,8 @@ impl Image {
         self
     }
 
-    /// Returns `None` when a sample rounds outside 0..=255, or the codes are empty or decrease.
+    /// Returns `None` when a sample rounds outside 0..=255, the codes are empty or decrease,
+    /// the matrix is empty, or a coefficient is not finite.
     pub fn with_profile(self, profile: &ColorProfile) -> Option<Self> {
         let mut codes = Vec::with_capacity(profile.tone.len());
         for sample in &profile.tone {
@@ -109,7 +130,14 @@ impl Image {
             }
             codes.push(rounded as u8);
         }
-        Some(self.with_tone(ToneTable::new(codes)?))
+        let mut matrices = Vec::with_capacity(profile.matrix.len());
+        for row in &profile.matrix {
+            matrices.push(ChromaMatrix::new(row[0], row[1], row[2], row[3])?);
+        }
+        let chroma = ChromaTable::new(matrices)?;
+        let mut image = self.with_tone(ToneTable::new(codes)?);
+        image.chroma = Some(chroma);
+        Some(image)
     }
 }
 
@@ -144,8 +172,8 @@ pub fn render(source: &Image, exposure: Exposure, size: OutputSize) -> Vec<u8> {
                 source.rgb[src_i + 1],
                 source.rgb[src_i + 2],
             ];
-            let sample = match source.chroma {
-                Some(matrix) => matrix.mix(sample),
+            let sample = match &source.chroma {
+                Some(chroma) => chroma.mix(sample),
                 None => sample,
             };
             for channel in 0..3 {

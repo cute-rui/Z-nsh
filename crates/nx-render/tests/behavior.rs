@@ -138,6 +138,132 @@ fn profile_tone_maps_exposed_mid_gray() {
     assert_eq!(rendered, render_nxa(&image, &nxa, size));
 }
 
+fn profile_with_matrix(row: impl Fn(usize) -> [f64; 4]) -> ColorProfile {
+    let tone = (0..256)
+        .map(|code| code.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let matrix = (0..256)
+        .map(|bin| {
+            let [m11, m12, m21, m22] = row(bin);
+            format!("[{m11},{m12},{m21},{m22}]")
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let json = format!(
+        r#"{{"id":"grade","schema":1,"bins":256,"tone":[{tone}],"matrix":[{matrix}],"lut3d":{{"size":65,"encoding":"srgb16","data":"AA"}}}}"#
+    );
+    ColorProfile::from_json(&json).unwrap()
+}
+
+#[test]
+fn profile_identity_matrix_keeps_exposed_mid_gray() {
+    let profile = profile_with_matrix(|_| [1.0, 0.0, 0.0, 1.0]);
+    let image = Image::new(1, 1, vec![118, 118, 118])
+        .unwrap()
+        .with_profile(&profile)
+        .unwrap();
+    let bytes = preview(&image, Exposure::new(1.0).unwrap(), frame(1, 1));
+    assert_eq!(bytes, [162, 162, 162]);
+}
+
+#[test]
+fn profile_identity_matrix_keeps_a_saturated_pixel() {
+    let profile = profile_with_matrix(|_| [1.0, 0.0, 0.0, 1.0]);
+    let source = [100_u8, 0, 200];
+    let image = Image::new(1, 1, source.to_vec())
+        .unwrap()
+        .with_profile(&profile)
+        .unwrap();
+    let bytes = preview(&image, Exposure::new(0.0).unwrap(), frame(1, 1));
+    assert_eq!(bytes, source);
+}
+
+#[test]
+fn profile_chroma_matrix_keeps_a_gray_pixel() {
+    let profile = profile_with_matrix(|_| [0.5, 0.0, 0.0, 0.5]);
+    let image = Image::new(1, 1, vec![118, 118, 118])
+        .unwrap()
+        .with_profile(&profile)
+        .unwrap();
+    let bytes = preview(&image, Exposure::new(0.0).unwrap(), frame(1, 1));
+    assert_eq!(bytes, [118, 118, 118]);
+}
+
+#[test]
+fn profile_half_chroma_pulls_a_saturated_pixel_toward_gray() {
+    let profile = profile_with_matrix(|_| [0.5, 0.0, 0.0, 0.5]);
+    let source = [100_u8, 0, 200];
+    let image = Image::new(1, 1, source.to_vec())
+        .unwrap()
+        .with_profile(&profile)
+        .unwrap();
+    let exposure = Exposure::new(0.0).unwrap();
+    let size = frame(1, 1);
+    let rendered = render(&image, exposure, size);
+    let mean = (u16::from(source[0]) + u16::from(source[1]) + u16::from(source[2])) / 3;
+    let halfway = |channel: u8| ((u16::from(channel) + mean) / 2) as u8;
+    assert_eq!(
+        rendered,
+        [halfway(source[0]), halfway(source[1]), halfway(source[2])]
+    );
+    assert_eq!(rendered, preview(&image, exposure, size));
+    assert_eq!(rendered, export(&image, exposure, size));
+    assert_eq!(rendered, thumbnail(&image, exposure, size));
+    let nxa = Nxa::from_json(r#"{"schema":1,"name":"grade","adjust":{"exposure":0}}"#).unwrap();
+    assert_eq!(rendered, render_nxa(&image, &nxa, size));
+}
+
+#[test]
+fn profile_chroma_uses_the_matrix_at_the_pixel_mean() {
+    let profile = profile_with_matrix(|bin| {
+        if bin == 100 {
+            [0.5, 0.0, 0.0, 0.5]
+        } else {
+            [1.0, 0.0, 0.0, 1.0]
+        }
+    });
+    let source = [100_u8, 0, 200];
+    let image = Image::new(1, 1, source.to_vec())
+        .unwrap()
+        .with_profile(&profile)
+        .unwrap();
+    let exposure = Exposure::new(0.0).unwrap();
+    let size = frame(1, 1);
+    let rendered = preview(&image, exposure, size);
+    let mean = (u16::from(source[0]) + u16::from(source[1]) + u16::from(source[2])) / 3;
+    let halfway = |channel: u8| ((u16::from(channel) + mean) / 2) as u8;
+    assert_eq!(
+        rendered,
+        [halfway(source[0]), halfway(source[1]), halfway(source[2])]
+    );
+
+    let bright = [200_u8, 100, 255];
+    let bright_image = Image::new(1, 1, bright.to_vec())
+        .unwrap()
+        .with_profile(&profile)
+        .unwrap();
+    assert_eq!(preview(&bright_image, exposure, size), bright);
+}
+
+#[test]
+fn profile_with_an_empty_matrix_is_refused() {
+    let mut profile = ColorProfile::from_json(
+        r#"{
+      "id": "plain",
+      "schema": 1,
+      "bins": 1,
+      "tone": [118],
+      "matrix": [[1, 0, 0, 1]],
+      "lut3d": { "size": 65, "encoding": "srgb16", "data": "AA" }
+    }"#,
+    )
+    .unwrap();
+    profile.matrix.clear();
+    let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
+    assert!(image.with_profile(&profile).is_none());
+}
+
 #[test]
 fn profile_tone_rejects_a_sample_past_255() {
     let profile = ColorProfile::from_json(
