@@ -1270,6 +1270,25 @@ fn author_album_keeps_only_the_exact_name() {
 }
 
 #[test]
+fn protected_album_keeps_only_the_protected_file() {
+    let scratch = Scratch::new();
+    let protected = scratch.path.join("protected.jpg");
+    let cleared = scratch.path.join("cleared.jpg");
+    let plain = scratch.path.join("plain.jpg");
+    fs::write(&protected, b"protected").unwrap();
+    fs::write(&cleared, b"cleared").unwrap();
+    fs::write(&plain, b"plain").unwrap();
+    Library::set_protect(&protected, true).unwrap();
+    Library::set_protect(&cleared, false).unwrap();
+
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    assert_eq!(library.files().count(), 3);
+    library.add_album("locked", AlbumRule::Protected);
+    assert_eq!(album_file_names(&library, "locked"), ["protected.jpg"]);
+}
+
+#[test]
 fn manual_album_lists_both_added_jpegs() {
     let scratch = Scratch::new();
     let one = scratch.path.join("one.jpg");
