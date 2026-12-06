@@ -344,6 +344,23 @@ pub fn scale_contrast(rgb: [u8; 3], thousandths: i32) -> Option<[u8; 3]> {
     }))
 }
 
+/// Scales each channel's distance from Rec. 709 luminance by `thousandths` / 1000, clamping to 0..=255.
+///
+/// Luminance is `(54 * r + 183 * g + 19 * b) / 256`, truncating.
+/// Returns `None` when `thousandths` is negative.
+pub fn scale_saturation(rgb: [u8; 3], thousandths: i32) -> Option<[u8; 3]> {
+    if thousandths < 0 {
+        return None;
+    }
+    let luma =
+        i64::from(u16::from(rgb[0]) * 54 + u16::from(rgb[1]) * 183 + u16::from(rgb[2]) * 19) / 256;
+    Some(rgb.map(|channel| {
+        let delta = i64::from(channel) - luma;
+        let scaled = luma + delta * i64::from(thousandths) / 1000;
+        scaled.clamp(0, 255) as u8
+    }))
+}
+
 /// 256-bin Rec. 709 luminance of row-major 8-bit sRGB.
 ///
 /// Pixel `(r, g, b)` increments bin `(54 * r + 183 * g + 19 * b) / 256`.
