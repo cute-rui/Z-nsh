@@ -3,8 +3,8 @@ use std::fs;
 
 use nsh_core::prelude::*;
 use nx_camera::{
-    Aperture, CameraId, Iso, Objects, Pairing, PtpSession, Radio, SessionConfig, ShutterSpeed,
-    WhiteBalance, handoff,
+    Aperture, CameraId, FocusMode, Iso, Objects, Pairing, PtpSession, Radio, SessionConfig,
+    ShutterSpeed, WhiteBalance, handoff,
 };
 use nx_contract::{NetworkConfig, PASSPHRASE_OCTETS, SSID_OCTETS};
 use nx_core::UploadQueue;
@@ -125,6 +125,21 @@ impl MockCamera {
             WhiteBalance::Tungsten => "Tungsten".to_owned(),
             WhiteBalance::Fluorescent => "Fluorescent".to_owned(),
             WhiteBalance::Custom(kelvin) => kelvin.to_string(),
+        })
+    }
+
+    /// Sets the focus mode and returns the stored mode.
+    pub fn set_focus_mode(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        open.objects
+            .set_focus_mode("MF")
+            .map_err(|err| err.to_string())?;
+        Ok(match open.objects.focus_mode() {
+            FocusMode::AfS => "AF-S".to_owned(),
+            FocusMode::AfC => "AF-C".to_owned(),
+            FocusMode::Mf => "MF".to_owned(),
         })
     }
 

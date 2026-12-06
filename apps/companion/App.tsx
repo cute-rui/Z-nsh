@@ -16,6 +16,7 @@ function App() {
   const shutterSpeed = signal("");
   const aperture = signal("");
   const whiteBalance = signal("");
+  const focusMode = signal("");
   const press = () => {
     if (camera() === "") {
       camera.set(link.pair());
@@ -24,6 +25,7 @@ function App() {
       shutterSpeed.set(link.setShutterSpeed());
       aperture.set(link.setAperture());
       whiteBalance.set(link.setWhiteBalance());
+      focusMode.set(link.setFocusMode());
       frames.set(link.burst());
       return;
     }
@@ -63,6 +65,9 @@ function App() {
             )}
             {whiteBalance() === "" ? null : (
               <Text class="text-base text-foreground">{whiteBalance()}</Text>
+            )}
+            {focusMode() === "" ? null : (
+              <Text class="text-base text-foreground">{focusMode()}</Text>
             )}
             {frames() === "" ? null : <Text class="text-base text-foreground">{frames()}</Text>}
             {shot() === "" ? null : <Text class="text-base text-foreground">{shot()}</Text>}
