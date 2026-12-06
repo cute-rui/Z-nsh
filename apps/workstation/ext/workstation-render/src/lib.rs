@@ -11,6 +11,7 @@ use nx_render::{Image, OutputSize, render_nxa};
 
 const MID_GRAY: u8 = 118;
 const SIDECAR_STARS: i64 = 4;
+const STYLE_ID: &str = "standard";
 const TASK_PROGRESS: u8 = 40;
 const TASK_ERROR: &str = "NETWORK";
 const APERTURE_TENTHS: u16 = 28;
@@ -45,32 +46,46 @@ impl ExposurePreview {
     }
 }
 
-/// The star rating read back from a scanned jpeg sidecar.
+/// The star rating and style id read back from one scanned jpeg.
 #[class]
-pub struct ScannedRating;
+pub struct ScannedRating {
+    rating: String,
+    style_id: String,
+}
 
 #[class]
 impl ScannedRating {
-    /// The home's scanned rating.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// Returns the scanned rating as text.
-    pub fn text(&self) -> Result<String, String> {
+    /// Stores a rating and a style id, scans the jpeg, and keeps both.
+    pub fn new() -> Result<Self, String> {
         let dir = env::temp_dir().join("workstation-scanned-rating");
         fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
         let jpeg = dir.join("photo.jpg");
         fs::write(&jpeg, JPEG).map_err(|err| err.to_string())?;
         Library::set_rating(&jpeg, SIDECAR_STARS).map_err(|err| err.to_string())?;
+        Library::set_style(&jpeg, STYLE_ID).map_err(|err| err.to_string())?;
         let mut library = Library::new();
         library.scan(&dir).map_err(|err| err.to_string())?;
-        let rating = library
-            .files()
-            .find(|file| file.name == "photo.jpg")
+        let file = library.files().find(|file| file.name == "photo.jpg");
+        let rating = file
             .and_then(|file| file.rating)
             .ok_or_else(|| "scan returned no rating".to_owned())?;
-        Ok(rating.value().to_string())
+        let style_id = file
+            .and_then(|file| file.style_id.clone())
+            .ok_or_else(|| "scan returned no style id".to_owned())?;
+        Ok(Self {
+            rating: rating.value().to_string(),
+            style_id,
+        })
+    }
+
+    /// Returns the scanned rating as text.
+    pub fn text(&self) -> String {
+        self.rating.clone()
+    }
+
+    /// Returns the stored style id as text.
+    pub fn style_id(&self) -> String {
+        self.style_id.clone()
     }
 }
 

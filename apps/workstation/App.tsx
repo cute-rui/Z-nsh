@@ -7,7 +7,9 @@ const shutterSpeed = new StoredShutter().text();
 const aperture = new StoredAperture().text();
 const whiteBalance = new StoredWhiteBalance().text();
 const focusMode = new StoredFocusMode().text();
-const rating = new ScannedRating().text();
+const scanned = new ScannedRating();
+const rating = scanned.text();
+const styleId = scanned.styleId();
 const albumNames = new ManualAlbum().text();
 const taskProgress = new TaskProgress().text();
 const taskError = new TaskError().text();
@@ -34,6 +36,7 @@ function App() {
           <Text class="text-sm text-foreground">{whiteBalance}</Text>
           <Text class="text-sm text-foreground">{focusMode}</Text>
           <Text class="text-sm text-foreground">{rating}</Text>
+          <Text class="text-sm text-foreground">{styleId}</Text>
           <Text class="text-sm text-foreground">{taskProgress}</Text>
           <Text class="text-sm text-foreground">{taskError}</Text>
         </View>
