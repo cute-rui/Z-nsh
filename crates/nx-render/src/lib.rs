@@ -340,6 +340,13 @@ pub fn rgb_histogram(rgb: &[u8]) -> ([u32; 256], [u32; 256], [u32; 256]) {
     (red, green, blue)
 }
 
+/// `floor(log2(count + 1))` for each of 256 linear histogram counts.
+///
+/// Count 0 stays 0, count 1 stays 1, and count 3 becomes 2.
+pub fn log2_histogram(counts: [u32; 256]) -> [u32; 256] {
+    counts.map(|count| (u64::from(count) + 1).ilog2())
+}
+
 pub fn passes_precision_gate(rmse: f64, psnr_db: f64) -> bool {
     const MAX_RMSE_OF_FULL_SCALE: f64 = 0.015;
     const MIN_PSNR_DB: f64 = 37.0;
