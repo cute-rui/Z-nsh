@@ -609,3 +609,44 @@ fn a_queued_body_counts_against_the_reserve() {
     assert_eq!(queue.body(accepted.handle), Some(next_body.as_slice()));
     assert!(queue.attempts().is_empty());
 }
+
+#[test]
+fn a_duplicate_upload_keeps_the_first_body() {
+    let mut queue = UploadQueue::default();
+    let meta = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 600,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let first_body = vec![b'a'; 600];
+    let stored = queue.put(&meta, &first_body);
+    assert!(stored.wrote);
+    assert_eq!(queue.queued_bytes(), 600);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+
+    let second_body = vec![b'b'; 900];
+    let again = queue.put(&meta, &second_body);
+    assert!(!again.wrote);
+    assert_eq!(again.handle, stored.handle);
+    assert_eq!(queue.queued_bytes(), 600);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+
+    queue.pause();
+    assert!(queue
+        .put_leaving_reserve(&meta, &second_body, 1000, 200)
+        .is_none());
+    assert_eq!(queue.queued_bytes(), 600);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+
+    queue.resume();
+    let resumed = queue
+        .put_leaving_reserve(&meta, &second_body, 1000, 200)
+        .expect("stored");
+    assert!(!resumed.wrote);
+    assert_eq!(resumed.handle, stored.handle);
+    assert_eq!(queue.queued_bytes(), 600);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+    assert!(queue.attempts().is_empty());
+}
