@@ -51,6 +51,7 @@ function App() {
       shutterSpeed.set(link.shutterSpeed());
       iso.set(link.iso());
       elapsedSeconds.set(link.elapsedSeconds());
+      compensation.set(link.compensation());
       whiteBalance.set(link.whiteBalance());
       whiteBalanceFineTune.set(link.whiteBalanceFineTune());
       focusPoint.set(link.focusPoint());

@@ -102,6 +102,13 @@ impl MockCamera {
         Ok(format!("{:+}", open.objects.compensation()))
     }
 
+    pub fn compensation(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_ref() else {
+            return Err("no camera is paired".to_owned());
+        };
+        Ok(format!("{:+}", open.objects.compensation()))
+    }
+
     /// Sets ISO and returns the stored value.
     pub fn set_iso(&mut self) -> Result<String, String> {
         let Some(open) = self.open.as_mut() else {
