@@ -1,4 +1,4 @@
-import { ExposurePreview, FailedTask, ManualAlbum, ScannedRating, StoredAperture, StoredElapsed, StoredExposure, StoredFineTune, StoredFlash, StoredFocusMode, StoredFocusPoint, StoredFrameCap, StoredInterval, StoredIntervalEightFrames, StoredIntervalFiveFrames, StoredIntervalFourFrames, StoredIntervalFrames, StoredIntervalNineFrames, StoredIntervalRun, StoredIntervalSevenFrames, StoredIntervalSixFrames, StoredIntervalTenFrames, StoredIntervalThreeFrames, StoredIntervalTwoFrames, StoredIso, StoredRecording, StoredSelfTimer, StoredShutter, StoredWhiteBalance } from "workstation-render";
+import { ExposurePreview, FailedTask, ManualAlbum, ScannedRating, StoredAperture, StoredElapsed, StoredExposure, StoredFineTune, StoredFlash, StoredFocusMode, StoredFocusPoint, StoredFrameCap, StoredInterval, StoredIntervalEightFrames, StoredIntervalElevenFrames, StoredIntervalFiveFrames, StoredIntervalFourFrames, StoredIntervalFrames, StoredIntervalNineFrames, StoredIntervalRun, StoredIntervalSevenFrames, StoredIntervalSixFrames, StoredIntervalTenFrames, StoredIntervalThreeFrames, StoredIntervalTwoFrames, StoredIso, StoredRecording, StoredSelfTimer, StoredShutter, StoredWhiteBalance } from "workstation-render";
 import { Text, View, mount } from "nsh";
 import { Window } from "nsh/desktop";
 
@@ -28,6 +28,7 @@ const intervalSevenFrames = new StoredIntervalSevenFrames().text();
 const intervalEightFrames = new StoredIntervalEightFrames().text();
 const intervalNineFrames = new StoredIntervalNineFrames().text();
 const intervalTenFrames = new StoredIntervalTenFrames().text();
+const intervalElevenFrames = new StoredIntervalElevenFrames().text();
 const scanned = new ScannedRating();
 const rating = scanned.text();
 const styleId = scanned.styleId();
@@ -93,6 +94,7 @@ function App() {
           <Text class="text-sm text-foreground">{intervalEightFrames}</Text>
           <Text class="text-sm text-foreground">{intervalNineFrames}</Text>
           <Text class="text-sm text-foreground">{intervalTenFrames}</Text>
+          <Text class="text-sm text-foreground">{intervalElevenFrames}</Text>
           <Text class="text-sm text-foreground">{rating}</Text>
           <Text class="text-sm text-foreground">{styleId}</Text>
           <Text class="text-sm text-foreground">{caption}</Text>

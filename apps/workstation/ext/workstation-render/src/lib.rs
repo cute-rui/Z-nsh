@@ -1094,6 +1094,61 @@ impl StoredIntervalTenFrames {
     }
 }
 
+/// The interval eleven frames stored on the paired camera.
+#[class]
+pub struct StoredIntervalElevenFrames;
+
+#[class]
+impl StoredIntervalElevenFrames {
+    /// The home's interval eleven frames.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Pairs the camera, stores 2 seconds, starts the interval, counts eleven frames, and returns that stored interval eleven frames as text.
+    pub fn text(&self) -> Result<String, String> {
+        let mut objects = open_objects()?;
+        objects
+            .set_interval(Interval::Seconds(INTERVAL_SECONDS))
+            .map_err(|err| err.to_string())?;
+        objects.start_interval().map_err(|err| err.to_string())?;
+        objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        objects
+            .count_interval_frame()
+            .map_err(|err| err.to_string())?;
+        Ok(format!("frames {}", objects.interval_frames()))
+    }
+}
+
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -1142,4 +1197,5 @@ fn native(registry: &mut Registry) {
     registry.class::<StoredIntervalEightFrames>();
     registry.class::<StoredIntervalNineFrames>();
     registry.class::<StoredIntervalTenFrames>();
+    registry.class::<StoredIntervalElevenFrames>();
 }
