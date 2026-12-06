@@ -1,7 +1,7 @@
 use nx_contract::{ColorProfile, Exposure, Nxa};
 use nx_render::{
     export, passes_precision_gate, preview, render, render_nxa, thumbnail, ChromaMatrix, Image,
-    OutputSize, ToneTable,
+    OutputSize, ProfileLut, ToneTable,
 };
 
 fn frame(width: u32, height: u32) -> OutputSize {
@@ -279,6 +279,134 @@ fn profile_tone_rejects_a_sample_past_255() {
     .unwrap();
     let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
     assert!(image.with_profile(&profile).is_none());
+}
+
+fn srgb16_node(index: u32) -> u16 {
+    ((index * 65535 + 32) / 64) as u16
+}
+
+fn srgb16_code(channel: u8) -> u16 {
+    u16::from(channel) * 257
+}
+
+fn identity_lattice() -> Vec<[u16; 3]> {
+    let mut samples = Vec::with_capacity(65 * 65 * 65);
+    for r in 0..65u32 {
+        let red = srgb16_node(r);
+        for g in 0..65u32 {
+            let green = srgb16_node(g);
+            for b in 0..65u32 {
+                samples.push([red, green, srgb16_node(b)]);
+            }
+        }
+    }
+    samples
+}
+
+fn constant_lattice(size: u32, color: [u16; 3]) -> Vec<[u16; 3]> {
+    vec![color; (size as usize).pow(3)]
+}
+
+fn with_lattice(mut profile: ColorProfile, samples: &[[u16; 3]]) -> ColorProfile {
+    profile.lut3d.data = ProfileLut::data(samples);
+    profile
+}
+
+#[test]
+fn identity_lut_leaves_the_ungraded_pixel() {
+    let profile = with_lattice(
+        profile_with_matrix(|_| [0.5, 0.0, 0.0, 0.5]),
+        &identity_lattice(),
+    );
+    let source = [100_u8, 0, 200];
+    let image = Image::new(1, 1, source.to_vec())
+        .unwrap()
+        .with_profile(&profile)
+        .unwrap();
+    let exposure = Exposure::new(0.0).unwrap();
+    let size = frame(1, 1);
+    let rendered = render(&image, exposure, size);
+    assert_eq!(rendered, source);
+    assert_eq!(rendered, preview(&image, exposure, size));
+    assert_eq!(rendered, export(&image, exposure, size));
+    assert_eq!(rendered, thumbnail(&image, exposure, size));
+}
+
+#[test]
+fn identity_lut_keeps_exposed_mid_gray() {
+    let profile = ColorProfile::from_json(
+        r#"{
+      "id": "four",
+      "schema": 1,
+      "bins": 4,
+      "tone": [0, 20, 40, 80],
+      "matrix": [[1, 0, 0, 1], [1, 0, 0, 1], [1, 0, 0, 1], [1, 0, 0, 1]],
+      "lut3d": { "size": 65, "encoding": "srgb16", "data": "AA" }
+    }"#,
+    )
+    .unwrap();
+    let profile = with_lattice(profile, &identity_lattice());
+    let image = Image::new(1, 1, vec![118, 118, 118])
+        .unwrap()
+        .with_profile(&profile)
+        .unwrap();
+    let bytes = preview(&image, Exposure::new(1.0).unwrap(), frame(1, 1));
+    assert_eq!(bytes, [162, 162, 162]);
+}
+
+#[test]
+fn constant_lut_paints_the_preview() {
+    let color = [srgb16_code(7), srgb16_code(8), srgb16_code(9)];
+    let profile = ColorProfile::from_json(
+        r#"{
+      "id": "four",
+      "schema": 1,
+      "bins": 4,
+      "tone": [0, 20, 40, 80],
+      "matrix": [[0.5, 0, 0, 0.5], [0.5, 0, 0, 0.5], [0.5, 0, 0, 0.5], [0.5, 0, 0, 0.5]],
+      "lut3d": { "size": 65, "encoding": "srgb16", "data": "AA" }
+    }"#,
+    )
+    .unwrap();
+    let profile = with_lattice(profile, &constant_lattice(65, color));
+    let image = Image::new(1, 1, vec![118, 118, 118])
+        .unwrap()
+        .with_profile(&profile)
+        .unwrap();
+    let exposure = Exposure::new(0.0).unwrap();
+    let size = frame(1, 1);
+    let rendered = render(&image, exposure, size);
+    assert_eq!(rendered, [7, 8, 9]);
+    assert_eq!(rendered, preview(&image, exposure, size));
+    assert_eq!(rendered, export(&image, exposure, size));
+    assert_eq!(rendered, thumbnail(&image, exposure, size));
+    let nxa = Nxa::from_json(r#"{"schema":1,"name":"grade","adjust":{"exposure":0}}"#).unwrap();
+    assert_eq!(rendered, render_nxa(&image, &nxa, size));
+}
+
+#[test]
+fn lut_size_other_than_65_is_rejected_and_unused() {
+    let color = [srgb16_code(7), srgb16_code(8), srgb16_code(9)];
+    assert!(ProfileLut::new(33, constant_lattice(33, color)).is_none());
+    assert!(ProfileLut::new(65, constant_lattice(33, color)).is_none());
+    let profile = ColorProfile::from_json(
+        r#"{
+      "id": "four",
+      "schema": 1,
+      "bins": 4,
+      "tone": [0, 20, 40, 80],
+      "matrix": [[1, 0, 0, 1], [1, 0, 0, 1], [1, 0, 0, 1], [1, 0, 0, 1]],
+      "lut3d": { "size": 65, "encoding": "srgb16", "data": "AA" }
+    }"#,
+    )
+    .unwrap();
+    let profile = with_lattice(profile, &constant_lattice(33, color));
+    let image = Image::new(1, 1, vec![118, 118, 118])
+        .unwrap()
+        .with_profile(&profile)
+        .unwrap();
+    let bytes = preview(&image, Exposure::new(1.0).unwrap(), frame(1, 1));
+    assert_eq!(bytes, [40, 40, 40]);
 }
 
 #[test]
