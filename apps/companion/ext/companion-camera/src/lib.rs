@@ -17,6 +17,8 @@ const FLASH_COMPENSATION_STOPS: f64 = 1.0;
 const ISO_STOP: u16 = 3200;
 const SHUTTER_DENOMINATOR: u16 = 125;
 const APERTURE_TENTHS: u16 = 28;
+const FINE_TUNE_AMBER: i8 = 3;
+const FINE_TUNE_GREEN: i8 = -2;
 const SELF_TIMER_SECONDS: u16 = 10;
 const FOCUS_POINT_X: u16 = 250;
 const FOCUS_POINT_Y: u16 = 750;
@@ -130,6 +132,18 @@ impl MockCamera {
             WhiteBalance::Fluorescent => "Fluorescent".to_owned(),
             WhiteBalance::Custom(kelvin) => kelvin.to_string(),
         })
+    }
+
+    /// Sets the white-balance fine tune and returns the stored pair.
+    pub fn set_white_balance_fine_tune(&mut self) -> Result<String, String> {
+        let Some(open) = self.open.as_mut() else {
+            return Err("no camera is paired".to_owned());
+        };
+        open.objects
+            .set_white_balance_fine_tune(FINE_TUNE_AMBER, FINE_TUNE_GREEN)
+            .map_err(|err| err.to_string())?;
+        let tune = open.objects.white_balance_fine_tune();
+        Ok(format!("a{:+} g{:+}", tune.amber, tune.green))
     }
 
     /// Sets the focus mode and returns the stored mode.

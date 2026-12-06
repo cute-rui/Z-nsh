@@ -16,6 +16,7 @@ function App() {
   const shutterSpeed = signal("");
   const aperture = signal("");
   const whiteBalance = signal("");
+  const whiteBalanceFineTune = signal("");
   const focusMode = signal("");
   const focusPoint = signal("");
   const selfTimer = signal("");
@@ -28,6 +29,7 @@ function App() {
       shutterSpeed.set(link.setShutterSpeed());
       aperture.set(link.setAperture());
       whiteBalance.set(link.setWhiteBalance());
+      whiteBalanceFineTune.set(link.setWhiteBalanceFineTune());
       focusMode.set(link.setFocusMode());
       focusPoint.set(link.setFocusPoint());
       selfTimer.set(link.setSelfTimer());
@@ -74,6 +76,9 @@ function App() {
             )}
             {whiteBalance() === "" ? null : (
               <Text class="text-base text-foreground">{whiteBalance()}</Text>
+            )}
+            {whiteBalanceFineTune() === "" ? null : (
+              <Text class="text-base text-foreground">{whiteBalanceFineTune()}</Text>
             )}
             {focusMode() === "" ? null : (
               <Text class="text-base text-foreground">{focusMode()}</Text>
