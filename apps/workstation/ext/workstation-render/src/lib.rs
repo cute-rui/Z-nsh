@@ -67,8 +67,46 @@ impl ScannedRating {
     }
 }
 
+/// The file names in one manual album.
+#[class]
+pub struct ManualAlbum;
+
+#[class]
+impl ManualAlbum {
+    /// The home's manual album.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Returns the manual album's file names as text.
+    pub fn text(&self) -> Result<Vec<String>, String> {
+        let dir = env::temp_dir().join("workstation-manual-album");
+        fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+        let one = dir.join("one.jpg");
+        let two = dir.join("two.jpg");
+        fs::write(&one, JPEG).map_err(|err| err.to_string())?;
+        fs::write(&two, JPEG).map_err(|err| err.to_string())?;
+        let mut library = Library::new();
+        library.scan(&dir).map_err(|err| err.to_string())?;
+        let album = library.add_manual_album("roll");
+        library
+            .add_album_file(album, &one)
+            .map_err(|err| err.to_string())?;
+        library
+            .add_album_file(album, &two)
+            .map_err(|err| err.to_string())?;
+        let mut names = library
+            .album_files(album)
+            .map(|file| file.name.clone())
+            .collect::<Vec<_>>();
+        names.sort();
+        Ok(names)
+    }
+}
+
 #[native_module("workstation-render")]
 fn native(registry: &mut Registry) {
     registry.class::<ExposurePreview>();
     registry.class::<ScannedRating>();
+    registry.class::<ManualAlbum>();
 }
