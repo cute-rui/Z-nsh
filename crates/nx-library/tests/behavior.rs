@@ -1069,6 +1069,24 @@ fn rating_at_least_keeps_files_at_or_above_the_threshold() {
 }
 
 #[test]
+fn label_album_keeps_only_files_with_that_label() {
+    let scratch = Scratch::new();
+    let red = scratch.path.join("red.jpg");
+    let blue = scratch.path.join("blue.jpg");
+    let plain = scratch.path.join("plain.jpg");
+    fs::write(&red, b"red").unwrap();
+    fs::write(&blue, b"blue").unwrap();
+    fs::write(&plain, b"plain").unwrap();
+    Library::set_label(&red, "red").unwrap();
+    Library::set_label(&blue, "blue").unwrap();
+
+    let mut library = Library::new();
+    library.scan(&scratch.path).unwrap();
+    library.add_album("reds", AlbumRule::Label(Label::Red));
+    assert_eq!(album_file_names(&library, "reds"), ["red.jpg"]);
+}
+
+#[test]
 fn manual_album_lists_both_added_jpegs() {
     let scratch = Scratch::new();
     let one = scratch.path.join("one.jpg");
