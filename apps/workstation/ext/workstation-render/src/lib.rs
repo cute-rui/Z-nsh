@@ -1,6 +1,6 @@
 use nsh_core::prelude::*;
-use nx_contract::Exposure;
-use nx_render::{Image, OutputSize, preview};
+use nx_contract::Nxa;
+use nx_render::{Image, OutputSize, render_nxa};
 
 const MID_GRAY: u8 = 118;
 
@@ -18,10 +18,11 @@ impl ExposurePreview {
     /// Renders one mid-gray pixel at exposure +1 and returns its first channel.
     pub fn channel(&self) -> u16 {
         let source = Image::new(1, 1, vec![MID_GRAY; 3]).expect("one pixel");
-        let exposure = Exposure::new(1.0).expect("exposure +1");
-        let rgb = preview(
+        let nxa = Nxa::from_json(r#"{"schema":1,"name":"grade","adjust":{"exposure":1}}"#)
+            .expect("exposure +1");
+        let rgb = render_nxa(
             &source,
-            exposure,
+            &nxa,
             OutputSize {
                 width: 1,
                 height: 1,
