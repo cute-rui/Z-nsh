@@ -298,6 +298,39 @@ impl fmt::Display for IntervalError {
 impl std::error::Error for IntervalError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntervalRun {
+    Idle,
+    Running,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntervalRunError {
+    IntervalOff,
+    AlreadyRunning,
+    AlreadyIdle,
+}
+
+impl fmt::Display for IntervalRunError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = match self {
+            IntervalRunError::IntervalOff => "interval is off",
+            IntervalRunError::AlreadyRunning => "interval is already running",
+            IntervalRunError::AlreadyIdle => "interval is already idle",
+        };
+        f.write_str(text)
+    }
+}
+
+impl std::error::Error for IntervalRunError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IntervalTimer {
+    Off,
+    Idle(u32),
+    Running(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameCap {
     None,
     Frames(u32),
@@ -384,7 +417,7 @@ pub struct Objects {
     focus_mode: FocusMode,
     focus_point: FocusPoint,
     self_timer: SelfTimer,
-    interval: Interval,
+    interval: IntervalTimer,
     frame_cap: FrameCap,
     recording: Recording,
     elapsed_seconds: u64,
@@ -406,7 +439,7 @@ impl Objects {
             focus_mode: FocusMode::AfS,
             focus_point: FocusPoint { x: 500, y: 500 },
             self_timer: SelfTimer::Off,
-            interval: Interval::Off,
+            interval: IntervalTimer::Off,
             frame_cap: FrameCap::None,
             recording: Recording::Stopped,
             elapsed_seconds: 0,
@@ -544,15 +577,52 @@ impl Objects {
     }
 
     pub fn interval(&self) -> Interval {
-        self.interval
+        match self.interval {
+            IntervalTimer::Off => Interval::Off,
+            IntervalTimer::Idle(seconds) | IntervalTimer::Running(seconds) => {
+                Interval::Seconds(seconds)
+            }
+        }
     }
 
     pub fn set_interval(&mut self, interval: Interval) -> Result<(), IntervalError> {
-        self.interval = match interval {
-            Interval::Off | Interval::Seconds(1..=86400) => interval,
-            Interval::Seconds(_) => return Err(IntervalError::OutOfRange),
+        self.interval = match (interval, self.interval) {
+            (Interval::Off, _) => IntervalTimer::Off,
+            (Interval::Seconds(seconds @ 1..=86400), IntervalTimer::Running(_)) => {
+                IntervalTimer::Running(seconds)
+            }
+            (Interval::Seconds(seconds @ 1..=86400), _) => IntervalTimer::Idle(seconds),
+            (Interval::Seconds(_), _) => return Err(IntervalError::OutOfRange),
         };
         Ok(())
+    }
+
+    pub fn interval_run(&self) -> IntervalRun {
+        match self.interval {
+            IntervalTimer::Off | IntervalTimer::Idle(_) => IntervalRun::Idle,
+            IntervalTimer::Running(_) => IntervalRun::Running,
+        }
+    }
+
+    pub fn start_interval(&mut self) -> Result<(), IntervalRunError> {
+        match self.interval {
+            IntervalTimer::Off => Err(IntervalRunError::IntervalOff),
+            IntervalTimer::Idle(seconds) => {
+                self.interval = IntervalTimer::Running(seconds);
+                Ok(())
+            }
+            IntervalTimer::Running(_) => Err(IntervalRunError::AlreadyRunning),
+        }
+    }
+
+    pub fn stop_interval(&mut self) -> Result<(), IntervalRunError> {
+        match self.interval {
+            IntervalTimer::Running(seconds) => {
+                self.interval = IntervalTimer::Idle(seconds);
+                Ok(())
+            }
+            IntervalTimer::Off | IntervalTimer::Idle(_) => Err(IntervalRunError::AlreadyIdle),
+        }
     }
 
     pub fn frame_cap(&self) -> FrameCap {

@@ -3,10 +3,11 @@ use std::collections::HashSet;
 use nx_camera::{
     handoff, put_meta, Advertisement, Aperture, ApertureError, CameraId, CaptureError,
     CompensationError, Discovery, FocusMode, FocusModeError, FocusPoint, FocusPointError, FrameCap,
-    FrameCapError, Interval, IntervalError, Iso, IsoError, LinkFailure, ObjectId, Objects,
-    PairError, Paired, Pairing, PairingStore, PtpSession, Radio, Recording, RecordingError,
-    SelfTimer, SelfTimerError, SessionConfig, ShutterSpeed, ShutterSpeedError, WhiteBalance,
-    WhiteBalanceError, WhiteBalanceFineTune, WhiteBalanceFineTuneError, RECONNECT_LIMIT,
+    FrameCapError, Interval, IntervalError, IntervalRun, IntervalRunError, Iso, IsoError,
+    LinkFailure, ObjectId, Objects, PairError, Paired, Pairing, PairingStore, PtpSession, Radio,
+    Recording, RecordingError, SelfTimer, SelfTimerError, SessionConfig, ShutterSpeed,
+    ShutterSpeedError, WhiteBalance, WhiteBalanceError, WhiteBalanceFineTune,
+    WhiteBalanceFineTuneError, RECONNECT_LIMIT,
 };
 use nx_contract::{
     ConfigCharacteristic, NetworkConfig, Retry, UploadErrorCode, BLE_CONFIG_BASE, BLE_DEVICE_INFO,
@@ -614,6 +615,39 @@ fn frame_cap_after_pairing_stores_a_count_and_leaves_the_interval_off() {
     );
     assert_eq!(objects.frame_cap(), FrameCap::Frames(100));
     assert_eq!(objects.interval(), Interval::Off);
+}
+
+#[test]
+fn interval_run_starts_after_an_interval_is_set_and_stops_back_to_idle() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
+    assert_eq!(objects.start_interval(), Err(IntervalRunError::IntervalOff));
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
+    assert_eq!(objects.interval(), Interval::Off);
+
+    objects.set_interval(Interval::Seconds(2)).expect("2");
+    objects.set_frame_cap(FrameCap::Frames(100)).expect("100");
+    objects.start_interval().expect("start");
+    assert_eq!(objects.interval_run(), IntervalRun::Running);
+    assert_eq!(objects.interval(), Interval::Seconds(2));
+    assert_eq!(objects.frame_cap(), FrameCap::Frames(100));
+    assert_eq!(
+        objects.start_interval(),
+        Err(IntervalRunError::AlreadyRunning)
+    );
+    assert_eq!(objects.interval_run(), IntervalRun::Running);
+
+    objects.stop_interval().expect("stop");
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
+    assert_eq!(objects.interval(), Interval::Seconds(2));
+    assert_eq!(objects.frame_cap(), FrameCap::Frames(100));
+    assert_eq!(objects.stop_interval(), Err(IntervalRunError::AlreadyIdle));
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
+    assert_eq!(
+        objects.download(ObjectId::from_raw(1), 0, usize::MAX),
+        Err(CaptureError::UnknownObject)
+    );
 }
 
 #[test]
