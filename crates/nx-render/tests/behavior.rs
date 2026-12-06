@@ -746,6 +746,25 @@ fn grade_preview_histogram_double_contrast_counts_one_in_bin_206() {
 }
 
 #[test]
+fn grade_preview_histogram_highlights_1000_pulls_to_200_and_keeps_162() {
+    let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
+    let exposure = Exposure::new(1.0).unwrap();
+    let size = frame(1, 1);
+    let mut pulled = [0; 256];
+    pulled[200] = 1;
+    assert_eq!(
+        grade_preview_histogram(&image, exposure, size, 0, 2000, 1000, 1000, 0, 0, 255),
+        pulled
+    );
+    let mut held = [0; 256];
+    held[162] = 1;
+    assert_eq!(
+        grade_preview_histogram(&image, exposure, size, 0, 1000, 1000, 1000, 0, 0, 255),
+        held
+    );
+}
+
+#[test]
 fn grade_preview_histogram_brightness_plus_ten_counts_one_in_bin_172() {
     let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
     let mut bins = [0; 256];
