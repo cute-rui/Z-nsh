@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 
 use nx_camera::{
-    handoff, put_meta, Advertisement, CameraId, CaptureError, Discovery, LinkFailure, ObjectId,
-    Objects, PairError, Paired, Pairing, PairingStore, PtpSession, Radio, SessionConfig,
-    RECONNECT_LIMIT,
+    handoff, put_meta, Advertisement, CameraId, CaptureError, CompensationError, Discovery,
+    LinkFailure, ObjectId, Objects, PairError, Paired, Pairing, PairingStore, PtpSession, Radio,
+    SessionConfig, RECONNECT_LIMIT,
 };
 use nx_contract::{
     ConfigCharacteristic, NetworkConfig, Retry, UploadErrorCode, BLE_CONFIG_BASE, BLE_DEVICE_INFO,
@@ -248,6 +248,32 @@ fn shutter_after_pairing_returns_a_body_and_a_new_id() {
         .download(second.id(), 0, usize::MAX)
         .expect("second download");
     assert_eq!(got, second.body());
+}
+
+#[test]
+fn exposure_compensation_after_pairing_stores_third_stops() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    let third = 1.0 / 3.0;
+    for stops in [0.0, third, 5.0, -5.0] {
+        objects.set_compensation(stops).expect("set");
+        assert_eq!(objects.compensation(), stops);
+    }
+    assert_eq!(
+        objects.set_compensation(5.5),
+        Err(CompensationError::OutOfRange)
+    );
+    assert_eq!(objects.compensation(), -5.0);
+    assert_eq!(
+        objects.set_compensation(0.5),
+        Err(CompensationError::NotThird)
+    );
+    assert_eq!(objects.compensation(), -5.0);
+    for step in -15..=15 {
+        let stops = f64::from(step) / 3.0;
+        objects.set_compensation(stops).expect("third stop");
+        assert_eq!(objects.compensation(), stops);
+    }
 }
 
 #[test]
