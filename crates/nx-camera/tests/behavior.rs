@@ -902,6 +902,69 @@ fn interval_run_starts_after_an_interval_is_set_and_stops_back_to_idle() {
 }
 
 #[test]
+fn interval_frames_count_up_to_the_cap_and_a_restart_clears_them() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    assert_eq!(objects.interval_frames(), 0);
+    assert_eq!(
+        objects.count_interval_frame(),
+        Err(IntervalRunError::IntervalOff)
+    );
+    assert_eq!(objects.interval_frames(), 0);
+
+    objects.set_interval(Interval::Seconds(2)).expect("2");
+    objects.set_frame_cap(FrameCap::Frames(2)).expect("2");
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
+    assert_eq!(
+        objects.count_interval_frame(),
+        Err(IntervalRunError::AlreadyIdle)
+    );
+    assert_eq!(objects.interval_frames(), 0);
+
+    objects.start_interval().expect("start");
+    assert_eq!(objects.interval_frames(), 0);
+    assert_eq!(objects.interval_run(), IntervalRun::Running);
+
+    objects.count_interval_frame().expect("first");
+    assert_eq!(objects.interval_frames(), 1);
+    assert_eq!(objects.interval_run(), IntervalRun::Running);
+
+    objects.count_interval_frame().expect("second");
+    assert_eq!(objects.interval_frames(), 2);
+    assert_eq!(objects.interval_run(), IntervalRun::Idle);
+    assert_eq!(objects.interval(), Interval::Seconds(2));
+
+    assert_eq!(
+        objects.count_interval_frame(),
+        Err(IntervalRunError::AlreadyIdle)
+    );
+    assert_eq!(objects.interval_frames(), 2);
+
+    objects.start_interval().expect("again");
+    assert_eq!(objects.interval_frames(), 0);
+    assert_eq!(objects.interval_run(), IntervalRun::Running);
+
+    objects.set_frame_cap(FrameCap::None).expect("none");
+    objects.count_interval_frame().expect("one");
+    objects.count_interval_frame().expect("two");
+    assert_eq!(objects.interval_run(), IntervalRun::Running);
+    assert_eq!(objects.interval_frames(), 2);
+
+    objects.stop_interval().expect("stop");
+    assert_eq!(objects.interval_frames(), 2);
+    assert_eq!(objects.interval(), Interval::Seconds(2));
+
+    objects.save_preset("day").expect("day");
+    objects.start_interval().expect("after stop");
+    objects.count_interval_frame().expect("kept");
+    assert_eq!(objects.interval_frames(), 1);
+    objects.recall_preset("day").expect("recall");
+    assert_eq!(objects.interval_frames(), 1);
+    assert_eq!(objects.interval(), Interval::Seconds(2));
+    assert_eq!(objects.frame_cap(), FrameCap::None);
+}
+
+#[test]
 fn self_timer_after_pairing_stores_off_or_a_delay() {
     let paired = finish_pairing("cam", &config(1, 2, 1));
     let mut objects = Objects::open(&paired);
