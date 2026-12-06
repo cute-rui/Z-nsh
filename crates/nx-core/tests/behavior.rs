@@ -787,3 +787,34 @@ fn canceling_one_upload_leaves_the_others() {
         Some(same_sha_body.as_slice())
     );
 }
+
+#[test]
+fn queued_bytes_follows_the_stored_body() {
+    let mut queue = UploadQueue::default();
+    let first = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 1,
+        sha256: "a".to_string(),
+        content_type: "image/jpeg".to_string(),
+        tags: vec!["raw".to_string()],
+    };
+    let first_body = vec![b'a'; 600];
+    let stored = queue.put(&first, &first_body);
+    assert!(stored.wrote);
+    assert_eq!(queue.queued_bytes(), 600);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+
+    let second = PutMeta {
+        name: "a.jpg".to_string(),
+        size: 900,
+        sha256: "a".to_string(),
+        content_type: "image/png".to_string(),
+        tags: vec!["other".to_string()],
+    };
+    let second_body = vec![b'b'; 900];
+    let again = queue.put(&second, &second_body);
+    assert!(!again.wrote);
+    assert_eq!(again.handle, stored.handle);
+    assert_eq!(queue.body(stored.handle), Some(first_body.as_slice()));
+    assert_eq!(queue.queued_bytes(), 600);
+}
