@@ -310,6 +310,38 @@ pub fn export(source: &Image, exposure: Exposure, size: OutputSize) -> Vec<u8> {
     render(source, exposure, size)
 }
 
+pub fn grade_preview(
+    source: &Image,
+    exposure: Exposure,
+    size: OutputSize,
+    brightness: i32,
+    contrast: i32,
+    saturation: i32,
+    highlights: i32,
+    shadows: i32,
+    black: u8,
+    white: u8,
+) -> Vec<u8> {
+    let exposed = preview(source, exposure, size);
+    let mut graded = Vec::with_capacity(exposed.len());
+    for pixel in exposed.chunks_exact(3) {
+        let Some(rgb) = apply_brightness_contrast_saturation_highlights_shadows_levels(
+            [pixel[0], pixel[1], pixel[2]],
+            brightness,
+            contrast,
+            saturation,
+            highlights,
+            shadows,
+            black,
+            white,
+        ) else {
+            return Vec::new();
+        };
+        graded.extend_from_slice(&rgb);
+    }
+    graded
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
     Red,
