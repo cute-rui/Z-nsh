@@ -6,3 +6,5 @@ publish = false
 
 [dependencies]
 nx-contract = { path = "../nx-contract" }
+nx-core = { path = "../nx-core" }
+sha2 = "0.10.9"

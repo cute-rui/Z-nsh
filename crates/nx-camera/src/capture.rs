@@ -17,17 +17,26 @@ impl ObjectId {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shot {
+    camera: CameraId,
     id: ObjectId,
     body: Vec<u8>,
 }
 
 impl Shot {
+    pub fn camera(&self) -> &CameraId {
+        &self.camera
+    }
+
     pub fn id(&self) -> ObjectId {
         self.id
     }
 
     pub fn body(&self) -> &[u8] {
         &self.body
+    }
+
+    pub fn name(&self) -> String {
+        format!("DSC_{:04}", self.id.0)
     }
 }
 
@@ -79,7 +88,11 @@ impl Objects {
         self.next += 1;
         let body = self.image(id);
         self.shots.insert(id, body.clone());
-        Ok(Shot { id, body })
+        Ok(Shot {
+            camera: self.camera.clone(),
+            id,
+            body,
+        })
     }
 
     pub fn download(

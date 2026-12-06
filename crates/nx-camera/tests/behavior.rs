@@ -1,13 +1,15 @@
 use std::collections::HashSet;
 
 use nx_camera::{
-    Advertisement, CameraId, CaptureError, Discovery, LinkFailure, ObjectId, Objects, PairError,
-    Paired, Pairing, PairingStore, PtpSession, Radio, SessionConfig, RECONNECT_LIMIT,
+    handoff, put_meta, Advertisement, CameraId, CaptureError, Discovery, LinkFailure, ObjectId,
+    Objects, PairError, Paired, Pairing, PairingStore, PtpSession, Radio, SessionConfig,
+    RECONNECT_LIMIT,
 };
 use nx_contract::{
-    ConfigCharacteristic, NetworkConfig, BLE_CONFIG_BASE, BLE_DEVICE_INFO, DEFAULT_PTP_PORT,
-    PASSPHRASE_OCTETS, SSID_OCTETS,
+    ConfigCharacteristic, NetworkConfig, Retry, UploadErrorCode, BLE_CONFIG_BASE, BLE_DEVICE_INFO,
+    DEFAULT_PTP_PORT, PASSPHRASE_OCTETS, SSID_OCTETS,
 };
+use nx_core::{AttemptAction, UploadQueue};
 
 fn id(raw: &str) -> CameraId {
     CameraId::new(raw).expect("camera id")
@@ -289,4 +291,62 @@ fn download_of_an_unknown_object_fails() {
     assert_eq!(err, CaptureError::UnknownObject);
     let got = objects.download(shot.id(), 0, usize::MAX).expect("known");
     assert_eq!(got, shot.body());
+}
+
+#[test]
+fn a_handed_off_shot_is_stored_as_its_body() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    let session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("open");
+    let shot = objects.shutter(&session).expect("shutter");
+    let meta = put_meta(&shot);
+    assert_eq!(meta.name, "DSC_0001");
+    assert_eq!(meta.size, shot.body().len() as u64);
+    assert_eq!(
+        meta.sha256,
+        "1e8a82ca0e4ca96b40c38163c9590d1d917428a064c3cd1076b803843a548fdf"
+    );
+    assert_eq!(meta.content_type, "application/octet-stream");
+    assert_eq!(meta.tags, ["cam"]);
+    let mut queue = UploadQueue::default();
+    let put = handoff(&mut queue, &shot, |_, _| Ok(())).expect("handoff");
+    assert!(put.wrote);
+    assert_eq!(queue.body(put.handle), Some(shot.body()));
+    assert!(queue.attempts().is_empty());
+}
+
+#[test]
+fn a_second_handoff_of_the_same_shot_does_not_write_again() {
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    let session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("open");
+    let shot = objects.shutter(&session).expect("shutter");
+    let mut queue = UploadQueue::default();
+    let first = handoff(&mut queue, &shot, |_, _| Ok(())).expect("first");
+    let second = handoff(&mut queue, &shot, |_, _| Ok(())).expect("second");
+    assert!(first.wrote);
+    assert!(!second.wrote);
+    assert_eq!(second.handle, first.handle);
+    assert_eq!(queue.body(first.handle), Some(shot.body()));
+    let next = objects.shutter(&session).expect("next");
+    let other = handoff(&mut queue, &next, |_, _| Ok(())).expect("next handoff");
+    assert!(other.wrote);
+    assert_ne!(other.handle, first.handle);
+    assert_eq!(put_meta(&next).name, "DSC_0002");
+}
+
+#[test]
+fn a_network_failure_records_backoff_and_a_later_handoff_writes() {
+    assert_eq!(UploadErrorCode::Network.retry(), Retry::Backoff);
+    let paired = finish_pairing("cam", &config(1, 2, 1));
+    let mut objects = Objects::open(&paired);
+    let session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("open");
+    let shot = objects.shutter(&session).expect("shutter");
+    let mut queue = UploadQueue::default();
+    let failed = handoff(&mut queue, &shot, |_, _| Err(UploadErrorCode::Network));
+    assert_eq!(failed, Err(Retry::Backoff));
+    assert_eq!(queue.attempts(), &[AttemptAction::Backoff]);
+    let put = handoff(&mut queue, &shot, |_, _| Ok(())).expect("later");
+    assert!(put.wrote);
+    assert_eq!(queue.body(put.handle), Some(shot.body()));
 }
