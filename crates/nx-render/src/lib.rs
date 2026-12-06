@@ -387,6 +387,24 @@ pub fn pull_highlights(rgb: [u8; 3], thousandths: i32) -> Option<[u8; 3]> {
     }))
 }
 
+/// Lifts each channel below 55 toward 55 by `thousandths` / 1000.
+///
+/// A channel at or above 55 stays. Below 55, the result is
+/// `channel + (55 - channel) * thousandths / 1000`, truncating, then clamped to 0..=255.
+/// Returns `None` when `thousandths` is negative.
+pub fn lift_shadows(rgb: [u8; 3], thousandths: i32) -> Option<[u8; 3]> {
+    const SHADOW: i64 = 55;
+    if thousandths < 0 {
+        return None;
+    }
+    Some(rgb.map(|channel| {
+        let code = i64::from(channel);
+        let deficit = (SHADOW - code).max(0);
+        let lifted = code + deficit * i64::from(thousandths) / 1000;
+        lifted.clamp(0, 255) as u8
+    }))
+}
+
 /// 256-bin Rec. 709 luminance of row-major 8-bit sRGB.
 ///
 /// Pixel `(r, g, b)` increments bin `(54 * r + 183 * g + 19 * b) / 256`.
