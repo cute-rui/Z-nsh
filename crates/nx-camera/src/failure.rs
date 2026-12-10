@@ -10,6 +10,16 @@ pub enum LinkFailure {
     Timeout,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NextStep {
+    EnableBluetooth,
+    EnableLocation,
+    GrantWifi,
+    RetryWhenIdle,
+    ReenterPassword,
+    Retry,
+}
+
 impl fmt::Display for LinkFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
@@ -25,6 +35,19 @@ impl fmt::Display for LinkFailure {
 }
 
 impl std::error::Error for LinkFailure {}
+
+impl LinkFailure {
+    pub(crate) fn next_step(self) -> NextStep {
+        match self {
+            LinkFailure::BluetoothOff => NextStep::EnableBluetooth,
+            LinkFailure::LocationOff => NextStep::EnableLocation,
+            LinkFailure::WifiDenied => NextStep::GrantWifi,
+            LinkFailure::CameraBusy => NextStep::RetryWhenIdle,
+            LinkFailure::BadPassword => NextStep::ReenterPassword,
+            LinkFailure::Timeout => NextStep::Retry,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Radio {
@@ -78,5 +101,25 @@ impl Radio {
             return Err(LinkFailure::Timeout);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LinkFailure, NextStep};
+
+    #[test]
+    fn each_link_failure_names_its_next_step() {
+        let cases = [
+            (LinkFailure::BluetoothOff, NextStep::EnableBluetooth),
+            (LinkFailure::LocationOff, NextStep::EnableLocation),
+            (LinkFailure::WifiDenied, NextStep::GrantWifi),
+            (LinkFailure::CameraBusy, NextStep::RetryWhenIdle),
+            (LinkFailure::BadPassword, NextStep::ReenterPassword),
+            (LinkFailure::Timeout, NextStep::Retry),
+        ];
+        for (failure, step) in cases {
+            assert_eq!(failure.next_step(), step, "{failure}");
+        }
     }
 }
