@@ -2,8 +2,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use serde_json::Value;
+
 use crate::adjust::Adjust;
 use crate::error::Error;
+use crate::json::{self, Object};
 use crate::schema::SchemaVersion;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +55,58 @@ impl Label {
             Label::Blue => "blue",
             Label::Purple => "purple",
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Orientation {
+    Horizontal,
+    Rotate90,
+    Rotate180,
+    Rotate270,
+    FlipHorizontal,
+    FlipVertical,
+}
+
+impl Orientation {
+    pub const KEY: &str = "orientation";
+
+    pub fn parse(text: &str) -> Result<Self, Error> {
+        match text {
+            "Horizontal" => Ok(Orientation::Horizontal),
+            "Rotate90" => Ok(Orientation::Rotate90),
+            "Rotate180" => Ok(Orientation::Rotate180),
+            "Rotate270" => Ok(Orientation::Rotate270),
+            "FlipHorizontal" => Ok(Orientation::FlipHorizontal),
+            "FlipVertical" => Ok(Orientation::FlipVertical),
+            _ => Err(Error::Shape),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Orientation::Horizontal => "Horizontal",
+            Orientation::Rotate90 => "Rotate90",
+            Orientation::Rotate180 => "Rotate180",
+            Orientation::Rotate270 => "Rotate270",
+            Orientation::FlipHorizontal => "FlipHorizontal",
+            Orientation::FlipVertical => "FlipVertical",
+        }
+    }
+
+    pub fn from_json(text: &str) -> Result<Self, Error> {
+        let mut map = json::parse_object(text)?;
+        match map.remove(Self::KEY) {
+            None => Ok(Orientation::Horizontal),
+            Some(Value::String(value)) => Orientation::parse(&value),
+            Some(_) => Err(Error::Shape),
+        }
+    }
+
+    pub fn to_json(self) -> Result<String, Error> {
+        let mut map = Object::new();
+        map.insert(Self::KEY.to_string(), Value::String(self.as_str().to_string()));
+        json::to_text(&Value::Object(map))
     }
 }
 
@@ -262,7 +317,7 @@ pub fn nxs_path(image: &Path) -> PathBuf {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{nxs_path, Crop};
+    use super::{nxs_path, Crop, Orientation};
     use crate::error::Error;
 
     #[test]
@@ -284,5 +339,17 @@ mod tests {
         assert_eq!(Crop::inscribed(0, 2, 1, 1), Err(Error::Shape));
         let reset = Crop::reset();
         assert_eq!((reset.x, reset.y, reset.w, reset.h, reset.angle), (0.0, 0.0, 0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn orientation_json_missing_rotate90_and_unknown() {
+        assert_eq!(Orientation::from_json("{}").unwrap(), Orientation::Horizontal);
+        let stored = Orientation::Rotate90.to_json().unwrap();
+        assert_eq!(stored, r#"{"orientation":"Rotate90"}"#);
+        assert_eq!(Orientation::from_json(&stored).unwrap(), Orientation::Rotate90);
+        assert_eq!(
+            Orientation::from_json(r#"{"orientation":"nope"}"#),
+            Err(Error::Shape)
+        );
     }
 }
