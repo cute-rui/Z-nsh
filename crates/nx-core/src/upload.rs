@@ -259,10 +259,31 @@ impl TransferLimits {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Part {
+    pub offset: u64,
+    pub len: u64,
+}
+
+pub fn plan_parts(total: u64, part_size: u64) -> Result<Vec<Part>, ()> {
+    if part_size == 0 || total == 0 {
+        return Err(());
+    }
+    let mut offset = 0;
+    let mut parts = Vec::new();
+    while offset < total {
+        let len = part_size.min(total - offset);
+        parts.push(Part { offset, len });
+        offset += len;
+    }
+    Ok(parts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        classify_http, AttemptAction, Lane, TransferLimits, UploadJob, UploadQueue, UploadTarget,
+        classify_http, plan_parts, AttemptAction, Lane, Part, TransferLimits, UploadJob,
+        UploadQueue, UploadTarget,
     };
     use nx_contract::PutMeta;
 
@@ -472,5 +493,29 @@ mod tests {
         limits.release(Lane::Download);
         assert!(limits.set_limit(Lane::Download, 1));
         assert!(!limits.try_acquire(Lane::Download));
+    }
+
+    #[test]
+    fn plan_parts_follows_the_part_boundary() {
+        let cases: [(u64, u64, Result<Vec<Part>, ()>); 4] = [
+            (0, 4, Err(())),
+            (4, 0, Err(())),
+            (4, 4, Ok(vec![Part { offset: 0, len: 4 }])),
+            (
+                5,
+                4,
+                Ok(vec![
+                    Part { offset: 0, len: 4 },
+                    Part { offset: 4, len: 1 },
+                ]),
+            ),
+        ];
+        for (total, part_size, want) in cases {
+            assert_eq!(
+                plan_parts(total, part_size),
+                want,
+                "total={total} part_size={part_size}"
+            );
+        }
     }
 }
