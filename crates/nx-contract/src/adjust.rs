@@ -96,13 +96,15 @@ pub struct WhiteBalance {
     pub temp: Option<f64>,
     pub tint: Option<f64>,
     pub gains: Option<[f64; 3]>,
+    pub extra: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LchBand {
     pub h: f64,
     pub m: f64,
     pub c: f64,
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -110,6 +112,7 @@ pub struct Sharpen {
     pub amount: Option<f64>,
     pub radius: Option<f64>,
     pub threshold: Option<f64>,
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -118,6 +121,7 @@ pub struct NoiseReduction {
     pub mode: Option<String>,
     pub luma: Option<f64>,
     pub chroma: Option<f64>,
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -126,6 +130,7 @@ pub struct Lens {
     pub distortion: Option<f64>,
     pub ca: Option<f64>,
     pub fisheye: Option<f64>,
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -133,6 +138,7 @@ pub struct LocalAdjust {
     pub kind: String,
     pub geometry: Value,
     pub params: Value,
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,6 +169,7 @@ pub struct UserLut {
     pub path: String,
     pub mode: LutMode,
     pub bypass: bool,
+    pub extra: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -289,6 +296,7 @@ impl Adjust {
                 item.insert("h".to_string(), json::f64_value(band.h)?);
                 item.insert("m".to_string(), json::f64_value(band.m)?);
                 item.insert("c".to_string(), json::f64_value(band.c)?);
+                UnknownKeys::put(&mut item, &band.extra, &["h", "m", "c"]);
                 bands.push(Value::Object(item));
             }
             map.insert("lch".to_string(), Value::Array(bands));
@@ -309,6 +317,7 @@ impl Adjust {
                 object.insert("type".to_string(), Value::String(item.kind.clone()));
                 object.insert("geometry".to_string(), item.geometry.clone());
                 object.insert("params".to_string(), item.params.clone());
+                UnknownKeys::put(&mut object, &item.extra, &["type", "geometry", "params"]);
                 items.push(Value::Object(object));
             }
             map.insert("local".to_string(), Value::Array(items));
@@ -323,6 +332,7 @@ impl Adjust {
                     Value::String(lut.mode.as_str().to_string()),
                 );
                 object.insert("bypass".to_string(), Value::Bool(lut.bypass));
+                UnknownKeys::put(&mut object, &lut.extra, &["path", "mode", "bypass"]);
                 items.push(Value::Object(object));
             }
             map.insert("luts".to_string(), Value::Array(items));
@@ -450,6 +460,7 @@ fn parse_wb(value: Value) -> Result<WhiteBalance, Error> {
         temp: take_number(&mut map, "temp")?,
         tint: take_number(&mut map, "tint")?,
         gains: parse_gains(map.remove("gains"))?,
+        extra: UnknownKeys::take(map),
     };
     wb.check()?;
     Ok(wb)
@@ -505,6 +516,7 @@ impl WhiteBalance {
                 ]),
             );
         }
+        UnknownKeys::put(&mut map, &self.extra, &["mode", "temp", "tint", "gains"]);
         Ok(Value::Object(map))
     }
 }
@@ -520,6 +532,7 @@ fn parse_lch(items: Vec<Value>) -> Result<Vec<LchBand>, Error> {
             h: json::finite_f64(json::req(&mut map, "h")?)?,
             m: json::finite_f64(json::req(&mut map, "m")?)?,
             c: json::finite_f64(json::req(&mut map, "c")?)?,
+            extra: UnknownKeys::take(map),
         };
         bands.push(band);
     }
@@ -539,6 +552,7 @@ fn parse_sharpen(value: Value) -> Result<Sharpen, Error> {
         amount: take_number(&mut map, "amount")?,
         radius: take_number(&mut map, "radius")?,
         threshold: take_number(&mut map, "threshold")?,
+        extra: UnknownKeys::take(map),
     };
     finite_opts(&[sharpen.amount, sharpen.radius, sharpen.threshold])?;
     Ok(sharpen)
@@ -551,6 +565,7 @@ impl Sharpen {
         put_raw(&mut map, "amount", self.amount)?;
         put_raw(&mut map, "radius", self.radius)?;
         put_raw(&mut map, "threshold", self.threshold)?;
+        UnknownKeys::put(&mut map, &self.extra, &["amount", "radius", "threshold"]);
         Ok(Value::Object(map))
     }
 }
@@ -562,6 +577,7 @@ fn parse_nr(value: Value) -> Result<NoiseReduction, Error> {
         mode: json::opt_string(&mut map, "mode")?,
         luma: take_number(&mut map, "luma")?,
         chroma: take_number(&mut map, "chroma")?,
+        extra: UnknownKeys::take(map),
     };
     finite_opts(&[nr.luma, nr.chroma])?;
     Ok(nr)
@@ -579,6 +595,7 @@ impl NoiseReduction {
         }
         put_raw(&mut map, "luma", self.luma)?;
         put_raw(&mut map, "chroma", self.chroma)?;
+        UnknownKeys::put(&mut map, &self.extra, &["method", "mode", "luma", "chroma"]);
         Ok(Value::Object(map))
     }
 }
@@ -590,6 +607,7 @@ fn parse_lens(value: Value) -> Result<Lens, Error> {
         distortion: take_number(&mut map, "distortion")?,
         ca: take_number(&mut map, "ca")?,
         fisheye: take_number(&mut map, "fisheye")?,
+        extra: UnknownKeys::take(map),
     };
     finite_opts(&[lens.vignette, lens.distortion, lens.ca, lens.fisheye])?;
     Ok(lens)
@@ -603,6 +621,11 @@ impl Lens {
         put_raw(&mut map, "distortion", self.distortion)?;
         put_raw(&mut map, "ca", self.ca)?;
         put_raw(&mut map, "fisheye", self.fisheye)?;
+        UnknownKeys::put(
+            &mut map,
+            &self.extra,
+            &["vignette", "distortion", "ca", "fisheye"],
+        );
         Ok(Value::Object(map))
     }
 }
@@ -622,6 +645,7 @@ fn parse_local(items: Vec<Value>) -> Result<Vec<LocalAdjust>, Error> {
             kind: json::req_string(&mut map, "type")?,
             geometry: json::req(&mut map, "geometry")?,
             params: json::req(&mut map, "params")?,
+            extra: UnknownKeys::take(map),
         });
     }
     Ok(out)
@@ -635,7 +659,60 @@ fn parse_luts(items: Vec<Value>) -> Result<Vec<UserLut>, Error> {
             path: json::req_string(&mut map, "path")?,
             mode: LutMode::parse(&json::req_string(&mut map, "mode")?)?,
             bypass: json::req_bool(&mut map, "bypass")?,
+            extra: UnknownKeys::take(map),
         });
     }
     Ok(out)
+}
+
+struct UnknownKeys;
+
+impl UnknownKeys {
+    fn take(map: Object) -> BTreeMap<String, Value> {
+        json::leftover(map)
+    }
+
+    fn put(map: &mut Object, extra: &BTreeMap<String, Value>, known: &[&str]) {
+        json::put_extra(map, extra, known);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn unknown_keys_inside_wb_and_sharpen_round_trip() {
+        let adjust = Adjust::from_json(
+            r#"{
+                "exposure": 0.3,
+                "wb": { "mode": "custom", "temp": 5200, "vendor": "keep-wb" },
+                "sharpen": {
+                    "amount": 40,
+                    "radius": 1.2,
+                    "threshold": 4,
+                    "vendor": "keep-sharpen"
+                }
+            }"#,
+        )
+        .expect("parse");
+        let again = Adjust::from_json(&adjust.to_json().expect("write")).expect("reread");
+        let wb = again.wb.expect("wb");
+        assert_eq!(wb.mode.as_deref(), Some("custom"));
+        assert_eq!(wb.temp, Some(5200.0));
+        assert_eq!(
+            wb.extra.get("vendor").and_then(Value::as_str),
+            Some("keep-wb")
+        );
+        let sharpen = again.sharpen.expect("sharpen");
+        assert_eq!(sharpen.amount, Some(40.0));
+        assert_eq!(sharpen.radius, Some(1.2));
+        assert_eq!(sharpen.threshold, Some(4.0));
+        assert_eq!(
+            sharpen.extra.get("vendor").and_then(Value::as_str),
+            Some("keep-sharpen")
+        );
+        assert_eq!(again.exposure.map(Exposure::value), Some(0.3));
+    }
 }
