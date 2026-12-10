@@ -3,6 +3,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 use nx_contract::{Adjust, CaptureTime, Crop, Gps, Label, Rating};
@@ -557,7 +558,46 @@ impl Library {
             return Err(LibraryError::NotAJpeg);
         }
         let rating = Rating::new(stars).map_err(|_| LibraryError::Rating)?;
-        write_jpeg_field(jpeg, "rating", Value::from(u64::from(rating.value())))
+        let previous = stored_rating(jpeg);
+        write_jpeg_field(jpeg, "rating", Value::from(u64::from(rating.value())))?;
+        remember_rating(jpeg, previous);
+        Ok(())
+    }
+
+    pub fn undo_rating(&mut self, id: FileId) -> Option<Rating> {
+        self.move_rating(id, RatingStack::Undo)
+    }
+
+    pub fn redo_rating(&mut self, id: FileId) -> Option<Rating> {
+        self.move_rating(id, RatingStack::Redo)
+    }
+
+    fn move_rating(&mut self, id: FileId, from: RatingStack) -> Option<Rating> {
+        let path = self.jpeg_path(id)?;
+        let key = fs::canonicalize(&path).ok()?;
+        let restored = pop_rating(&key, from)?;
+        let current = stored_rating(&path);
+        let value = Value::from(u64::from(restored.value()));
+        if write_jpeg_field(&path, "rating", value).is_err() {
+            push_rating(&key, from, restored);
+            return None;
+        }
+        if let Some(current) = current {
+            push_rating(&key, from.other(), current);
+        }
+        if let Some(file) = self.files.values_mut().find(|file| file.id == id) {
+            file.rating = Some(restored);
+        }
+        Some(restored)
+    }
+
+    fn jpeg_path(&self, id: FileId) -> Option<PathBuf> {
+        let file = self.files.values().find(|file| file.id == id)?;
+        let folder = self
+            .folders
+            .values()
+            .find(|folder| folder.id == file.folder_id)?;
+        Some(folder.path.join(&file.name))
     }
 
     pub fn set_gps(jpeg: &Path, latitude: i64, longitude: i64) -> Result<(), LibraryError> {
@@ -1014,4 +1054,80 @@ fn write_jpeg_field(jpeg: &Path, key: &str, value: Value) -> Result<(), LibraryE
     map.insert(key.to_owned(), value);
     let bytes = serde_json::to_vec(&document).map_err(|_| LibraryError::Document)?;
     write_sidecar(&sidecar, &bytes).map_err(LibraryError::Sidecar)
+}
+
+#[derive(Clone, Copy)]
+enum RatingStack {
+    Undo,
+    Redo,
+}
+
+impl RatingStack {
+    fn other(self) -> Self {
+        match self {
+            RatingStack::Undo => RatingStack::Redo,
+            RatingStack::Redo => RatingStack::Undo,
+        }
+    }
+}
+
+#[derive(Default)]
+struct RatingHistory {
+    undo: Vec<Rating>,
+    redo: Vec<Rating>,
+}
+
+impl RatingHistory {
+    fn pop(&mut self, stack: RatingStack) -> Option<Rating> {
+        match stack {
+            RatingStack::Undo => self.undo.pop(),
+            RatingStack::Redo => self.redo.pop(),
+        }
+    }
+
+    fn push(&mut self, stack: RatingStack, rating: Rating) {
+        match stack {
+            RatingStack::Undo => self.undo.push(rating),
+            RatingStack::Redo => self.redo.push(rating),
+        }
+    }
+}
+
+fn rating_histories() -> &'static Mutex<HashMap<PathBuf, RatingHistory>> {
+    static HISTORIES: Mutex<HashMap<PathBuf, RatingHistory>> = Mutex::new(HashMap::new());
+    &HISTORIES
+}
+
+fn pop_rating(key: &Path, stack: RatingStack) -> Option<Rating> {
+    let mut histories = rating_histories().lock().unwrap();
+    let entry = histories.get_mut(key)?;
+    entry.pop(stack)
+}
+
+fn push_rating(key: &Path, stack: RatingStack, rating: Rating) {
+    rating_histories()
+        .lock()
+        .unwrap()
+        .entry(key.to_path_buf())
+        .or_default()
+        .push(stack, rating);
+}
+
+fn stored_rating(jpeg: &Path) -> Option<Rating> {
+    read_sidecar(&jpeg.with_extension("nxs"))
+        .ok()
+        .and_then(|document| document.rating)
+}
+
+fn remember_rating(jpeg: &Path, previous: Option<Rating>) {
+    let key = match fs::canonicalize(jpeg) {
+        Ok(key) => key,
+        Err(_) => return,
+    };
+    let mut histories = rating_histories().lock().unwrap();
+    let entry = histories.entry(key).or_default();
+    if let Some(previous) = previous {
+        entry.push(RatingStack::Undo, previous);
+    }
+    entry.redo.clear();
 }
