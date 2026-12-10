@@ -182,9 +182,65 @@ pub fn classify_http(status: u16) -> AttemptAction {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lane {
+    Download,
+    Upload,
+}
+
+impl Lane {
+    fn index(self) -> usize {
+        match self {
+            Lane::Download => 0,
+            Lane::Upload => 1,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct TransferLimits {
+    limit: [u32; 2],
+    inflight: [u32; 2],
+}
+
+impl Default for TransferLimits {
+    fn default() -> Self {
+        Self {
+            limit: [2, 2],
+            inflight: [0, 0],
+        }
+    }
+}
+
+impl TransferLimits {
+    pub fn set_limit(&mut self, lane: Lane, n: u32) -> bool {
+        if n == 0 {
+            return false;
+        }
+        self.limit[lane.index()] = n;
+        true
+    }
+
+    pub fn try_acquire(&mut self, lane: Lane) -> bool {
+        let index = lane.index();
+        if self.inflight[index] >= self.limit[index] {
+            return false;
+        }
+        self.inflight[index] += 1;
+        true
+    }
+
+    pub fn release(&mut self, lane: Lane) {
+        let index = lane.index();
+        self.inflight[index] = self.inflight[index].saturating_sub(1);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{classify_http, AttemptAction, UploadJob, UploadQueue, UploadTarget};
+    use super::{
+        classify_http, AttemptAction, Lane, TransferLimits, UploadJob, UploadQueue, UploadTarget,
+    };
     use nx_contract::PutMeta;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -320,5 +376,22 @@ mod tests {
         for (status, want) in cases {
             assert_eq!(classify_http(status), want, "status={status}");
         }
+    }
+
+    #[test]
+    fn upload_cap_leaves_the_download_lane_open() {
+        let mut limits = TransferLimits::default();
+        assert!(limits.try_acquire(Lane::Upload));
+        assert!(limits.try_acquire(Lane::Upload));
+        assert!(!limits.try_acquire(Lane::Upload));
+        assert!(limits.try_acquire(Lane::Download));
+        limits.release(Lane::Upload);
+        assert!(limits.try_acquire(Lane::Upload));
+
+        assert!(!limits.set_limit(Lane::Download, 0));
+        assert!(limits.try_acquire(Lane::Download));
+        limits.release(Lane::Download);
+        assert!(limits.set_limit(Lane::Download, 1));
+        assert!(!limits.try_acquire(Lane::Download));
     }
 }
