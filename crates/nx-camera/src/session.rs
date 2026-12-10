@@ -62,7 +62,7 @@ impl PtpSession {
     }
 
     pub fn drop_link(&mut self) {
-        if matches!(self.phase, Phase::Up { .. }) {
+        if !matches!(self.phase, Phase::Closed { .. }) {
             self.phase = Phase::Down { attempts: 0 };
         }
     }

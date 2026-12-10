@@ -221,6 +221,10 @@ fn reconnect_stops_at_five_after_the_link_drops() {
     assert_eq!(session.reconnect(), Err(LinkFailure::Timeout));
     assert_eq!(session.attempts(), 5);
     assert!(!session.is_up());
+    session.drop_link();
+    assert_eq!(session.attempts(), 0);
+    session.reconnect().expect("new outage");
+    assert!(session.is_up());
     let attempts = session.attempts();
     session.close();
     assert!(!session.is_up());
