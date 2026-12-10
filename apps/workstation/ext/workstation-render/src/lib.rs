@@ -315,6 +315,7 @@ impl FailedTask {
         let error = match &task.state {
             TaskState::Failed { error_code } => error_code.clone(),
             TaskState::Queued => return Err("task is still queued".to_owned()),
+            TaskState::Skipped => return Err("task is skipped".to_owned()),
         };
         Ok(Self {
             progress: task.progress.value().to_string(),

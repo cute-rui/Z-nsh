@@ -121,6 +121,7 @@ impl TaskProgress {
 pub enum TaskState {
     Queued,
     Failed { error_code: String },
+    Skipped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,6 +200,8 @@ pub enum LibraryError {
     MissingTask,
     Progress,
     Failed,
+    NotFailed,
+    Skipped,
     Io(io::Error),
     Sidecar(SidecarError),
 }
@@ -225,6 +228,8 @@ impl fmt::Display for LibraryError {
             LibraryError::MissingTask => f.write_str("task is missing"),
             LibraryError::Progress => f.write_str("progress out of range"),
             LibraryError::Failed => f.write_str("task has failed"),
+            LibraryError::NotFailed => f.write_str("task has not failed"),
+            LibraryError::Skipped => f.write_str("task is skipped"),
             LibraryError::Io(err) => write!(f, "{err}"),
             LibraryError::Sidecar(err) => write!(f, "{err}"),
         }
@@ -254,7 +259,9 @@ impl std::error::Error for LibraryError {
             | LibraryError::NotManual
             | LibraryError::MissingTask
             | LibraryError::Progress
-            | LibraryError::Failed => None,
+            | LibraryError::Failed
+            | LibraryError::NotFailed
+            | LibraryError::Skipped => None,
         }
     }
 }
@@ -415,6 +422,7 @@ impl Library {
         };
         match task.state {
             TaskState::Failed { .. } => Err(LibraryError::Failed),
+            TaskState::Skipped => Err(LibraryError::Skipped),
             TaskState::Queued => {
                 task.progress = TaskProgress::new(progress)?;
                 Ok(())
@@ -428,6 +436,7 @@ impl Library {
         };
         match task.state {
             TaskState::Failed { .. } => Err(LibraryError::Failed),
+            TaskState::Skipped => Err(LibraryError::Skipped),
             TaskState::Queued => {
                 task.bytes = bytes;
                 Ok(())
@@ -441,6 +450,7 @@ impl Library {
         };
         match task.state {
             TaskState::Failed { .. } => Err(LibraryError::Failed),
+            TaskState::Skipped => Err(LibraryError::Skipped),
             TaskState::Queued => {
                 task.retries = retries;
                 Ok(())
@@ -454,6 +464,7 @@ impl Library {
         };
         match task.state {
             TaskState::Failed { .. } => Err(LibraryError::Failed),
+            TaskState::Skipped => Err(LibraryError::Skipped),
             TaskState::Queued => {
                 task.elapsed_ms = elapsed_ms;
                 Ok(())
@@ -471,12 +482,44 @@ impl Library {
         Ok(())
     }
 
+    pub fn retry_task(&mut self, id: TaskId) -> Result<(), LibraryError> {
+        let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) else {
+            return Err(LibraryError::MissingTask);
+        };
+        match &task.state {
+            TaskState::Failed { .. } => {}
+            TaskState::Queued | TaskState::Skipped => return Err(LibraryError::NotFailed),
+        }
+        task.state = TaskState::Queued;
+        Ok(())
+    }
+
+    pub fn skip_task(&mut self, id: TaskId) -> Result<(), LibraryError> {
+        let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) else {
+            return Err(LibraryError::MissingTask);
+        };
+        task.state = TaskState::Skipped;
+        Ok(())
+    }
+
+    pub fn failure_list(&self) -> Vec<(TaskId, &str)> {
+        let mut rows = Vec::new();
+        for task in &self.tasks {
+            match &task.state {
+                TaskState::Failed { error_code } => rows.push((task.id, error_code.as_str())),
+                TaskState::Queued | TaskState::Skipped => {}
+            }
+        }
+        rows.sort_by_key(|(id, _)| id.0);
+        rows
+    }
+
     pub fn task_line(&self, id: TaskId) -> Result<String, LibraryError> {
         let Some(task) = self.tasks.iter().find(|task| task.id == id) else {
             return Err(LibraryError::MissingTask);
         };
         let error_code = match &task.state {
-            TaskState::Queued => "",
+            TaskState::Queued | TaskState::Skipped => "",
             TaskState::Failed { error_code } => error_code.as_str(),
         };
         Ok(format!(
