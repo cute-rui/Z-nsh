@@ -55,13 +55,22 @@ impl Device {
     }
 }
 
+const SCAN_WINDOW_MS: u64 = 10_000;
+
+fn scan_open(start_ms: u64, now_ms: u64) -> bool {
+    now_ms >= start_ms && now_ms < start_ms + SCAN_WINDOW_MS
+}
+
 #[derive(Debug, Default)]
 pub struct Discovery {
     devices: BTreeMap<CameraId, Device>,
 }
 
 impl Discovery {
-    pub fn observe(&mut self, ad: Advertisement) {
+    pub fn observe(&mut self, ad: Advertisement, start_ms: u64, now_ms: u64) {
+        if !scan_open(start_ms, now_ms) {
+            return;
+        }
         if ad.service != BLE_CONFIG_BASE {
             return;
         }
@@ -80,7 +89,7 @@ impl Discovery {
     pub fn scan(&mut self, radio: &Radio, ads: &[Advertisement]) -> Result<(), LinkFailure> {
         radio.discover_gate()?;
         for ad in ads {
-            self.observe(ad.clone());
+            self.observe(ad.clone(), 0, 0);
         }
         Ok(())
     }
@@ -116,12 +125,16 @@ mod tests {
     fn apply_device_info_reports_manufacturer_model_serial_and_firmware() {
         let id = CameraId::new("cam-1").expect("camera id");
         let mut discovery = Discovery::default();
-        discovery.observe(Advertisement {
-            id: id.clone(),
-            model: "Z 9".to_owned(),
-            firmware: "1.00".to_owned(),
-            service: BLE_CONFIG_BASE,
-        });
+        discovery.observe(
+            Advertisement {
+                id: id.clone(),
+                model: "Z 9".to_owned(),
+                firmware: "1.00".to_owned(),
+                service: BLE_CONFIG_BASE,
+            },
+            0,
+            0,
+        );
 
         let found = discovery.get(&id).expect("camera");
         assert_eq!(found.manufacturer, "");
@@ -141,5 +154,32 @@ mod tests {
         assert_eq!(found.model, "Z 8");
         assert_eq!(found.serial, "3001234");
         assert_eq!(found.firmware, "2.10");
+    }
+
+    #[test]
+    fn scan_window_closes_after_ten_seconds() {
+        let start_ms = 5_000;
+        let cases = [
+            (start_ms - 1, false),
+            (start_ms + 9_999, true),
+            (start_ms + 10_000, false),
+        ];
+        for (now_ms, open) in cases {
+            assert_eq!(scan_open(start_ms, now_ms), open, "now={now_ms}");
+        }
+
+        let id = CameraId::new("cam-1").expect("camera id");
+        let mut discovery = Discovery::default();
+        discovery.observe(
+            Advertisement {
+                id: id.clone(),
+                model: "Z 9".to_owned(),
+                firmware: "1.00".to_owned(),
+                service: BLE_CONFIG_BASE,
+            },
+            start_ms,
+            start_ms + 10_000,
+        );
+        assert!(discovery.get(&id).is_none());
     }
 }
