@@ -3,7 +3,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::UNIX_EPOCH;
 
 use nx_contract::{Adjust, CaptureTime, Crop, Gps, Label, Rating};
@@ -1094,7 +1094,8 @@ impl RatingHistory {
 }
 
 fn rating_histories() -> &'static Mutex<HashMap<PathBuf, RatingHistory>> {
-    static HISTORIES: Mutex<HashMap<PathBuf, RatingHistory>> = Mutex::new(HashMap::new());
+    static HISTORIES: LazyLock<Mutex<HashMap<PathBuf, RatingHistory>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
     &HISTORIES
 }
 
