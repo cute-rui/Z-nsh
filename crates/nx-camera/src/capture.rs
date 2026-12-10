@@ -32,6 +32,12 @@ pub struct ReadRange {
     pub limit: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DownloadProgress {
+    pub received: u64,
+    pub total: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shot {
     camera: CameraId,
@@ -508,6 +514,7 @@ pub struct Objects {
     camera: CameraId,
     next: u64,
     shots: BTreeMap<ObjectId, Vec<u8>>,
+    received: BTreeMap<ObjectId, u64>,
     compensation: Compensation,
     flash_compensation: Compensation,
     iso: Iso,
@@ -533,6 +540,7 @@ impl Objects {
             camera: paired.id().clone(),
             next: 1,
             shots: BTreeMap::new(),
+            received: BTreeMap::new(),
             compensation: Compensation(0),
             flash_compensation: Compensation(0),
             iso: Iso::Auto,
@@ -921,6 +929,20 @@ impl Objects {
         Ok(body[start..end].to_vec())
     }
 
+    pub fn note_received(&mut self, id: ObjectId, n: u64) {
+        let Some(total) = self.shots.get(&id).map(|body| body.len() as u64) else {
+            return;
+        };
+        let received = self.received.entry(id).or_insert(0);
+        *received = received.saturating_add(n).min(total);
+    }
+
+    pub fn download_progress(&self, id: ObjectId) -> Option<DownloadProgress> {
+        let total = self.shots.get(&id)?.len() as u64;
+        let received = self.received.get(&id).copied().unwrap_or(0);
+        Some(DownloadProgress { received, total })
+    }
+
     pub fn next_read(
         &self,
         id: ObjectId,
@@ -1103,5 +1125,25 @@ mod tests {
         let frame = objects.live().expect("latest");
         assert_eq!((frame.width, frame.height), (1, 1));
         assert_eq!(frame.rgb.as_slice(), &[4, 5, 6]);
+    }
+
+    #[test]
+    fn download_progress_caps_received_at_the_object_length() {
+        let (mut objects, id) = objects_holding(vec![0; 3]);
+        assert_eq!(objects.download_progress(ObjectId::from_raw(0)), None);
+
+        let start = objects.download_progress(id).expect("object");
+        assert_eq!(start.received, 0);
+        assert_eq!(start.total, 3);
+
+        objects.note_received(id, 2);
+        let partial = objects.download_progress(id).expect("partial");
+        assert_eq!(partial.received, 2);
+        assert_eq!(partial.total, 3);
+
+        objects.note_received(id, 5);
+        let done = objects.download_progress(id).expect("capped");
+        assert_eq!(done.received, 3);
+        assert_eq!(done.total, 3);
     }
 }
