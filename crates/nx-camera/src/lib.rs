@@ -16,4 +16,4 @@ pub use discovery::{Advertisement, CameraId, Device, Discovery};
 pub use failure::{LinkFailure, Radio};
 pub use handoff::{handoff, put_meta};
 pub use pairing::{PairError, Paired, Pairing, PairingStore};
-pub use session::{PtpSession, SessionConfig, RECONNECT_LIMIT};
+pub use session::{LinkMode, PtpSession, SessionConfig, RECONNECT_LIMIT};

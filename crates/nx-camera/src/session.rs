@@ -17,6 +17,14 @@ impl Default for SessionConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkMode {
+    Ble,
+    WifiPtp,
+    UsbPtp,
+    Btc,
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Phase {
     Up { attempts: u8 },
@@ -28,6 +36,7 @@ enum Phase {
 pub struct PtpSession {
     port: u16,
     phase: Phase,
+    mode: LinkMode,
     backoff_ms: u64,
 }
 
@@ -37,6 +46,7 @@ impl PtpSession {
         Ok(Self {
             port: config.port,
             phase: Phase::Up { attempts: 0 },
+            mode: LinkMode::WifiPtp,
             backoff_ms: 0,
         })
     }
@@ -47,6 +57,14 @@ impl PtpSession {
 
     pub fn is_up(&self) -> bool {
         matches!(self.phase, Phase::Up { .. })
+    }
+
+    pub fn mode(&self) -> LinkMode {
+        self.mode
+    }
+
+    pub fn set_mode(&mut self, mode: LinkMode) {
+        self.mode = mode;
     }
 
     pub fn attempts(&self) -> u8 {
