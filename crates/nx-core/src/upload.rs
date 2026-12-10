@@ -143,6 +143,29 @@ impl UploadQueue {
         }
     }
 
+    pub fn dispatch_limited(
+        &mut self,
+        target: &mut dyn UploadTarget,
+        limits: &mut TransferLimits,
+    ) {
+        if self.paused {
+            return;
+        }
+        while let Some((key, job)) = self.tasks.pop_first() {
+            if !limits.try_acquire(Lane::Upload) {
+                self.tasks.insert(key, job);
+                return;
+            }
+            match job {
+                UploadJob::Probe => target.probe(),
+                UploadJob::Put { meta, body } => target.put(&meta, &body),
+                UploadJob::Resume { handle, offset } => target.resume(&handle, offset),
+                UploadJob::Stat { handle } => target.stat(&handle),
+                UploadJob::Remove { handle } => target.remove(&handle),
+            }
+        }
+    }
+
     fn already_stored(&self, key: &(String, String)) -> Option<PutResult> {
         self.objects.get(key).map(|stored| PutResult {
             handle: stored.handle,
@@ -361,6 +384,62 @@ mod tests {
         let recorded = target.calls.clone();
         queue.dispatch(&mut target);
         assert_eq!(target.calls, recorded);
+    }
+
+    #[test]
+    fn limited_dispatch_stops_when_the_upload_lane_is_full() {
+        let mut queue = UploadQueue::default();
+        queue.enqueue(
+            1,
+            UploadJob::Put {
+                meta: meta("one"),
+                body: b"a".to_vec(),
+            },
+        );
+        queue.enqueue(
+            1,
+            UploadJob::Put {
+                meta: meta("two"),
+                body: b"b".to_vec(),
+            },
+        );
+
+        let mut limits = TransferLimits::default();
+        assert!(limits.set_limit(Lane::Upload, 1));
+        let mut target = MemoryTarget::default();
+        queue.pause();
+        queue.dispatch_limited(&mut target, &mut limits);
+        assert!(target.calls.is_empty());
+
+        queue.resume();
+        queue.dispatch_limited(&mut target, &mut limits);
+        assert_eq!(
+            target.calls,
+            vec![Call::Put {
+                name: "one".to_string(),
+                body: b"a".to_vec(),
+            }]
+        );
+
+        let held = target.calls.clone();
+        queue.dispatch_limited(&mut target, &mut limits);
+        assert_eq!(target.calls, held);
+
+        limits.release(Lane::Upload);
+        queue.dispatch_limited(&mut target, &mut limits);
+        assert_eq!(
+            target.calls,
+            vec![
+                Call::Put {
+                    name: "one".to_string(),
+                    body: b"a".to_vec(),
+                },
+                Call::Put {
+                    name: "two".to_string(),
+                    body: b"b".to_vec(),
+                },
+            ]
+        );
     }
 
     #[test]
