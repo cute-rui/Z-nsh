@@ -23,7 +23,7 @@ pub use camera::{
 };
 pub use library::{
     AlbumRow, Clash, FileRow, FolderRow, PresetRow, RelationRow, TaskRow, render_name,
-    resolve_clash, unique_name,
+    render_subdir, resolve_clash, unique_name,
 };
 pub use nxa::Nxa;
 pub use profile::{ColorProfile, Lut3d, LutEncoding, LUT_ENCODING, LUT_SIZE};

@@ -78,6 +78,30 @@ pub fn render_name(pattern: &str, stem: &str, date: &str, seq: u64) -> Result<St
     Ok(out)
 }
 
+pub fn render_subdir(template: &str, date: &str, camera: &str) -> Result<String, Error> {
+    if camera.is_empty() {
+        return Err(Error::Shape);
+    }
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let end = match after.find('}') {
+            Some(end) => end,
+            None => return Err(Error::Shape),
+        };
+        match &after[..end] {
+            "date" => out.push_str(date),
+            "camera" => out.push_str(camera),
+            _ => return Err(Error::Shape),
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
 pub fn unique_name(name: &str, taken: &[String]) -> String {
     if !taken.iter().any(|item| item.as_str() == name) {
         return name.to_string();
@@ -112,7 +136,7 @@ pub fn resolve_clash(policy: Clash, name: &str, taken: &[String]) -> Option<Stri
 
 #[cfg(test)]
 mod tests {
-    use super::{Clash, render_name, resolve_clash, unique_name};
+    use super::{Clash, render_name, render_subdir, resolve_clash, unique_name};
     use crate::error::Error;
 
     #[test]
@@ -129,6 +153,22 @@ mod tests {
         let taken = vec!["20261210_DSC_7".to_string()];
         assert_eq!(unique_name("20261210_DSC_8", &taken), "20261210_DSC_8");
         assert_eq!(unique_name("20261210_DSC_7", &taken), "20261210_DSC_7_2");
+    }
+
+    #[test]
+    fn subdir_template_fills_date_and_camera() {
+        assert_eq!(
+            render_subdir("{date}/{camera}", "20261210", "Z8"),
+            Ok("20261210/Z8".to_string())
+        );
+        assert_eq!(
+            render_subdir("{date}/{stem}", "20261210", "Z8"),
+            Err(Error::Shape)
+        );
+        assert_eq!(
+            render_subdir("{date}/{camera}", "20261210", ""),
+            Err(Error::Shape)
+        );
     }
 
     #[test]
