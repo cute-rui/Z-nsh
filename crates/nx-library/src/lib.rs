@@ -50,6 +50,7 @@ pub struct Folder {
     pub path: PathBuf,
     pub parent_id: Option<FolderId>,
     pub mtime: i64,
+    pub favorite: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -293,6 +294,34 @@ impl Library {
 
     pub fn folders(&self) -> impl Iterator<Item = &Folder> {
         self.folders.values()
+    }
+
+    pub fn favorite(&mut self, path: &Path) -> Result<(), LibraryError> {
+        self.set_favorite(path, true)
+    }
+
+    pub fn unfavorite(&mut self, path: &Path) -> Result<(), LibraryError> {
+        self.set_favorite(path, false)
+    }
+
+    pub fn favorites(&self) -> impl Iterator<Item = &Folder> {
+        self.folders.values().filter(|folder| folder.favorite)
+    }
+
+    fn set_favorite(&mut self, path: &Path, favorite: bool) -> Result<(), LibraryError> {
+        let Some(folder) = self.folder_mut(path) else {
+            return Err(LibraryError::NotInLibrary);
+        };
+        folder.favorite = favorite;
+        Ok(())
+    }
+
+    fn folder_mut(&mut self, path: &Path) -> Option<&mut Folder> {
+        if self.folders.contains_key(path) {
+            return self.folders.get_mut(path);
+        }
+        let canonical = fs::canonicalize(path).ok()?;
+        self.folders.get_mut(&canonical)
     }
 
     pub fn files(&self) -> impl Iterator<Item = &File> {
@@ -621,6 +650,7 @@ impl Library {
                         path: observed.path.clone(),
                         parent_id,
                         mtime: observed.mtime,
+                        favorite: false,
                     },
                 );
             }
