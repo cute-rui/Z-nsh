@@ -22,7 +22,8 @@ pub use camera::{
     DEFAULT_PTP_PORT, PASSPHRASE_OCTETS, PTP_MDNS_SERVICE, SSID_OCTETS,
 };
 pub use library::{
-    AlbumRow, FileRow, FolderRow, PresetRow, RelationRow, TaskRow, render_name, unique_name,
+    AlbumRow, Clash, FileRow, FolderRow, PresetRow, RelationRow, TaskRow, render_name,
+    resolve_clash, unique_name,
 };
 pub use nxa::Nxa;
 pub use profile::{ColorProfile, Lut3d, LutEncoding, LUT_ENCODING, LUT_SIZE};

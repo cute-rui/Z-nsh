@@ -92,9 +92,27 @@ pub fn unique_name(name: &str, taken: &[String]) -> String {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clash {
+    Skip,
+    Rename,
+    Overwrite,
+}
+
+pub fn resolve_clash(policy: Clash, name: &str, taken: &[String]) -> Option<String> {
+    if !taken.iter().any(|item| item.as_str() == name) {
+        return Some(name.to_string());
+    }
+    match policy {
+        Clash::Skip => None,
+        Clash::Rename => Some(unique_name(name, taken)),
+        Clash::Overwrite => Some(name.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{render_name, unique_name};
+    use super::{Clash, render_name, resolve_clash, unique_name};
     use crate::error::Error;
 
     #[test]
@@ -111,5 +129,28 @@ mod tests {
         let taken = vec!["20261210_DSC_7".to_string()];
         assert_eq!(unique_name("20261210_DSC_8", &taken), "20261210_DSC_8");
         assert_eq!(unique_name("20261210_DSC_7", &taken), "20261210_DSC_7_2");
+    }
+
+    #[test]
+    fn resolve_clash_skips_renames_or_overwrites_a_taken_name() {
+        let name = "DSC";
+        let free = "other";
+        let taken = vec![name.to_string()];
+        for policy in [Clash::Skip, Clash::Rename, Clash::Overwrite] {
+            assert_eq!(
+                resolve_clash(policy, free, &taken),
+                Some(free.to_string()),
+                "{policy:?}"
+            );
+        }
+        assert_eq!(resolve_clash(Clash::Skip, name, &taken), None);
+        assert_eq!(
+            resolve_clash(Clash::Overwrite, name, &taken),
+            Some(name.to_string())
+        );
+        assert_eq!(
+            resolve_clash(Clash::Rename, name, &taken),
+            Some(unique_name(name, &taken))
+        );
     }
 }
