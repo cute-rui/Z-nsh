@@ -196,6 +196,20 @@ fn session_port_comes_from_config() {
 }
 
 #[test]
+fn tcp_port_is_in_use_only_on_wifi_ptp() {
+    let mut session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("open");
+    assert_eq!(session.port(), 15740);
+    assert_eq!(session.port_in_use(), Some(15740));
+    for mode in [LinkMode::UsbPtp, LinkMode::Ble, LinkMode::Btc] {
+        session.set_mode(mode);
+        assert_eq!(session.port_in_use(), None);
+        assert_eq!(session.port(), 15740);
+    }
+    session.set_mode(LinkMode::WifiPtp);
+    assert_eq!(session.port_in_use(), Some(15740));
+}
+
+#[test]
 fn reconnect_stops_at_five_after_the_link_drops() {
     assert_eq!(RECONNECT_LIMIT, 5);
     let mut session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("open");

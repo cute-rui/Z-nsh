@@ -55,6 +55,13 @@ impl PtpSession {
         self.port
     }
 
+    pub fn port_in_use(&self) -> Option<u16> {
+        match self.mode {
+            LinkMode::WifiPtp => Some(self.port),
+            LinkMode::Ble | LinkMode::UsbPtp | LinkMode::Btc => None,
+        }
+    }
+
     pub fn is_up(&self) -> bool {
         matches!(self.phase, Phase::Up { .. })
     }
