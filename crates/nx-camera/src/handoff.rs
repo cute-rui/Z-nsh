@@ -62,6 +62,10 @@ pub fn autostart(enabled: bool, connected_ms: u64) -> bool {
     enabled && connected_ms >= 5_000
 }
 
+pub fn transfer_allowed(wifi_only: bool, on_wifi: bool, matched: bool) -> bool {
+    matched && (!wifi_only || on_wifi)
+}
+
 fn sha256_hex(body: &[u8]) -> String {
     let mut text = String::with_capacity(64);
     for byte in Sha256::digest(body) {
