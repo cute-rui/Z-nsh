@@ -21,7 +21,9 @@ pub use camera::{
     ConfigCharacteristic, FrameSource, NetworkConfig, UvcBackend, BLE_CONFIG_BASE, BLE_DEVICE_INFO,
     DEFAULT_PTP_PORT, PASSPHRASE_OCTETS, PTP_MDNS_SERVICE, SSID_OCTETS,
 };
-pub use library::{AlbumRow, FileRow, FolderRow, PresetRow, RelationRow, TaskRow};
+pub use library::{
+    AlbumRow, FileRow, FolderRow, PresetRow, RelationRow, TaskRow, render_name, unique_name,
+};
 pub use nxa::Nxa;
 pub use profile::{ColorProfile, Lut3d, LutEncoding, LUT_ENCODING, LUT_SIZE};
 pub use sidecar::{CaptureTime, Crop, Gps, Label, Rating, Sidecar};
