@@ -312,6 +312,15 @@ pub enum SelfTimer {
     Seconds(u16),
 }
 
+impl SelfTimer {
+    pub fn delay_ms(self) -> u64 {
+        match self {
+            SelfTimer::Seconds(seconds @ (2 | 5 | 10)) => u64::from(seconds) * 1000,
+            SelfTimer::Off | SelfTimer::Seconds(_) => 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelfTimerError {
     Unsupported,
@@ -680,6 +689,10 @@ impl Objects {
         self.self_timer
     }
 
+    pub fn shutter_delay_ms(&self) -> u64 {
+        self.self_timer.delay_ms()
+    }
+
     pub fn set_self_timer(&mut self, timer: SelfTimer) -> Result<(), SelfTimerError> {
         self.self_timer = match timer {
             SelfTimer::Off | SelfTimer::Seconds(2 | 5 | 10) => timer,
@@ -994,5 +1007,28 @@ mod tests {
             assert_eq!(again.offset, 0);
             assert_eq!(again.limit, MIB);
         }
+    }
+
+    #[test]
+    fn shutter_delay_ms_follows_the_stored_self_timer() {
+        let cases = [
+            (SelfTimer::Off, 0),
+            (SelfTimer::Seconds(2), 2000),
+            (SelfTimer::Seconds(5), 5000),
+            (SelfTimer::Seconds(10), 10000),
+        ];
+        let (mut objects, _) = objects_holding(Vec::new());
+        for (timer, delay) in cases {
+            assert_eq!(timer.delay_ms(), delay);
+            objects.set_self_timer(timer).expect("supported");
+            assert_eq!(objects.shutter_delay_ms(), delay);
+        }
+        assert_eq!(
+            objects.set_self_timer(SelfTimer::Seconds(3)),
+            Err(SelfTimerError::Unsupported)
+        );
+        assert_eq!(objects.self_timer(), SelfTimer::Seconds(10));
+        assert_eq!(objects.shutter_delay_ms(), 10000);
+        assert_eq!(SelfTimer::Seconds(3).delay_ms(), 0);
     }
 }
