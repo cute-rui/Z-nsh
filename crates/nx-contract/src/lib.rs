@@ -10,7 +10,7 @@ mod sidecar;
 mod upload;
 
 pub use error::Error;
-pub use schema::SchemaVersion;
+pub use schema::{OpenPolicy, SchemaVersion};
 pub use serde_json::Value;
 
 pub use adjust::{
