@@ -14,6 +14,8 @@ pub use capture::{
 };
 pub use discovery::{Advertisement, CameraId, Device, Discovery};
 pub use failure::{LinkFailure, Radio};
-pub use handoff::{autostart, handoff, handoff_leaving_reserve, put_meta, transfer_allowed};
+pub use handoff::{
+    autostart, handoff, handoff_leaving_reserve, put_meta, retry_delay_ms, transfer_allowed,
+};
 pub use pairing::{PairError, Paired, Pairing, PairingStore};
 pub use session::{PtpSession, SessionConfig, RECONNECT_LIMIT};

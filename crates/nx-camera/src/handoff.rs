@@ -66,6 +66,13 @@ pub fn transfer_allowed(wifi_only: bool, on_wifi: bool, matched: bool) -> bool {
     matched && (!wifi_only || on_wifi)
 }
 
+pub fn retry_delay_ms(code: UploadErrorCode, attempt: u32) -> Option<u64> {
+    match code.retry() {
+        Retry::Backoff if attempt <= 4 => Some(1_000 * (1u64 << attempt)),
+        Retry::Backoff | Retry::RefreshCredentials | Retry::NoRetry => None,
+    }
+}
+
 fn sha256_hex(body: &[u8]) -> String {
     let mut text = String::with_capacity(64);
     for byte in Sha256::digest(body) {
