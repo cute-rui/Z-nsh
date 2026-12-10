@@ -78,6 +78,42 @@ impl Crop {
             angle: parse_coord(angle)?,
         })
     }
+
+    pub fn inscribed(
+        image_w: u32,
+        image_h: u32,
+        ratio_num: u32,
+        ratio_den: u32,
+    ) -> Result<Self, Error> {
+        if image_w == 0 || image_h == 0 || ratio_den == 0 {
+            return Err(Error::Shape);
+        }
+        let (unit_w, unit_h) = reduce_ratio(ratio_num, ratio_den);
+        let scale = if unit_w == 0 {
+            image_h / unit_h
+        } else {
+            (image_w / unit_w).min(image_h / unit_h)
+        };
+        let w = scale * unit_w;
+        let h = scale * unit_h;
+        Ok(Crop {
+            x: ((image_w - w) / 2) as f64,
+            y: ((image_h - h) / 2) as f64,
+            w: w as f64,
+            h: h as f64,
+            angle: 0.0,
+        })
+    }
+
+    pub fn reset() -> Self {
+        Crop {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+            angle: 0.0,
+        }
+    }
 }
 
 impl fmt::Display for Crop {
@@ -88,6 +124,20 @@ impl fmt::Display for Crop {
             self.x, self.y, self.w, self.h, self.angle
         )
     }
+}
+
+fn reduce_ratio(num: u32, den: u32) -> (u32, u32) {
+    let divisor = gcd(num, den);
+    (num / divisor, den / divisor)
+}
+
+fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        let next = a % b;
+        a = b;
+        b = next;
+    }
+    a
 }
 
 fn parse_coord(text: &str) -> Result<f64, Error> {
@@ -212,7 +262,8 @@ pub fn nxs_path(image: &Path) -> PathBuf {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::nxs_path;
+    use super::{nxs_path, Crop};
+    use crate::error::Error;
 
     #[test]
     fn jpg_and_jpeg_end_in_img_nxs() {
@@ -223,5 +274,15 @@ mod tests {
         for (image, sidecar) in cases {
             assert_eq!(nxs_path(Path::new(image)), PathBuf::from(sidecar), "{image}");
         }
+    }
+
+    #[test]
+    fn inscribed_crop_matches_ratio_and_reset_clears() {
+        let crop = Crop::inscribed(4, 2, 1, 1).unwrap();
+        assert_eq!((crop.x, crop.y, crop.w, crop.h, crop.angle), (1.0, 0.0, 2.0, 2.0, 0.0));
+        assert_eq!(Crop::inscribed(4, 2, 1, 0), Err(Error::Shape));
+        assert_eq!(Crop::inscribed(0, 2, 1, 1), Err(Error::Shape));
+        let reset = Crop::reset();
+        assert_eq!((reset.x, reset.y, reset.w, reset.h, reset.angle), (0.0, 0.0, 0.0, 0.0, 0.0));
     }
 }
