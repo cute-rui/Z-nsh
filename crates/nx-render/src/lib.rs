@@ -1,6 +1,6 @@
 use std::f64::consts::FRAC_1_SQRT_2;
 
-use nx_contract::{Adjust, ColorProfile, Exposure, Nxa, LUT_SIZE};
+use nx_contract::{Adjust, ColorProfile, CurvePoint, Exposure, Nxa, LUT_SIZE};
 
 /// Row-major 2x2 mix of encoded chroma `(q1, q2)`.
 ///
@@ -323,6 +323,9 @@ fn apply_adjust(exposed: Vec<u8>, adjust: &Adjust) -> Vec<u8> {
             return Vec::new();
         }
     }
+    if !curve_rises(&adjust.curve) {
+        return Vec::new();
+    }
     let gains = adjust
         .wb
         .as_ref()
@@ -351,6 +354,9 @@ fn adjust_pixel(
             round_code(f64::from(rgb[2]) * gains[2]),
         ];
     }
+    if !adjust.curve.is_empty() {
+        rgb = rgb.map(|channel| map_curve(channel, &adjust.curve));
+    }
     if let Some(contrast) = adjust.contrast {
         rgb = scale_contrast(rgb, scale_thousandths(contrast.value()))?;
     }
@@ -367,6 +373,26 @@ fn adjust_pixel(
         rgb = stretch_levels(rgb, black, white)?;
     }
     Some(rgb)
+}
+
+fn curve_rises(points: &[CurvePoint]) -> bool {
+    points.windows(2).all(|pair| pair[1].x > pair[0].x)
+}
+
+fn map_curve(code: u8, points: &[CurvePoint]) -> u8 {
+    let x = f64::from(code);
+    if x <= points[0].x {
+        return round_code(points[0].y);
+    }
+    let mut left = &points[0];
+    for right in &points[1..] {
+        if x <= right.x {
+            let y = left.y + (right.y - left.y) * (x - left.x) / (right.x - left.x);
+            return round_code(y);
+        }
+        left = right;
+    }
+    round_code(left.y)
 }
 
 pub fn preview(source: &Image, exposure: Exposure, size: OutputSize) -> Vec<u8> {
@@ -758,7 +784,9 @@ fn linear_to_srgb8(linear: f64) -> u8 {
 mod tests {
     use std::collections::BTreeMap;
 
-    use nx_contract::{Adjust, Exposure, Nxa, Percent100, SchemaVersion, Unit100, WhiteBalance};
+    use nx_contract::{
+        Adjust, CurvePoint, Exposure, Nxa, Percent100, SchemaVersion, Unit100, WhiteBalance,
+    };
 
     use super::{render, render_nxa, Image, OutputSize};
 
@@ -879,5 +907,38 @@ mod tests {
             gains: Some([0.5, f64::NAN, 1.0]),
         });
         assert_eq!(grade(skipped), plain);
+    }
+
+    #[test]
+    fn render_nxa_maps_the_tone_curve_on_one_pixel() {
+        let image = image();
+        let size = frame();
+        let plain = render(&image, Exposure::new(0.0).unwrap(), size);
+        let grade = |points: Vec<CurvePoint>| {
+            let mut adjust = Adjust::default();
+            adjust.curve = points;
+            render_nxa(&image, &nxa(adjust), size)
+        };
+
+        assert_eq!(grade(Vec::new()), plain);
+        assert_eq!(
+            grade(vec![
+                CurvePoint { x: 0.0, y: 0.0 },
+                CurvePoint { x: 255.0, y: 255.0 },
+            ]),
+            plain
+        );
+        assert_eq!(
+            grade(vec![
+                CurvePoint { x: 0.0, y: 0.0 },
+                CurvePoint { x: 255.0, y: 128.0 },
+            ]),
+            [128, 59, 0]
+        );
+        let decreasing = grade(vec![
+            CurvePoint { x: 255.0, y: 0.0 },
+            CurvePoint { x: 0.0, y: 255.0 },
+        ]);
+        assert!(decreasing.is_empty());
     }
 }
