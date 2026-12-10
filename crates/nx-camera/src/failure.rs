@@ -37,7 +37,7 @@ impl fmt::Display for LinkFailure {
 impl std::error::Error for LinkFailure {}
 
 impl LinkFailure {
-    pub(crate) fn next_step(self) -> NextStep {
+    pub fn next_step(self) -> NextStep {
         match self {
             LinkFailure::BluetoothOff => NextStep::EnableBluetooth,
             LinkFailure::LocationOff => NextStep::EnableLocation,
