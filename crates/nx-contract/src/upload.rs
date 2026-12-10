@@ -136,6 +136,22 @@ impl PutMeta {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostKeyPin(String);
+
+impl HostKeyPin {
+    pub fn new(fingerprint: &str) -> Result<Self, Error> {
+        if fingerprint.is_empty() || !fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(Error::Shape);
+        }
+        Ok(Self(fingerprint.to_ascii_lowercase()))
+    }
+
+    pub fn matches(&self, presented: &str) -> bool {
+        self.0.eq_ignore_ascii_case(presented)
+    }
+}
+
 fn parse_tags(value: Value) -> Result<Vec<String>, Error> {
     let Value::Array(items) = value else {
         return Err(Error::Shape);
@@ -148,4 +164,23 @@ fn parse_tags(value: Value) -> Result<Vec<String>, Error> {
         tags.push(tag);
     }
     Ok(tags)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HostKeyPin;
+    use crate::error::Error;
+
+    #[test]
+    fn host_key_pin_compares_hex_ignoring_case() {
+        for text in ["", "z"] {
+            assert_eq!(HostKeyPin::new(text), Err(Error::Shape), "text={text}");
+        }
+
+        let pin = HostKeyPin::new("aB").unwrap();
+        let cases = [("Ab", true), ("aC", false), ("a", false)];
+        for (presented, want) in cases {
+            assert_eq!(pin.matches(presented), want, "presented={presented}");
+        }
+    }
 }
