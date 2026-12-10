@@ -2780,9 +2780,21 @@ fn tone_table_maps_exposed_mid_gray() {
     assert_eq!(rendered, thumbnail(&image, exposure, size));
 }
 
+fn profile_from_placeholder(text: &str) -> ColorProfile {
+    use std::sync::OnceLock;
+    static CUBE: OnceLock<String> = OnceLock::new();
+    let cube = CUBE.get_or_init(|| ProfileLut::data(&vec![[0u16; 3]; 65 * 65 * 65]));
+    ColorProfile::from_json(&text.replacen("AA", cube, 1)).unwrap()
+}
+
+fn without_lattice(mut profile: ColorProfile) -> ColorProfile {
+    profile.lut3d.data.clear();
+    profile
+}
+
 #[test]
 fn profile_tone_maps_exposed_mid_gray() {
-    let profile = ColorProfile::from_json(
+    let profile = without_lattice(profile_from_placeholder(
         r#"{
       "id": "four",
       "schema": 1,
@@ -2790,9 +2802,7 @@ fn profile_tone_maps_exposed_mid_gray() {
       "tone": [0, 20, 40, 80],
       "matrix": [[1, 0, 0, 1], [1, 0, 0, 1], [1, 0, 0, 1], [1, 0, 0, 1]],
       "lut3d": { "size": 65, "encoding": "srgb16", "data": "AA" }
-    }"#,
-    )
-    .unwrap();
+    }"#));
     let image = Image::new(1, 1, vec![118, 118, 118])
         .unwrap()
         .with_profile(&profile)
@@ -2823,7 +2833,7 @@ fn profile_with_matrix(row: impl Fn(usize) -> [f64; 4]) -> ColorProfile {
     let json = format!(
         r#"{{"id":"grade","schema":1,"bins":256,"tone":[{tone}],"matrix":[{matrix}],"lut3d":{{"size":65,"encoding":"srgb16","data":"AA"}}}}"#
     );
-    ColorProfile::from_json(&json).unwrap()
+    without_lattice(profile_from_placeholder(&json))
 }
 
 #[test]
@@ -2918,7 +2928,7 @@ fn profile_chroma_uses_the_matrix_at_the_pixel_mean() {
 
 #[test]
 fn profile_with_an_empty_matrix_is_refused() {
-    let mut profile = ColorProfile::from_json(
+    let mut profile = profile_from_placeholder(
         r#"{
       "id": "plain",
       "schema": 1,
@@ -2927,8 +2937,7 @@ fn profile_with_an_empty_matrix_is_refused() {
       "matrix": [[1, 0, 0, 1]],
       "lut3d": { "size": 65, "encoding": "srgb16", "data": "AA" }
     }"#,
-    )
-    .unwrap();
+    );
     profile.matrix.clear();
     let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
     assert!(image.with_profile(&profile).is_none());
@@ -2936,7 +2945,7 @@ fn profile_with_an_empty_matrix_is_refused() {
 
 #[test]
 fn profile_tone_rejects_a_sample_past_255() {
-    let profile = ColorProfile::from_json(
+    let profile = profile_from_placeholder(
         r#"{
       "id": "wide",
       "schema": 1,
@@ -2945,8 +2954,7 @@ fn profile_tone_rejects_a_sample_past_255() {
       "matrix": [[1, 0, 0, 1]],
       "lut3d": { "size": 65, "encoding": "srgb16", "data": "AA" }
     }"#,
-    )
-    .unwrap();
+    );
     let image = Image::new(1, 1, vec![118, 118, 118]).unwrap();
     assert!(image.with_profile(&profile).is_none());
 }
@@ -3004,7 +3012,7 @@ fn identity_lut_leaves_the_ungraded_pixel() {
 
 #[test]
 fn identity_lut_keeps_exposed_mid_gray() {
-    let profile = ColorProfile::from_json(
+    let profile = profile_from_placeholder(
         r#"{
       "id": "four",
       "schema": 1,
@@ -3013,8 +3021,7 @@ fn identity_lut_keeps_exposed_mid_gray() {
       "matrix": [[1, 0, 0, 1], [1, 0, 0, 1], [1, 0, 0, 1], [1, 0, 0, 1]],
       "lut3d": { "size": 65, "encoding": "srgb16", "data": "AA" }
     }"#,
-    )
-    .unwrap();
+    );
     let profile = with_lattice(profile, &identity_lattice());
     let image = Image::new(1, 1, vec![118, 118, 118])
         .unwrap()
@@ -3027,7 +3034,7 @@ fn identity_lut_keeps_exposed_mid_gray() {
 #[test]
 fn constant_lut_paints_the_preview() {
     let color = [srgb16_code(7), srgb16_code(8), srgb16_code(9)];
-    let profile = ColorProfile::from_json(
+    let profile = profile_from_placeholder(
         r#"{
       "id": "four",
       "schema": 1,
@@ -3036,8 +3043,7 @@ fn constant_lut_paints_the_preview() {
       "matrix": [[0.5, 0, 0, 0.5], [0.5, 0, 0, 0.5], [0.5, 0, 0, 0.5], [0.5, 0, 0, 0.5]],
       "lut3d": { "size": 65, "encoding": "srgb16", "data": "AA" }
     }"#,
-    )
-    .unwrap();
+    );
     let profile = with_lattice(profile, &constant_lattice(65, color));
     let image = Image::new(1, 1, vec![118, 118, 118])
         .unwrap()
@@ -3059,7 +3065,7 @@ fn lut_size_other_than_65_is_rejected_and_unused() {
     let color = [srgb16_code(7), srgb16_code(8), srgb16_code(9)];
     assert!(ProfileLut::new(33, constant_lattice(33, color)).is_none());
     assert!(ProfileLut::new(65, constant_lattice(33, color)).is_none());
-    let profile = ColorProfile::from_json(
+    let profile = profile_from_placeholder(
         r#"{
       "id": "four",
       "schema": 1,
@@ -3068,8 +3074,7 @@ fn lut_size_other_than_65_is_rejected_and_unused() {
       "matrix": [[1, 0, 0, 1], [1, 0, 0, 1], [1, 0, 0, 1], [1, 0, 0, 1]],
       "lut3d": { "size": 65, "encoding": "srgb16", "data": "AA" }
     }"#,
-    )
-    .unwrap();
+    );
     let profile = with_lattice(profile, &constant_lattice(33, color));
     let image = Image::new(1, 1, vec![118, 118, 118])
         .unwrap()

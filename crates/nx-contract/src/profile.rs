@@ -102,6 +102,9 @@ impl ColorProfile {
             if !sample.is_finite() {
                 return Err(Error::Shape);
             }
+            if !(0.0..=65535.0).contains(sample) {
+                return Err(Error::Shape);
+            }
             if let Some(previous) = previous {
                 if *sample < previous {
                     return Err(Error::Shape);
@@ -114,8 +117,27 @@ impl ColorProfile {
                 return Err(Error::Shape);
             }
         }
-        Ok(())
+        check_srgb16_cube(&self.lut3d.data)
     }
+}
+
+fn check_srgb16_cube(data: &str) -> Result<(), Error> {
+    let mut samples = 0usize;
+    let mut channel = 0usize;
+    for part in data.split(',') {
+        if part.parse::<u16>().is_err() {
+            return Err(Error::Shape);
+        }
+        channel += 1;
+        if channel == 3 {
+            samples += 1;
+            channel = 0;
+        }
+    }
+    if channel != 0 || samples != (LUT_SIZE as usize).pow(3) {
+        return Err(Error::Shape);
+    }
+    Ok(())
 }
 
 fn parse_bins(value: &Value) -> Result<usize, Error> {

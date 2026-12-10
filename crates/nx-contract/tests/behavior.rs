@@ -198,8 +198,20 @@ fn rating_is_zero_through_five() {
     assert_eq!(Rating::new(-1), Err(Error::Rating));
 }
 
+fn srgb16_cube(samples: usize) -> String {
+    let mut data = String::with_capacity(samples * 6);
+    for index in 0..samples {
+        if index > 0 {
+            data.push(',');
+        }
+        data.push_str("0,0,0");
+    }
+    data
+}
+
 #[test]
 fn lut3d_is_size_65_srgb16() {
+    let data = srgb16_cube(65 * 65 * 65);
     let ok = r#"{
       "id": "standard",
       "schema": 1,
@@ -207,13 +219,14 @@ fn lut3d_is_size_65_srgb16() {
       "tone": [0],
       "matrix": [[1, 0, 0, 1]],
       "lut3d": { "size": 65, "encoding": "srgb16", "data": "AA" }
-    }"#;
-    let profile = ColorProfile::from_json(ok).unwrap();
+    }"#
+    .replacen("AA", &data, 1);
+    let profile = ColorProfile::from_json(&ok).unwrap();
     assert_eq!(profile.id, "standard");
     assert!(!profile.schema.is_newer());
     assert_eq!(profile.lut3d.size(), 65);
     assert_eq!(profile.lut3d.encoding.as_str(), "srgb16");
-    assert_eq!(profile.lut3d.data, "AA");
+    assert_eq!(profile.lut3d.data, data);
     assert_eq!(
         ColorProfile::from_json(&profile.to_json().unwrap()).unwrap(),
         profile
@@ -223,7 +236,7 @@ fn lut3d_is_size_65_srgb16() {
     let newer = ColorProfile::from_json(&newer).unwrap();
     assert!(newer.schema.is_newer());
     assert_eq!(newer.id, "standard");
-    assert_eq!(newer.lut3d.data, "AA");
+    assert_eq!(newer.lut3d.data, data);
 
     let bad_size = ok.replace(r#""size": 65"#, r#""size": 33"#);
     assert_eq!(
@@ -243,11 +256,44 @@ fn lut3d_is_size_65_srgb16() {
       "tone": [2, 1],
       "matrix": [[1, 0, 0, 1], [1, 0, 0, 1]],
       "lut3d": { "size": 65, "encoding": "srgb16", "data": "AA" }
-    }"#;
+    }"#
+    .replacen("AA", &data, 1);
     assert_eq!(
-        ColorProfile::from_json(decreasing).unwrap_err(),
+        ColorProfile::from_json(&decreasing).unwrap_err(),
         Error::Shape
     );
+}
+
+#[test]
+fn color_profile_rejects_tone_or_cube_outside_u16() {
+    let samples = 65 * 65 * 65;
+    let cube = srgb16_cube(samples);
+    let short = srgb16_cube(samples - 1);
+    let wide = cube.replacen("0", "65536", 1);
+    let cases = [
+        ("tone 65535", "65535", cube.as_str(), true),
+        ("tone 65536", "65536", cube.as_str(), false),
+        ("tone below 0", "-1", cube.as_str(), false),
+        ("cube short by one sample", "0", short.as_str(), false),
+        ("channel 65536", "0", wide.as_str(), false),
+    ];
+    for (label, tone, data, accept) in cases {
+        let json = format!(
+            r#"{{"id":"standard","schema":1,"bins":1,"tone":[{tone}],"matrix":[[1,0,0,1]],"lut3d":{{"size":65,"encoding":"srgb16","data":"{data}"}}}}"#
+        );
+        let parsed = ColorProfile::from_json(&json);
+        if accept {
+            let profile = parsed.unwrap();
+            assert_eq!(profile.tone, vec![tone.parse::<f64>().unwrap()], "{label}");
+            assert_eq!(
+                ColorProfile::from_json(&profile.to_json().unwrap()).unwrap(),
+                profile,
+                "{label}"
+            );
+        } else {
+            assert_eq!(parsed.unwrap_err(), Error::Shape, "{label}");
+        }
+    }
 }
 
 #[test]
