@@ -40,7 +40,7 @@ impl ChromaMatrix {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct ChromaTable {
     matrices: Vec<ChromaMatrix>,
 }
@@ -63,7 +63,7 @@ impl ChromaTable {
 /// Monotonic output codes, one per brightness bin.
 ///
 /// Encoded channel `c` reads bin `c * len / 256`.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ToneTable {
     codes: Vec<u8>,
 }
@@ -84,7 +84,7 @@ impl ToneTable {
 }
 
 /// 65x65x65 sRGB-16 lattice. Point `(r, g, b)` is index `(r * 65 + g) * 65 + b`.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ProfileLut {
     samples: Vec<[u16; 3]>,
 }
@@ -287,6 +287,52 @@ pub fn render(source: &Image, exposure: Exposure, size: OutputSize) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Copies a source rectangle, then resizes and exposes that copy the same way as `render`.
+/// `x`, `y`, `w`, and `h` are source pixels. The copy keeps the source chroma, tone, and profile LUT.
+/// The result is empty when `w` is 0, `h` is 0, or the rectangle does not fit in the source.
+pub fn render_crop(
+    source: &Image,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    exposure: Exposure,
+    size: OutputSize,
+) -> Vec<u8> {
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    let Some(right) = x.checked_add(w) else {
+        return Vec::new();
+    };
+    let Some(bottom) = y.checked_add(h) else {
+        return Vec::new();
+    };
+    if right > source.width || bottom > source.height {
+        return Vec::new();
+    }
+
+    let origin_x = x as usize;
+    let origin_y = y as usize;
+    let rect_w = w as usize;
+    let rect_h = h as usize;
+    let src_w = source.width as usize;
+    let mut rgb = Vec::with_capacity(rect_w * rect_h * 3);
+    for row in 0..rect_h {
+        let start = ((origin_y + row) * src_w + origin_x) * 3;
+        rgb.extend_from_slice(&source.rgb[start..start + rect_w * 3]);
+    }
+    let cropped = Image {
+        width: w,
+        height: h,
+        rgb,
+        chroma: source.chroma.clone(),
+        tone: source.tone.clone(),
+        lut: source.lut.clone(),
+    };
+    render(&cropped, exposure, size)
 }
 
 pub fn render_nxa(source: &Image, nxa: &Nxa, size: OutputSize) -> Vec<u8> {
@@ -788,7 +834,7 @@ mod tests {
         Adjust, CurvePoint, Exposure, Nxa, Percent100, SchemaVersion, Unit100, WhiteBalance,
     };
 
-    use super::{render, render_nxa, Image, OutputSize};
+    use super::{render, render_crop, render_nxa, Image, OutputSize};
 
     fn frame() -> OutputSize {
         OutputSize {
@@ -940,5 +986,46 @@ mod tests {
             CurvePoint { x: 0.0, y: 255.0 },
         ]);
         assert!(decreasing.is_empty());
+    }
+
+    #[test]
+    fn render_crop_copies_the_rectangle_before_resize() {
+        let source = Image::new(2, 2, vec![255, 118, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]).unwrap();
+        let exposure = Exposure::new(0.0).unwrap();
+        let size = OutputSize {
+            width: 2,
+            height: 2,
+        };
+        let brighter = Exposure::new(1.0).unwrap();
+
+        assert!(render_crop(&source, 0, 0, 0, 2, exposure, size).is_empty());
+        assert!(render_crop(&source, 0, 0, 2, 0, exposure, size).is_empty());
+        assert!(render_crop(&source, 1, 0, 2, 1, exposure, size).is_empty());
+        assert!(render_crop(&source, 0, 1, 1, 2, exposure, size).is_empty());
+        assert!(render_crop(&source, u32::MAX, 0, 1, 1, exposure, size).is_empty());
+
+        assert_eq!(
+            render_crop(&source, 0, 0, 2, 2, brighter, size),
+            render(&source, brighter, size)
+        );
+        assert_eq!(
+            render_crop(&source, 0, 0, 1, 1, exposure, frame()),
+            [255, 118, 0]
+        );
+        assert_eq!(
+            render_crop(
+                &source,
+                0,
+                0,
+                1,
+                1,
+                exposure,
+                OutputSize {
+                    width: 2,
+                    height: 1,
+                },
+            ),
+            [255, 118, 0, 255, 118, 0]
+        );
     }
 }
