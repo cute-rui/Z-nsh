@@ -1,6 +1,6 @@
 use std::f64::consts::FRAC_1_SQRT_2;
 
-use nx_contract::{Adjust, ColorProfile, CurvePoint, Exposure, Nxa, LUT_SIZE};
+use nx_contract::{Adjust, ColorProfile, CurvePoint, Exposure, Nxa, Sharpen, LUT_SIZE};
 
 /// Row-major 2x2 mix of encoded chroma `(q1, q2)`.
 ///
@@ -341,10 +341,44 @@ pub fn render_nxa(source: &Image, nxa: &Nxa, size: OutputSize) -> Vec<u8> {
         .and_then(|adjust| adjust.exposure)
         .unwrap_or(Exposure::new(0.0).expect("zero stops is in range"));
     let exposed = render(source, exposure, size);
-    match adjust {
+    let graded = match adjust {
         Some(adjust) => apply_adjust(exposed, adjust),
         None => exposed,
+    };
+    match adjust.and_then(|adjust| adjust.sharpen.as_ref()) {
+        Some(sharpen) => apply_sharpen(graded, size.width, sharpen),
+        None => graded,
     }
+}
+
+fn apply_sharpen(rgb: Vec<u8>, width: u32, sharpen: &Sharpen) -> Vec<u8> {
+    let Some(amount) = sharpen.amount.filter(|amount| *amount != 0.0) else {
+        return rgb;
+    };
+    let threshold = sharpen.threshold.unwrap_or(0.0);
+    let width = width as usize;
+    if width < 2 || rgb.is_empty() {
+        return rgb;
+    }
+    let mut out = rgb.clone();
+    let row_bytes = width * 3;
+    let height = rgb.len() / row_bytes;
+    for y in 0..height {
+        let row = y * row_bytes;
+        for x in 1..width - 1 {
+            for channel in 0..3 {
+                let index = row + x * 3 + channel;
+                let center = f64::from(rgb[index]);
+                let mean = (f64::from(rgb[index - 3]) + f64::from(rgb[index + 3])) / 2.0;
+                let diff = center - mean;
+                if diff.abs() < threshold {
+                    continue;
+                }
+                out[index] = round_code(center + diff * amount / 100.0);
+            }
+        }
+    }
+    out
 }
 
 fn scale_thousandths(percent: f64) -> i32 {
@@ -831,7 +865,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use nx_contract::{
-        Adjust, CurvePoint, Exposure, Nxa, Percent100, SchemaVersion, Unit100, WhiteBalance,
+        Adjust, CurvePoint, Exposure, Nxa, Percent100, SchemaVersion, Sharpen, Unit100,
+        WhiteBalance,
     };
 
     use super::{render, render_crop, render_nxa, Image, OutputSize};
@@ -986,6 +1021,58 @@ mod tests {
             CurvePoint { x: 0.0, y: 255.0 },
         ]);
         assert!(decreasing.is_empty());
+    }
+
+    #[test]
+    fn render_nxa_sharpens_a_row_from_left_and_right() {
+        let source = [0u8, 0, 0, 10, 10, 10, 0, 0, 0];
+        let image = Image::new(3, 1, source.to_vec()).unwrap();
+        let size = OutputSize {
+            width: 3,
+            height: 1,
+        };
+        let plain = render(&image, Exposure::new(0.0).unwrap(), size);
+        assert_eq!(plain, source);
+
+        let mut bare = nxa(Adjust::default());
+        assert_eq!(render_nxa(&image, &bare, size), plain);
+        bare.adjust = None;
+        assert_eq!(render_nxa(&image, &bare, size), plain);
+
+        let moved = [0u8, 0, 0, 20, 20, 20, 0, 0, 0];
+        let cases = [
+            (Some(0.0), Some(1.0), Some(0.0), &source[..]),
+            (Some(100.0), Some(1.0), Some(0.0), &moved[..]),
+            (Some(100.0), Some(2.0), Some(0.0), &moved[..]),
+            (Some(100.0), Some(1.0), Some(10.0), &moved[..]),
+            (Some(100.0), Some(1.0), Some(11.0), &source[..]),
+            (None, Some(1.0), Some(0.0), &source[..]),
+        ];
+        for (amount, radius, threshold, want) in cases {
+            let mut adjust = Adjust::default();
+            adjust.sharpen = Some(Sharpen {
+                amount,
+                radius,
+                threshold,
+            });
+            assert_eq!(
+                render_nxa(&image, &nxa(adjust), size),
+                want,
+                "amount={amount:?} radius={radius:?} threshold={threshold:?}"
+            );
+        }
+
+        let dark = Image::new(3, 1, vec![255, 255, 255, 10, 10, 10, 255, 255, 255]).unwrap();
+        let mut clamped = Adjust::default();
+        clamped.sharpen = Some(Sharpen {
+            amount: Some(100.0),
+            radius: Some(1.0),
+            threshold: Some(0.0),
+        });
+        assert_eq!(
+            render_nxa(&dark, &nxa(clamped), size),
+            [255, 255, 255, 0, 0, 0, 255, 255, 255]
+        );
     }
 
     #[test]
