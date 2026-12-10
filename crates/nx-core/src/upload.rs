@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use nx_contract::{PutMeta, Retry, UploadErrorCode};
@@ -20,6 +21,23 @@ pub struct PutResult {
     pub wrote: bool,
 }
 
+pub trait UploadTarget {
+    fn probe(&mut self);
+    fn put(&mut self, meta: &PutMeta, body: &[u8]);
+    fn resume(&mut self, handle: &str, offset: u64);
+    fn stat(&mut self, handle: &str);
+    fn remove(&mut self, handle: &str);
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UploadJob {
+    Probe,
+    Put { meta: PutMeta, body: Vec<u8> },
+    Resume { handle: String, offset: u64 },
+    Stat { handle: String },
+    Remove { handle: String },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Stored {
     handle: Handle,
@@ -32,6 +50,8 @@ pub struct UploadQueue {
     objects: BTreeMap<(String, String), Stored>,
     attempts: Vec<AttemptAction>,
     paused: bool,
+    next_task: u64,
+    tasks: BTreeMap<(Reverse<u8>, u64), UploadJob>,
 }
 
 impl UploadQueue {
@@ -103,6 +123,26 @@ impl UploadQueue {
         &self.attempts
     }
 
+    pub fn enqueue(&mut self, priority: u8, job: UploadJob) {
+        self.next_task += 1;
+        self.tasks.insert((Reverse(priority), self.next_task), job);
+    }
+
+    pub fn dispatch(&mut self, target: &mut dyn UploadTarget) {
+        if self.paused {
+            return;
+        }
+        while let Some((_, job)) = self.tasks.pop_first() {
+            match job {
+                UploadJob::Probe => target.probe(),
+                UploadJob::Put { meta, body } => target.put(&meta, &body),
+                UploadJob::Resume { handle, offset } => target.resume(&handle, offset),
+                UploadJob::Stat { handle } => target.stat(&handle),
+                UploadJob::Remove { handle } => target.remove(&handle),
+            }
+        }
+    }
+
     fn already_stored(&self, key: &(String, String)) -> Option<PutResult> {
         self.objects.get(key).map(|stored| PutResult {
             handle: stored.handle,
@@ -132,5 +172,153 @@ fn action_for(code: UploadErrorCode) -> AttemptAction {
         Retry::RefreshCredentials => AttemptAction::RefreshCredentials,
         Retry::Backoff => AttemptAction::Backoff,
         Retry::NoRetry => AttemptAction::Stop,
+    }
+}
+
+pub fn classify_http(status: u16) -> AttemptAction {
+    match status {
+        408 | 429 | 500..=599 => AttemptAction::Backoff,
+        _ => AttemptAction::Stop,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{classify_http, AttemptAction, UploadJob, UploadQueue, UploadTarget};
+    use nx_contract::PutMeta;
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum Call {
+        Probe,
+        Put { name: String, body: Vec<u8> },
+        Resume { handle: String, offset: u64 },
+        Stat { handle: String },
+        Remove { handle: String },
+    }
+
+    #[derive(Debug, Default)]
+    struct MemoryTarget {
+        calls: Vec<Call>,
+    }
+
+    impl UploadTarget for MemoryTarget {
+        fn probe(&mut self) {
+            self.calls.push(Call::Probe);
+        }
+
+        fn put(&mut self, meta: &PutMeta, body: &[u8]) {
+            self.calls.push(Call::Put {
+                name: meta.name.clone(),
+                body: body.to_vec(),
+            });
+        }
+
+        fn resume(&mut self, handle: &str, offset: u64) {
+            self.calls.push(Call::Resume {
+                handle: handle.to_string(),
+                offset,
+            });
+        }
+
+        fn stat(&mut self, handle: &str) {
+            self.calls.push(Call::Stat {
+                handle: handle.to_string(),
+            });
+        }
+
+        fn remove(&mut self, handle: &str) {
+            self.calls.push(Call::Remove {
+                handle: handle.to_string(),
+            });
+        }
+    }
+
+    fn meta(name: &str) -> PutMeta {
+        PutMeta {
+            name: name.to_string(),
+            size: 1,
+            sha256: name.to_string(),
+            content_type: "image/jpeg".to_string(),
+            tags: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn dispatch_orders_by_priority_and_stays_quiet_while_paused() {
+        let mut queue = UploadQueue::default();
+        queue.enqueue(
+            1,
+            UploadJob::Remove {
+                handle: "remove".to_string(),
+            },
+        );
+        queue.enqueue(
+            4,
+            UploadJob::Put {
+                meta: meta("put"),
+                body: b"x".to_vec(),
+            },
+        );
+        queue.enqueue(4, UploadJob::Probe);
+        queue.enqueue(
+            3,
+            UploadJob::Resume {
+                handle: "resume".to_string(),
+                offset: 8,
+            },
+        );
+        queue.enqueue(
+            9,
+            UploadJob::Stat {
+                handle: "stat".to_string(),
+            },
+        );
+
+        let mut target = MemoryTarget::default();
+        queue.pause();
+        queue.dispatch(&mut target);
+        assert!(target.calls.is_empty());
+
+        queue.resume();
+        queue.dispatch(&mut target);
+        assert_eq!(
+            target.calls,
+            vec![
+                Call::Stat {
+                    handle: "stat".to_string(),
+                },
+                Call::Put {
+                    name: "put".to_string(),
+                    body: b"x".to_vec(),
+                },
+                Call::Probe,
+                Call::Resume {
+                    handle: "resume".to_string(),
+                    offset: 8,
+                },
+                Call::Remove {
+                    handle: "remove".to_string(),
+                },
+            ]
+        );
+
+        let recorded = target.calls.clone();
+        queue.dispatch(&mut target);
+        assert_eq!(target.calls, recorded);
+    }
+
+    #[test]
+    fn classify_http_follows_the_retry_boundary() {
+        let cases = [
+            (399, AttemptAction::Stop),
+            (400, AttemptAction::Stop),
+            (408, AttemptAction::Backoff),
+            (429, AttemptAction::Backoff),
+            (499, AttemptAction::Stop),
+            (500, AttemptAction::Backoff),
+        ];
+        for (status, want) in cases {
+            assert_eq!(classify_http(status), want, "status={status}");
+        }
     }
 }
