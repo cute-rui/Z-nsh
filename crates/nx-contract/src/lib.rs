@@ -14,8 +14,8 @@ pub use schema::SchemaVersion;
 pub use serde_json::Value;
 
 pub use adjust::{
-    Adjust, CurvePoint, Exposure, LchBand, Lens, LocalAdjust, LutMode, NoiseReduction, Percent100,
-    Sharpen, Unit100, UserLut, WhiteBalance,
+    Adjust, AdjustField, CurvePoint, Exposure, LchBand, Lens, LocalAdjust, LutMode,
+    NoiseReduction, Percent100, Sharpen, Unit100, UserLut, WhiteBalance,
 };
 pub use camera::{
     ConfigCharacteristic, FrameSource, NetworkConfig, UvcBackend, BLE_CONFIG_BASE, BLE_DEVICE_INFO,

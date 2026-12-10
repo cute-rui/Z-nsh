@@ -193,6 +193,17 @@ pub struct Adjust {
     pub extra: BTreeMap<String, Value>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdjustField {
+    Exposure,
+    Contrast,
+    Highlights,
+    Shadows,
+    WhiteBalance,
+    Saturation,
+    Curve,
+}
+
 impl Adjust {
     pub fn from_json(text: &str) -> Result<Self, Error> {
         Self::from_map(json::parse_object(text)?)
@@ -200,6 +211,22 @@ impl Adjust {
 
     pub fn to_json(&self) -> Result<String, Error> {
         json::to_text(&self.to_value()?)
+    }
+
+    pub fn copy_subset(&self, fields: &[AdjustField]) -> Adjust {
+        let mut copy = Adjust::default();
+        for field in fields {
+            match field {
+                AdjustField::Exposure => copy.exposure = self.exposure.clone(),
+                AdjustField::Contrast => copy.contrast = self.contrast.clone(),
+                AdjustField::Highlights => copy.highlights = self.highlights.clone(),
+                AdjustField::Shadows => copy.shadows = self.shadows.clone(),
+                AdjustField::WhiteBalance => copy.wb = self.wb.clone(),
+                AdjustField::Saturation => copy.saturation = self.saturation.clone(),
+                AdjustField::Curve => copy.curve = self.curve.clone(),
+            }
+        }
+        copy
     }
 
     pub(crate) fn from_value(value: Value) -> Result<Self, Error> {
@@ -714,5 +741,25 @@ mod tests {
             Some("keep-sharpen")
         );
         assert_eq!(again.exposure.map(Exposure::value), Some(0.3));
+    }
+
+    #[test]
+    fn copy_subset_copies_named_fields_only() {
+        let source = Adjust {
+            exposure: Some(Exposure::new(0.4).expect("exposure")),
+            contrast: Some(Percent100::new(15.0).expect("contrast")),
+            saturation: Some(Percent100::new(-20.0).expect("saturation")),
+            ..Adjust::default()
+        };
+        let copied = source.copy_subset(&[AdjustField::Exposure, AdjustField::Contrast]);
+        assert_eq!(
+            copied,
+            Adjust {
+                exposure: source.exposure,
+                contrast: source.contrast,
+                ..Adjust::default()
+            }
+        );
+        assert_eq!(source.copy_subset(&[]), Adjust::default());
     }
 }
