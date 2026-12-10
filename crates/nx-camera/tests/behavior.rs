@@ -202,15 +202,34 @@ fn reconnect_stops_at_five_after_the_link_drops() {
     assert!(session.is_up());
     session.reconnect().expect("still up");
     assert_eq!(session.attempts(), 0);
+    session.heartbeat(9999).expect("inside the timeout");
+    assert!(session.is_up());
     session.drop_link();
     assert!(!session.is_up());
+    assert_eq!(session.attempts(), 0);
     for expected in 1..=5 {
-        assert_eq!(session.reconnect(), Err(LinkFailure::Timeout));
+        session.reconnect().expect("restore");
         assert_eq!(session.attempts(), expected);
+        assert!(session.is_up());
+        if expected == 1 {
+            assert_eq!(session.backoff_ms(), 1000);
+        }
+        if expected == 5 {
+            assert_eq!(session.backoff_ms(), 16000);
+        }
     }
     assert_eq!(session.reconnect(), Err(LinkFailure::Timeout));
     assert_eq!(session.attempts(), 5);
     assert!(!session.is_up());
+    let attempts = session.attempts();
+    session.close();
+    assert!(!session.is_up());
+    assert_eq!(session.reconnect(), Err(LinkFailure::Timeout));
+    assert_eq!(session.attempts(), attempts);
+    let mut session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("reopen");
+    assert_eq!(session.heartbeat(10000), Err(LinkFailure::Timeout));
+    assert!(!session.is_up());
+    assert_eq!(session.attempts(), 0);
 }
 
 #[test]
