@@ -1,6 +1,6 @@
 use std::f64::consts::FRAC_1_SQRT_2;
 
-use nx_contract::{ColorProfile, Exposure, Nxa, LUT_SIZE};
+use nx_contract::{Adjust, ColorProfile, Exposure, Nxa, LUT_SIZE};
 
 /// Row-major 2x2 mix of encoded chroma `(q1, q2)`.
 ///
@@ -290,12 +290,83 @@ pub fn render(source: &Image, exposure: Exposure, size: OutputSize) -> Vec<u8> {
 }
 
 pub fn render_nxa(source: &Image, nxa: &Nxa, size: OutputSize) -> Vec<u8> {
-    let exposure = nxa
-        .adjust
-        .as_ref()
+    let adjust = nxa.adjust.as_ref();
+    let exposure = adjust
         .and_then(|adjust| adjust.exposure)
         .unwrap_or(Exposure::new(0.0).expect("zero stops is in range"));
-    render(source, exposure, size)
+    let exposed = render(source, exposure, size);
+    match adjust {
+        Some(adjust) => apply_adjust(exposed, adjust),
+        None => exposed,
+    }
+}
+
+fn scale_thousandths(percent: f64) -> i32 {
+    (1000.0 + percent * 10.0).round() as i32
+}
+
+fn strength_thousandths(percent: f64) -> i32 {
+    (percent * 10.0).round() as i32
+}
+
+fn unit_to_code(unit: f64) -> u8 {
+    (unit / 100.0 * 255.0).round() as u8
+}
+
+fn apply_adjust(exposed: Vec<u8>, adjust: &Adjust) -> Vec<u8> {
+    let levels = adjust
+        .black_point
+        .zip(adjust.white_point)
+        .map(|(black, white)| (unit_to_code(black.value()), unit_to_code(white.value())));
+    if let Some((black, white)) = levels {
+        if white <= black {
+            return Vec::new();
+        }
+    }
+    let gains = adjust
+        .wb
+        .as_ref()
+        .and_then(|wb| wb.gains)
+        .filter(|gains| gains.iter().copied().all(f64::is_finite));
+    let mut graded = Vec::with_capacity(exposed.len());
+    for chunk in exposed.chunks_exact(3) {
+        let Some(rgb) = adjust_pixel([chunk[0], chunk[1], chunk[2]], adjust, gains, levels) else {
+            return Vec::new();
+        };
+        graded.extend_from_slice(&rgb);
+    }
+    graded
+}
+
+fn adjust_pixel(
+    mut rgb: [u8; 3],
+    adjust: &Adjust,
+    gains: Option<[f64; 3]>,
+    levels: Option<(u8, u8)>,
+) -> Option<[u8; 3]> {
+    if let Some(gains) = gains {
+        rgb = [
+            round_code(f64::from(rgb[0]) * gains[0]),
+            round_code(f64::from(rgb[1]) * gains[1]),
+            round_code(f64::from(rgb[2]) * gains[2]),
+        ];
+    }
+    if let Some(contrast) = adjust.contrast {
+        rgb = scale_contrast(rgb, scale_thousandths(contrast.value()))?;
+    }
+    if let Some(saturation) = adjust.saturation {
+        rgb = scale_saturation(rgb, scale_thousandths(saturation.value()))?;
+    }
+    if let Some(highlights) = adjust.highlights.filter(|value| value.value() > 0.0) {
+        rgb = pull_highlights(rgb, strength_thousandths(highlights.value()))?;
+    }
+    if let Some(shadows) = adjust.shadows.filter(|value| value.value() > 0.0) {
+        rgb = lift_shadows(rgb, strength_thousandths(shadows.value()))?;
+    }
+    if let Some((black, white)) = levels {
+        rgb = stretch_levels(rgb, black, white)?;
+    }
+    Some(rgb)
 }
 
 pub fn preview(source: &Image, exposure: Exposure, size: OutputSize) -> Vec<u8> {
@@ -681,4 +752,132 @@ fn linear_to_srgb8(linear: f64) -> u8 {
         1.055 * x.powf(1.0 / 2.4) - 0.055
     };
     (encoded * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use nx_contract::{Adjust, Exposure, Nxa, Percent100, SchemaVersion, Unit100, WhiteBalance};
+
+    use super::{render, render_nxa, Image, OutputSize};
+
+    fn frame() -> OutputSize {
+        OutputSize {
+            width: 1,
+            height: 1,
+        }
+    }
+
+    fn image() -> Image {
+        Image::new(1, 1, vec![255, 118, 0]).unwrap()
+    }
+
+    fn nxa(adjust: Adjust) -> Nxa {
+        Nxa {
+            schema: SchemaVersion::parse(1).unwrap(),
+            name: "grade".to_string(),
+            style_id: None,
+            adjust: Some(adjust),
+            created_at: None,
+            extra: BTreeMap::new(),
+        }
+    }
+
+    fn percent(value: f64) -> Option<Percent100> {
+        Some(Percent100::new(value).unwrap())
+    }
+
+    fn unit(value: f64) -> Option<Unit100> {
+        Some(Unit100::new(value).unwrap())
+    }
+
+    #[test]
+    fn render_nxa_applies_the_adjust_set_on_one_pixel() {
+        let image = image();
+        let size = frame();
+        let plain = render(&image, Exposure::new(0.0).unwrap(), size);
+        assert_eq!(plain, [255, 118, 0]);
+
+        let grade = |adjust: Adjust| render_nxa(&image, &nxa(adjust), size);
+
+        assert_eq!(grade(Adjust::default()), plain);
+        let mut bare = nxa(Adjust::default());
+        bare.adjust = None;
+        assert_eq!(render_nxa(&image, &bare, size), plain);
+
+        let mut exposed = Adjust::default();
+        exposed.exposure = Some(Exposure::new(1.0).unwrap());
+        exposed.contrast = percent(0.0);
+        assert_eq!(
+            render_nxa(&image, &nxa(exposed), size),
+            render(&image, Exposure::new(1.0).unwrap(), size)
+        );
+
+        let mut contrast = Adjust::default();
+        contrast.contrast = percent(0.0);
+        assert_eq!(grade(contrast), plain);
+        let mut flat = Adjust::default();
+        flat.contrast = percent(-100.0);
+        assert_eq!(grade(flat), [118, 118, 118]);
+
+        let mut saturation = Adjust::default();
+        saturation.saturation = percent(0.0);
+        assert_eq!(grade(saturation), plain);
+        let mut gray = Adjust::default();
+        gray.saturation = percent(-100.0);
+        assert_eq!(grade(gray), [138, 138, 138]);
+
+        let mut highlights_zero = Adjust::default();
+        highlights_zero.highlights = percent(0.0);
+        let held = grade(highlights_zero);
+        assert_eq!(held[0], 255);
+        assert_eq!(held, plain);
+        let mut highlights = Adjust::default();
+        highlights.highlights = percent(100.0);
+        let pulled = grade(highlights);
+        assert!(pulled[0] < 255);
+        assert_eq!(pulled, [200, 118, 0]);
+        let mut highlights_down = Adjust::default();
+        highlights_down.highlights = percent(-100.0);
+        assert_eq!(grade(highlights_down), plain);
+
+        let mut shadows_zero = Adjust::default();
+        shadows_zero.shadows = percent(0.0);
+        assert_eq!(grade(shadows_zero), plain);
+        let mut shadows = Adjust::default();
+        shadows.shadows = percent(100.0);
+        assert_eq!(grade(shadows), [255, 118, 55]);
+
+        let mut collapsed = Adjust::default();
+        collapsed.black_point = unit(0.0);
+        collapsed.white_point = unit(0.0);
+        assert!(grade(collapsed).is_empty());
+        let mut black_only = Adjust::default();
+        black_only.black_point = unit(0.0);
+        assert_eq!(grade(black_only), plain);
+        let mut stretched = Adjust::default();
+        stretched.black_point = unit(0.0);
+        stretched.white_point = unit(50.0);
+        assert_eq!(grade(stretched), [255, 235, 0]);
+
+        let mut gained = Adjust::default();
+        gained.wb = Some(WhiteBalance {
+            mode: None,
+            temp: None,
+            tint: None,
+            gains: Some([0.5, 1.0, 1.0]),
+        });
+        let scaled = grade(gained);
+        assert_ne!(scaled[0], plain[0]);
+        assert_eq!(scaled, [128, 118, 0]);
+        let mut skipped = Adjust::default();
+        skipped.wb = Some(WhiteBalance {
+            mode: None,
+            temp: None,
+            tint: None,
+            gains: Some([0.5, f64::NAN, 1.0]),
+        });
+        assert_eq!(grade(skipped), plain);
+    }
 }
