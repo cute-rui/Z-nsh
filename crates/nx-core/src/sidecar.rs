@@ -315,3 +315,38 @@ fn take_subject(map: &mut Map<String, Value>) -> Result<Vec<String>, SidecarErro
         Some(_) => Err(SidecarError::Contract(Error::Shape)),
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidecarWinner {
+    Sidecar,
+    Row,
+}
+
+pub fn prefer_newer(sidecar_mtime: i64, row_mtime: i64) -> SidecarWinner {
+    if sidecar_mtime >= row_mtime {
+        SidecarWinner::Sidecar
+    } else {
+        SidecarWinner::Row
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{prefer_newer, SidecarWinner};
+
+    #[test]
+    fn prefer_newer_keeps_the_later_mtime() {
+        let cases = [
+            (0, 0, SidecarWinner::Sidecar),
+            (1, 0, SidecarWinner::Sidecar),
+            (0, 1, SidecarWinner::Row),
+        ];
+        for (sidecar_mtime, row_mtime, want) in cases {
+            assert_eq!(
+                prefer_newer(sidecar_mtime, row_mtime),
+                want,
+                "sidecar_mtime={sidecar_mtime} row_mtime={row_mtime}"
+            );
+        }
+    }
+}
