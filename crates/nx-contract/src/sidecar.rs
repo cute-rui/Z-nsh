@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 use crate::adjust::Adjust;
 use crate::error::Error;
@@ -199,6 +200,28 @@ impl Sidecar {
         match self.extra.get(CaptureTime::KEY) {
             None => Ok(None),
             Some(text) => CaptureTime::parse(text).map(Some),
+        }
+    }
+}
+
+pub fn nxs_path(image: &Path) -> PathBuf {
+    image.with_extension("nxs")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::nxs_path;
+
+    #[test]
+    fn jpg_and_jpeg_end_in_img_nxs() {
+        let cases = [
+            ("C:/roll/img.JPG", "C:/roll/img.nxs"),
+            ("img.jpeg", "img.nxs"),
+        ];
+        for (image, sidecar) in cases {
+            assert_eq!(nxs_path(Path::new(image)), PathBuf::from(sidecar), "{image}");
         }
     }
 }
