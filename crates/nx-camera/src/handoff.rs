@@ -58,6 +58,10 @@ where
     }
 }
 
+pub fn autostart(enabled: bool, connected_ms: u64) -> bool {
+    enabled && connected_ms >= 5_000
+}
+
 fn sha256_hex(body: &[u8]) -> String {
     let mut text = String::with_capacity(64);
     for byte in Sha256::digest(body) {
