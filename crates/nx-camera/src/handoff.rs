@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use nx_contract::{PutMeta, Retry, UploadErrorCode};
-use nx_core::{PutResult, UploadQueue};
+use nx_core::{write_leaves_reserve, PutResult, UploadQueue};
 use sha2::{Digest, Sha256};
 
 use crate::capture::Shot;
@@ -25,6 +25,32 @@ where
     let body = shot.body();
     match send(&meta, body) {
         Ok(()) => Ok(queue.put(&meta, body)),
+        Err(code) => {
+            queue.record(code);
+            Err(code.retry())
+        }
+    }
+}
+
+pub fn handoff_leaving_reserve<F>(
+    queue: &mut UploadQueue,
+    shot: &Shot,
+    free: u64,
+    reserve: u64,
+    send: F,
+) -> Result<PutResult, Retry>
+where
+    F: FnOnce(&PutMeta, &[u8]) -> Result<(), UploadErrorCode>,
+{
+    let meta = put_meta(shot);
+    let body = shot.body();
+    if !write_leaves_reserve(free, body.len() as u64, reserve) {
+        return Err(Retry::NoRetry);
+    }
+    match send(&meta, body) {
+        Ok(()) => queue
+            .put_leaving_reserve(&meta, body, free, reserve)
+            .ok_or(Retry::NoRetry),
         Err(code) => {
             queue.record(code);
             Err(code.retry())
