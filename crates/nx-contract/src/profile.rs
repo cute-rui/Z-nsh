@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use serde_json::Value;
 
 use crate::error::Error;
@@ -203,4 +205,32 @@ fn parse_lut(value: Value) -> Result<Lut3d, Error> {
         encoding: LutEncoding::Srgb16,
         data,
     })
+}
+
+pub fn profile_file(dir: &Path, id: &str, revision: u32) -> Result<PathBuf, Error> {
+    if id.is_empty() || revision == 0 {
+        return Err(Error::Shape);
+    }
+    Ok(dir.join(format!("{id}.r{revision}.json")))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use crate::error::Error;
+
+    use super::profile_file;
+
+    #[test]
+    fn each_profile_revision_keeps_its_own_file() {
+        let dir = Path::new("color-profiles");
+        assert_eq!(profile_file(dir, "", 1), Err(Error::Shape));
+        assert_eq!(profile_file(dir, "standard", 0), Err(Error::Shape));
+        let first = profile_file(dir, "standard", 1).unwrap();
+        let second = profile_file(dir, "standard", 2).unwrap();
+        assert_eq!(first, dir.join("standard.r1.json"));
+        assert_eq!(second, dir.join("standard.r2.json"));
+        assert_ne!(first, second);
+    }
 }

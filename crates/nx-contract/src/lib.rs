@@ -23,6 +23,6 @@ pub use camera::{
 };
 pub use library::{AlbumRow, FileRow, FolderRow, PresetRow, RelationRow, TaskRow};
 pub use nxa::Nxa;
-pub use profile::{ColorProfile, Lut3d, LutEncoding, LUT_ENCODING, LUT_SIZE};
+pub use profile::{ColorProfile, Lut3d, LutEncoding, LUT_ENCODING, LUT_SIZE, profile_file};
 pub use sidecar::{CaptureTime, Crop, Gps, Label, Rating, Sidecar};
 pub use upload::{PutMeta, Retry, UploadErrorCode, UploadKind};
