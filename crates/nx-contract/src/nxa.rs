@@ -35,7 +35,14 @@ impl Nxa {
         })
     }
 
+    pub fn is_read_only(&self) -> bool {
+        self.schema.is_newer()
+    }
+
     pub fn to_json(&self) -> Result<String, Error> {
+        if self.is_read_only() {
+            return Err(Error::Schema);
+        }
         let mut map = Object::new();
         map.insert("schema".to_string(), self.schema.to_json());
         map.insert("name".to_string(), Value::String(self.name.clone()));
@@ -50,5 +57,28 @@ impl Nxa {
         }
         json::put_extra(&mut map, &self.extra, KEYS);
         json::to_text(&Value::Object(map))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Nxa;
+    use crate::Error;
+
+    #[test]
+    fn nxa_schema_one_writes_and_two_is_read_only() {
+        let cases = [(1u32, false), (2, true)];
+        for (schema, read_only) in cases {
+            let text = format!(r#"{{"schema":{schema},"name":"n"}}"#);
+            let doc = Nxa::from_json(&text).expect("load");
+            assert_eq!(doc.schema.value(), schema);
+            assert_eq!(doc.is_read_only(), read_only, "schema={schema}");
+            if read_only {
+                assert_eq!(doc.to_json(), Err(Error::Schema));
+            } else {
+                let again = Nxa::from_json(&doc.to_json().expect("write")).expect("reread");
+                assert_eq!(again, doc);
+            }
+        }
     }
 }
