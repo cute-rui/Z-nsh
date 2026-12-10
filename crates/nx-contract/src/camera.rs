@@ -30,3 +30,39 @@ pub struct NetworkConfig {
     pub passphrase: [u8; PASSPHRASE_OCTETS],
     pub mode: u8,
 }
+
+const MODEL_OPERATIONS: &[(&str, &[&str])] = &[
+    ("zn-1000", &["capture"]),
+    ("zn-2000", &["capture", "live-view"]),
+];
+
+pub fn allows(model: &str, operation: &str) -> bool {
+    for &(known, operations) in MODEL_OPERATIONS {
+        if known == model {
+            return operations.contains(&operation);
+        }
+    }
+    false
+}
+
+pub fn visible(model: &str, operation: &str) -> bool {
+    allows(model, operation)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{allows, visible};
+
+    #[test]
+    fn hides_operations_the_model_does_not_list() {
+        let cases = [
+            ("zn-1000", "capture", true),
+            ("zn-1000", "live-view", false),
+            ("zn-unknown", "capture", false),
+        ];
+        for (model, operation, shown) in cases {
+            assert_eq!(allows(model, operation), shown, "{model} {operation}");
+            assert_eq!(visible(model, operation), shown, "{model} {operation}");
+        }
+    }
+}
