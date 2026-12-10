@@ -79,6 +79,16 @@ pub struct File {
     pub capture_time: Option<CaptureTime>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileSort {
+    Name,
+    Mtime,
+    Size,
+    Format,
+    Rating,
+    Label,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Album {
     pub id: AlbumId,
@@ -287,6 +297,29 @@ impl Library {
 
     pub fn files(&self) -> impl Iterator<Item = &File> {
         self.files.values()
+    }
+
+    pub fn files_sorted(&self, sort: FileSort, descending: bool) -> Vec<&File> {
+        let mut files: Vec<&File> = self.files.values().collect();
+        files.sort_by(|left, right| {
+            let by_field = match sort {
+                FileSort::Name => left.name.cmp(&right.name),
+                FileSort::Mtime => left.mtime.cmp(&right.mtime),
+                FileSort::Size => left.size.cmp(&right.size),
+                FileSort::Format => left.format.cmp(&right.format),
+                FileSort::Rating => missing_below(left.rating.map(|rating| rating.value()))
+                    .cmp(&missing_below(right.rating.map(|rating| rating.value()))),
+                FileSort::Label => missing_below(left.label.map(label_rank))
+                    .cmp(&missing_below(right.label.map(label_rank))),
+            };
+            let order = by_field.then(left.id.0.cmp(&right.id.0));
+            if descending {
+                order.reverse()
+            } else {
+                order
+            }
+        });
+        files
     }
 
     pub fn relations(&self) -> impl Iterator<Item = &Relation> {
@@ -662,6 +695,23 @@ impl Library {
                 ids.retain(|id| live.contains(id));
             }
         }
+    }
+}
+
+fn missing_below(rank: Option<u8>) -> i16 {
+    match rank {
+        None => -1,
+        Some(rank) => i16::from(rank),
+    }
+}
+
+fn label_rank(label: Label) -> u8 {
+    match label {
+        Label::Red => 0,
+        Label::Yellow => 1,
+        Label::Green => 2,
+        Label::Blue => 3,
+        Label::Purple => 4,
     }
 }
 
