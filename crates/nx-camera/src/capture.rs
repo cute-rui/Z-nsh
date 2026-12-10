@@ -437,6 +437,47 @@ impl fmt::Display for RecordingError {
 
 impl std::error::Error for RecordingError {}
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveFrameError {
+    Empty,
+    Length,
+}
+
+impl LiveFrame {
+    pub fn new(width: u32, height: u32, rgb: Vec<u8>) -> Result<Self, LiveFrameError> {
+        if width == 0 || height == 0 {
+            return Err(LiveFrameError::Empty);
+        }
+        let bytes = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|pixels| pixels.checked_mul(3))
+            .and_then(|bytes| usize::try_from(bytes).ok());
+        if bytes != Some(rgb.len()) {
+            return Err(LiveFrameError::Length);
+        }
+        Ok(Self { width, height, rgb })
+    }
+}
+
+impl fmt::Display for LiveFrameError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = match self {
+            LiveFrameError::Empty => "live frame width or height is zero",
+            LiveFrameError::Length => "live frame byte length is not width times height times 3",
+        };
+        f.write_str(text)
+    }
+}
+
+impl std::error::Error for LiveFrameError {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Compensation(i8);
 
@@ -483,6 +524,7 @@ pub struct Objects {
     frame_cap: FrameCap,
     recording: Recording,
     elapsed_seconds: u64,
+    live: Option<LiveFrame>,
 }
 
 impl Objects {
@@ -507,6 +549,7 @@ impl Objects {
             frame_cap: FrameCap::None,
             recording: Recording::Stopped,
             elapsed_seconds: 0,
+            live: None,
         }
     }
 
@@ -699,6 +742,14 @@ impl Objects {
             SelfTimer::Seconds(_) => return Err(SelfTimerError::Unsupported),
         };
         Ok(())
+    }
+
+    pub fn set_live(&mut self, frame: LiveFrame) {
+        self.live = Some(frame);
+    }
+
+    pub fn live(&self) -> Option<&LiveFrame> {
+        self.live.as_ref()
     }
 
     pub fn interval(&self) -> Interval {
@@ -1030,5 +1081,27 @@ mod tests {
         assert_eq!(objects.self_timer(), SelfTimer::Seconds(10));
         assert_eq!(objects.shutter_delay_ms(), 10000);
         assert_eq!(SelfTimer::Seconds(3).delay_ms(), 0);
+    }
+
+    #[test]
+    fn live_replaces_the_stored_frame() {
+        let rejected = [
+            (0, 0, vec![], LiveFrameError::Empty),
+            (0, 1, vec![], LiveFrameError::Empty),
+            (1, 0, vec![], LiveFrameError::Empty),
+            (1, 1, vec![0, 0], LiveFrameError::Length),
+            (1, 1, vec![0, 0, 0, 0], LiveFrameError::Length),
+        ];
+        for (width, height, rgb, err) in rejected {
+            assert_eq!(LiveFrame::new(width, height, rgb), Err(err));
+        }
+
+        let (mut objects, _) = objects_holding(Vec::new());
+        assert_eq!(objects.live(), None);
+        objects.set_live(LiveFrame::new(1, 1, vec![9, 8, 7]).expect("frame"));
+        objects.set_live(LiveFrame::new(1, 1, vec![4, 5, 6]).expect("frame"));
+        let frame = objects.live().expect("latest");
+        assert_eq!((frame.width, frame.height), (1, 1));
+        assert_eq!(frame.rgb.as_slice(), &[4, 5, 6]);
     }
 }
