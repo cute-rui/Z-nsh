@@ -18,8 +18,8 @@ pub use adjust::{
     NoiseReduction, Percent100, Sharpen, Unit100, UserLut, WhiteBalance,
 };
 pub use camera::{
-    ConfigCharacteristic, FrameSource, NetworkConfig, UvcBackend, BLE_CONFIG_BASE, BLE_DEVICE_INFO,
-    DEFAULT_PTP_PORT, PASSPHRASE_OCTETS, PTP_MDNS_SERVICE, SSID_OCTETS,
+    allows, visible, ConfigCharacteristic, FrameSource, NetworkConfig, UvcBackend, BLE_CONFIG_BASE,
+    BLE_DEVICE_INFO, DEFAULT_PTP_PORT, PASSPHRASE_OCTETS, PTP_MDNS_SERVICE, SSID_OCTETS,
 };
 pub use library::{
     render_name, render_subdir, resolve_clash, unique_name, AlbumRow, Clash, FileRow, FolderRow,
