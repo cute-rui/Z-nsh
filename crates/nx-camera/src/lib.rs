@@ -14,7 +14,7 @@ pub use capture::{
     WhiteBalanceFineTune, WhiteBalanceFineTuneError,
 };
 pub use discovery::{Advertisement, CameraId, Device, DisInfo, Discovery, ScanSource};
-pub use failure::{LinkFailure, Radio};
+pub use failure::{LinkFailure, NextStep, Radio};
 pub use handoff::{
     autostart, handoff, handoff_leaving_reserve, put_meta, retry_delay_ms, transfer_allowed,
 };
