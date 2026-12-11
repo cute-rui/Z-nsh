@@ -17,11 +17,27 @@ impl Default for SessionConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkMode {
+    Ble,
+    WifiPtp,
+    UsbPtp,
+    Btc,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Phase {
+    Up { attempts: u8 },
+    Down { attempts: u8 },
+    Closed { attempts: u8 },
+}
+
 #[derive(Debug)]
 pub struct PtpSession {
     port: u16,
-    link_up: bool,
-    attempts: u8,
+    phase: Phase,
+    mode: LinkMode,
+    backoff_ms: u64,
 }
 
 impl PtpSession {
@@ -29,8 +45,9 @@ impl PtpSession {
         radio.join_gate()?;
         Ok(Self {
             port: config.port,
-            link_up: true,
-            attempts: 0,
+            phase: Phase::Up { attempts: 0 },
+            mode: LinkMode::WifiPtp,
+            backoff_ms: 0,
         })
     }
 
@@ -38,26 +55,73 @@ impl PtpSession {
         self.port
     }
 
+    pub fn port_in_use(&self) -> Option<u16> {
+        match self.mode {
+            LinkMode::WifiPtp => Some(self.port),
+            LinkMode::Ble | LinkMode::UsbPtp | LinkMode::Btc => None,
+        }
+    }
+
     pub fn is_up(&self) -> bool {
-        self.link_up
+        matches!(self.phase, Phase::Up { .. })
+    }
+
+    pub fn mode(&self) -> LinkMode {
+        self.mode
+    }
+
+    pub fn set_mode(&mut self, mode: LinkMode) {
+        self.mode = mode;
     }
 
     pub fn attempts(&self) -> u8 {
-        self.attempts
+        match self.phase {
+            Phase::Up { attempts } | Phase::Down { attempts } | Phase::Closed { attempts } => {
+                attempts
+            }
+        }
+    }
+
+    pub fn backoff_ms(&self) -> u64 {
+        self.backoff_ms
     }
 
     pub fn drop_link(&mut self) {
-        self.link_up = false;
+        if !matches!(self.phase, Phase::Closed { .. }) {
+            self.phase = Phase::Down { attempts: 0 };
+        }
+    }
+
+    pub fn close(&mut self) {
+        let attempts = self.attempts();
+        self.phase = Phase::Closed { attempts };
     }
 
     pub fn reconnect(&mut self) -> Result<(), LinkFailure> {
-        if self.link_up {
-            return Ok(());
-        }
-        if self.attempts >= RECONNECT_LIMIT {
+        let attempts = match self.phase {
+            Phase::Closed { .. } => return Err(LinkFailure::Timeout),
+            Phase::Up { attempts: 0 } => return Ok(()),
+            Phase::Up { attempts } | Phase::Down { attempts } => attempts,
+        };
+        if attempts >= RECONNECT_LIMIT {
+            self.phase = Phase::Down { attempts };
             return Err(LinkFailure::Timeout);
         }
-        self.attempts += 1;
-        Err(LinkFailure::Timeout)
+        self.backoff_ms = 1000u64 * (1u64 << u32::from(attempts));
+        self.phase = Phase::Up {
+            attempts: attempts + 1,
+        };
+        Ok(())
+    }
+
+    pub fn heartbeat(&mut self, silent_ms: u64) -> Result<(), LinkFailure> {
+        match self.phase {
+            Phase::Closed { .. } | Phase::Down { .. } => Err(LinkFailure::Timeout),
+            Phase::Up { .. } if silent_ms >= 10_000 => {
+                self.phase = Phase::Down { attempts: 0 };
+                Err(LinkFailure::Timeout)
+            }
+            Phase::Up { .. } => Ok(()),
+        }
     }
 }

@@ -4,8 +4,8 @@ use nx_camera::{
     handoff, put_meta, Advertisement, Aperture, ApertureError, CameraId, CaptureError,
     CompensationError, Discovery, FocusMode, FocusModeError, FocusPoint, FocusPointError, FrameCap,
     FrameCapError, Interval, IntervalError, IntervalRun, IntervalRunError, Iso, IsoError,
-    LinkFailure, ObjectId, Objects, PairError, Paired, Pairing, PairingStore, PtpSession, Radio,
-    Recording, RecordingError, SelfTimer, SelfTimerError, SessionConfig, ShootingPresetError,
+    LinkFailure, LinkMode, ObjectId, Objects, PairError, Paired, Pairing, PairingStore, PtpSession,
+    Radio, Recording, RecordingError, SelfTimer, SelfTimerError, SessionConfig, ShootingPresetError,
     ShutterSpeed, ShutterSpeedError, WhiteBalance, WhiteBalanceError, WhiteBalanceFineTune,
     WhiteBalanceFineTuneError, RECONNECT_LIMIT,
 };
@@ -196,21 +196,71 @@ fn session_port_comes_from_config() {
 }
 
 #[test]
+fn tcp_port_is_in_use_only_on_wifi_ptp() {
+    let mut session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("open");
+    assert_eq!(session.port(), 15740);
+    assert_eq!(session.port_in_use(), Some(15740));
+    for mode in [LinkMode::UsbPtp, LinkMode::Ble, LinkMode::Btc] {
+        session.set_mode(mode);
+        assert_eq!(session.port_in_use(), None);
+        assert_eq!(session.port(), 15740);
+    }
+    session.set_mode(LinkMode::WifiPtp);
+    assert_eq!(session.port_in_use(), Some(15740));
+}
+
+#[test]
 fn reconnect_stops_at_five_after_the_link_drops() {
     assert_eq!(RECONNECT_LIMIT, 5);
     let mut session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("open");
     assert!(session.is_up());
     session.reconnect().expect("still up");
     assert_eq!(session.attempts(), 0);
+    session.heartbeat(9999).expect("inside the timeout");
+    assert!(session.is_up());
     session.drop_link();
     assert!(!session.is_up());
+    assert_eq!(session.attempts(), 0);
     for expected in 1..=5 {
-        assert_eq!(session.reconnect(), Err(LinkFailure::Timeout));
+        session.reconnect().expect("restore");
         assert_eq!(session.attempts(), expected);
+        assert!(session.is_up());
+        if expected == 1 {
+            assert_eq!(session.backoff_ms(), 1000);
+        }
+        if expected == 5 {
+            assert_eq!(session.backoff_ms(), 16000);
+        }
     }
     assert_eq!(session.reconnect(), Err(LinkFailure::Timeout));
     assert_eq!(session.attempts(), 5);
     assert!(!session.is_up());
+    session.drop_link();
+    assert_eq!(session.attempts(), 0);
+    session.reconnect().expect("new outage");
+    assert!(session.is_up());
+    let attempts = session.attempts();
+    session.close();
+    assert!(!session.is_up());
+    assert_eq!(session.reconnect(), Err(LinkFailure::Timeout));
+    assert_eq!(session.attempts(), attempts);
+    let mut session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("reopen");
+    assert_eq!(session.heartbeat(10000), Err(LinkFailure::Timeout));
+    assert!(!session.is_up());
+    assert_eq!(session.attempts(), 0);
+}
+
+#[test]
+fn usb_ptp_mode_survives_a_dropped_link() {
+    let mut session = PtpSession::open(SessionConfig::default(), &Radio::ready()).expect("open");
+    assert!(session.is_up());
+    assert_eq!(session.mode(), LinkMode::WifiPtp);
+    session.set_mode(LinkMode::UsbPtp);
+    assert!(session.is_up());
+    assert_eq!(session.mode(), LinkMode::UsbPtp);
+    session.drop_link();
+    assert!(!session.is_up());
+    assert_eq!(session.mode(), LinkMode::UsbPtp);
 }
 
 #[test]
