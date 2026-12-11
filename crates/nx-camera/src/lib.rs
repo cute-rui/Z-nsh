@@ -13,7 +13,7 @@ pub use capture::{
     ShootingPresetError, Shot, ShutterSpeed, ShutterSpeedError, WhiteBalance, WhiteBalanceError,
     WhiteBalanceFineTune, WhiteBalanceFineTuneError,
 };
-pub use discovery::{Advertisement, CameraId, Device, Discovery};
+pub use discovery::{Advertisement, CameraId, Device, DisInfo, Discovery, ScanSource};
 pub use failure::{LinkFailure, Radio};
 pub use handoff::{
     autostart, handoff, handoff_leaving_reserve, put_meta, retry_delay_ms, transfer_allowed,
