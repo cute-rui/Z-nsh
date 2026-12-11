@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use serde_json::Value;
 
 use crate::error::Error;
@@ -40,6 +42,7 @@ pub struct ColorProfile {
     pub tone: Vec<f64>,
     pub matrix: Vec<[f64; 4]>,
     pub lut3d: Lut3d,
+    frozen: bool,
 }
 
 impl ColorProfile {
@@ -52,12 +55,24 @@ impl ColorProfile {
             tone: parse_tone(json::req(&mut map, "tone")?)?,
             matrix: parse_matrix(json::req(&mut map, "matrix")?)?,
             lut3d: parse_lut(json::req(&mut map, "lut3d")?)?,
+            frozen: false,
         };
         profile.check()?;
         Ok(profile)
     }
 
+    pub fn freeze(&mut self) {
+        self.frozen = true;
+    }
+
+    pub fn is_frozen(&self) -> bool {
+        self.frozen
+    }
+
     pub fn to_json(&self) -> Result<String, Error> {
+        if self.frozen {
+            return Err(Error::Shape);
+        }
         self.check()?;
         let mut map = Object::new();
         map.insert("id".to_string(), Value::String(self.id.clone()));
@@ -102,6 +117,9 @@ impl ColorProfile {
             if !sample.is_finite() {
                 return Err(Error::Shape);
             }
+            if !(0.0..=65535.0).contains(sample) {
+                return Err(Error::Shape);
+            }
             if let Some(previous) = previous {
                 if *sample < previous {
                     return Err(Error::Shape);
@@ -114,8 +132,27 @@ impl ColorProfile {
                 return Err(Error::Shape);
             }
         }
-        Ok(())
+        check_srgb16_cube(&self.lut3d.data)
     }
+}
+
+fn check_srgb16_cube(data: &str) -> Result<(), Error> {
+    let mut samples = 0usize;
+    let mut channel = 0usize;
+    for part in data.split(',') {
+        if part.parse::<u16>().is_err() {
+            return Err(Error::Shape);
+        }
+        channel += 1;
+        if channel == 3 {
+            samples += 1;
+            channel = 0;
+        }
+    }
+    if channel != 0 || samples != (LUT_SIZE as usize).pow(3) {
+        return Err(Error::Shape);
+    }
+    Ok(())
 }
 
 fn parse_bins(value: &Value) -> Result<usize, Error> {
@@ -181,4 +218,59 @@ fn parse_lut(value: Value) -> Result<Lut3d, Error> {
         encoding: LutEncoding::Srgb16,
         data,
     })
+}
+
+pub fn profile_file(dir: &Path, id: &str, revision: u32) -> Result<PathBuf, Error> {
+    if id.is_empty() || revision == 0 {
+        return Err(Error::Shape);
+    }
+    Ok(dir.join(format!("{id}.r{revision}.json")))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use crate::error::Error;
+
+    use super::{profile_file, ColorProfile, LUT_SIZE};
+
+    fn srgb16_cube(samples: usize) -> String {
+        let mut data = String::with_capacity(samples * 6);
+        for index in 0..samples {
+            if index > 0 {
+                data.push(',');
+            }
+            data.push_str("0,0,0");
+        }
+        data
+    }
+
+    #[test]
+    fn frozen_profile_is_not_written() {
+        let data = srgb16_cube((LUT_SIZE as usize).pow(3));
+        let text = format!(
+            r#"{{"id":"standard","schema":1,"bins":1,"tone":[0],"matrix":[[1,0,0,1]],"lut3d":{{"size":{size},"encoding":"srgb16","data":"{data}"}}}}"#,
+            size = LUT_SIZE,
+        );
+        let mut profile = ColorProfile::from_json(&text).unwrap();
+        assert!(!profile.is_frozen());
+        let written = profile.to_json().unwrap();
+        profile.freeze();
+        assert!(profile.is_frozen());
+        assert_eq!(profile.to_json(), Err(Error::Shape));
+        assert!(!ColorProfile::from_json(&written).unwrap().is_frozen());
+    }
+
+    #[test]
+    fn each_profile_revision_keeps_its_own_file() {
+        let dir = Path::new("color-profiles");
+        assert_eq!(profile_file(dir, "", 1), Err(Error::Shape));
+        assert_eq!(profile_file(dir, "standard", 0), Err(Error::Shape));
+        let first = profile_file(dir, "standard", 1).unwrap();
+        let second = profile_file(dir, "standard", 2).unwrap();
+        assert_eq!(first, dir.join("standard.r1.json"));
+        assert_eq!(second, dir.join("standard.r2.json"));
+        assert_ne!(first, second);
+    }
 }
