@@ -25,4 +25,4 @@ pub use library::{AlbumRow, FileRow, FolderRow, PresetRow, RelationRow, TaskRow}
 pub use nxa::Nxa;
 pub use profile::{profile_file, ColorProfile, Lut3d, LutEncoding, LUT_ENCODING, LUT_SIZE};
 pub use sidecar::{nxs_path, CaptureTime, Crop, Gps, Label, Orientation, Rating, Sidecar};
-pub use upload::{PutMeta, Retry, UploadErrorCode, UploadKind};
+pub use upload::{remote_dir, HostKeyPin, PutMeta, Retry, UploadErrorCode, UploadKind};

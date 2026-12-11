@@ -136,6 +136,52 @@ impl PutMeta {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostKeyPin(String);
+
+impl HostKeyPin {
+    pub fn new(fingerprint: &str) -> Result<Self, Error> {
+        if fingerprint.is_empty() || !fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(Error::Shape);
+        }
+        Ok(Self(fingerprint.to_ascii_lowercase()))
+    }
+
+    pub fn matches(&self, presented: &str) -> bool {
+        self.0.eq_ignore_ascii_case(presented)
+    }
+}
+
+pub fn remote_dir(
+    template: &str,
+    camera: &str,
+    date: &str,
+    name: &str,
+) -> Result<String, Error> {
+    if name.is_empty() {
+        return Err(Error::Shape);
+    }
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            return Err(Error::Shape);
+        };
+        let value = match &after[..close] {
+            "camera" => camera,
+            "date" => date,
+            "name" => name,
+            _ => return Err(Error::Shape),
+        };
+        out.push_str(value);
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
 fn parse_tags(value: Value) -> Result<Vec<String>, Error> {
     let Value::Array(items) = value else {
         return Err(Error::Shape);
@@ -148,4 +194,45 @@ fn parse_tags(value: Value) -> Result<Vec<String>, Error> {
         tags.push(tag);
     }
     Ok(tags)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HostKeyPin, remote_dir};
+    use crate::error::Error;
+
+    #[test]
+    fn host_key_pin_compares_hex_ignoring_case() {
+        for text in ["", "z"] {
+            assert_eq!(HostKeyPin::new(text), Err(Error::Shape), "text={text}");
+        }
+
+        let pin = HostKeyPin::new("aB").unwrap();
+        let cases = [("Ab", true), ("aC", false), ("a", false)];
+        for (presented, want) in cases {
+            assert_eq!(pin.matches(presented), want, "presented={presented}");
+        }
+    }
+
+    #[test]
+    fn remote_dir_fills_camera_date_and_name() {
+        let cases: [(&str, &str, &str, &str, Result<&str, Error>); 3] = [
+            (
+                "/{camera}/{date}/{name}",
+                "Z9",
+                "2026-12-10",
+                "DSC_0001.NEF",
+                Ok("/Z9/2026-12-10/DSC_0001.NEF"),
+            ),
+            ("{nope}", "Z9", "2026-12-10", "DSC_0001.NEF", Err(Error::Shape)),
+            ("/{camera}/{date}/{name}", "Z9", "2026-12-10", "", Err(Error::Shape)),
+        ];
+        for (template, camera, date, name, want) in cases {
+            assert_eq!(
+                remote_dir(template, camera, date, name),
+                want.map(str::to_string),
+                "template={template} name={name}"
+            );
+        }
+    }
 }
