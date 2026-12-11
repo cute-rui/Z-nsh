@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
-use std::fmt;
+use std::fmt::{self, Write};
+
+use sha2::{Digest, Sha256};
 
 use crate::discovery::CameraId;
 use crate::failure::LinkFailure;
@@ -13,6 +15,27 @@ impl ObjectId {
     pub fn from_raw(raw: u64) -> Self {
         Self(raw)
     }
+}
+
+const DOWNLOAD_CHUNK_LEN: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinishedChunk {
+    pub index: u64,
+    pub len: usize,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadRange {
+    pub offset: usize,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DownloadProgress {
+    pub received: u64,
+    pub total: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -295,6 +318,15 @@ pub enum SelfTimer {
     Seconds(u16),
 }
 
+impl SelfTimer {
+    pub fn delay_ms(self) -> u64 {
+        match self {
+            SelfTimer::Seconds(seconds @ (2 | 5 | 10)) => u64::from(seconds) * 1000,
+            SelfTimer::Off | SelfTimer::Seconds(_) => 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelfTimerError {
     Unsupported,
@@ -411,6 +443,47 @@ impl fmt::Display for RecordingError {
 
 impl std::error::Error for RecordingError {}
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveFrameError {
+    Empty,
+    Length,
+}
+
+impl LiveFrame {
+    pub fn new(width: u32, height: u32, rgb: Vec<u8>) -> Result<Self, LiveFrameError> {
+        if width == 0 || height == 0 {
+            return Err(LiveFrameError::Empty);
+        }
+        let bytes = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|pixels| pixels.checked_mul(3))
+            .and_then(|bytes| usize::try_from(bytes).ok());
+        if bytes != Some(rgb.len()) {
+            return Err(LiveFrameError::Length);
+        }
+        Ok(Self { width, height, rgb })
+    }
+}
+
+impl fmt::Display for LiveFrameError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let text = match self {
+            LiveFrameError::Empty => "live frame width or height is zero",
+            LiveFrameError::Length => "live frame byte length is not width times height times 3",
+        };
+        f.write_str(text)
+    }
+}
+
+impl std::error::Error for LiveFrameError {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Compensation(i8);
 
@@ -441,6 +514,7 @@ pub struct Objects {
     camera: CameraId,
     next: u64,
     shots: BTreeMap<ObjectId, Vec<u8>>,
+    received: BTreeMap<ObjectId, u64>,
     compensation: Compensation,
     flash_compensation: Compensation,
     iso: Iso,
@@ -457,6 +531,7 @@ pub struct Objects {
     frame_cap: FrameCap,
     recording: Recording,
     elapsed_seconds: u64,
+    live: Option<LiveFrame>,
 }
 
 impl Objects {
@@ -465,6 +540,7 @@ impl Objects {
             camera: paired.id().clone(),
             next: 1,
             shots: BTreeMap::new(),
+            received: BTreeMap::new(),
             compensation: Compensation(0),
             flash_compensation: Compensation(0),
             iso: Iso::Auto,
@@ -481,6 +557,7 @@ impl Objects {
             frame_cap: FrameCap::None,
             recording: Recording::Stopped,
             elapsed_seconds: 0,
+            live: None,
         }
     }
 
@@ -663,12 +740,24 @@ impl Objects {
         self.self_timer
     }
 
+    pub fn shutter_delay_ms(&self) -> u64 {
+        self.self_timer.delay_ms()
+    }
+
     pub fn set_self_timer(&mut self, timer: SelfTimer) -> Result<(), SelfTimerError> {
         self.self_timer = match timer {
             SelfTimer::Off | SelfTimer::Seconds(2 | 5 | 10) => timer,
             SelfTimer::Seconds(_) => return Err(SelfTimerError::Unsupported),
         };
         Ok(())
+    }
+
+    pub fn set_live(&mut self, frame: LiveFrame) {
+        self.live = Some(frame);
+    }
+
+    pub fn live(&self) -> Option<&LiveFrame> {
+        self.live.as_ref()
     }
 
     pub fn interval(&self) -> Interval {
@@ -840,9 +929,221 @@ impl Objects {
         Ok(body[start..end].to_vec())
     }
 
+    pub fn note_received(&mut self, id: ObjectId, n: u64) {
+        let Some(total) = self.shots.get(&id).map(|body| body.len() as u64) else {
+            return;
+        };
+        let received = self.received.entry(id).or_insert(0);
+        *received = received.saturating_add(n).min(total);
+    }
+
+    pub fn download_progress(&self, id: ObjectId) -> Option<DownloadProgress> {
+        let total = self.shots.get(&id)?.len() as u64;
+        let received = self.received.get(&id).copied().unwrap_or(0);
+        Some(DownloadProgress { received, total })
+    }
+
+    pub fn next_read(
+        &self,
+        id: ObjectId,
+        finished: &[FinishedChunk],
+    ) -> Result<Option<ReadRange>, CaptureError> {
+        let Some(body) = self.shots.get(&id) else {
+            return Err(CaptureError::UnknownObject);
+        };
+        let mut offset = 0;
+        let mut index = 0;
+        while offset < body.len() {
+            let limit = DOWNLOAD_CHUNK_LEN.min(body.len() - offset);
+            let digest = sha256_hex(&body[offset..offset + limit]);
+            let matched = finished.iter().any(|chunk| {
+                chunk.index == index && chunk.len == limit && chunk.sha256 == digest
+            });
+            if !matched {
+                return Ok(Some(ReadRange { offset, limit }));
+            }
+            offset += limit;
+            index += 1;
+        }
+        Ok(None)
+    }
+
     fn image(&self, id: ObjectId) -> Vec<u8> {
         let mut body = self.camera.as_str().as_bytes().to_vec();
         body.extend_from_slice(&id.0.to_le_bytes());
         body
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write;
+
+    use nx_contract::{NetworkConfig, PASSPHRASE_OCTETS, SSID_OCTETS};
+    use sha2::{Digest, Sha256};
+
+    use super::*;
+    use crate::discovery::CameraId;
+    use crate::failure::Radio;
+    use crate::pairing::Pairing;
+
+    const MIB: usize = 1024 * 1024;
+
+    fn hex_sha256(bytes: &[u8]) -> String {
+        let mut text = String::with_capacity(64);
+        for byte in Sha256::digest(bytes) {
+            let _ = write!(text, "{byte:02x}");
+        }
+        text
+    }
+
+    fn objects_holding(body: Vec<u8>) -> (Objects, ObjectId) {
+        let network = NetworkConfig {
+            ssid: [1; SSID_OCTETS],
+            passphrase: [2; PASSPHRASE_OCTETS],
+            mode: 1,
+        };
+        let mut pairing = Pairing::start(CameraId::new("cam").expect("id"));
+        pairing.auth(&Radio::ready()).expect("auth");
+        pairing
+            .network(&network, &network.passphrase)
+            .expect("network");
+        let paired = pairing.confirm().expect("confirm");
+        let mut objects = Objects::open(&paired);
+        let id = ObjectId(objects.next);
+        objects.next += 1;
+        objects.shots.insert(id, body);
+        (objects, id)
+    }
+
+    #[test]
+    fn next_read_skips_a_finished_mib_chunk_and_keeps_a_bad_hash() {
+        for len in [MIB, MIB + 1] {
+            let mut body = vec![0u8; len];
+            for (i, byte) in body.iter_mut().enumerate() {
+                *byte = (i % 251) as u8;
+            }
+            let first_hash = hex_sha256(&body[..MIB]);
+            let last = body[len - 1];
+            let (objects, id) = objects_holding(body);
+
+            assert_eq!(
+                objects.next_read(ObjectId::from_raw(0), &[]),
+                Err(CaptureError::UnknownObject)
+            );
+
+            let first = objects.next_read(id, &[]).expect("plan").expect("chunk");
+            assert_eq!(first.offset, 0);
+            assert_eq!(first.limit, MIB);
+            let copied = objects
+                .download(id, first.offset, first.limit)
+                .expect("copy");
+            assert_eq!(hex_sha256(&copied), first_hash);
+
+            let done = [FinishedChunk {
+                index: 0,
+                len: MIB,
+                sha256: first_hash.clone(),
+            }];
+            let next = objects.next_read(id, &done).expect("resume");
+            if len == MIB {
+                assert_eq!(next, None);
+            } else {
+                let next = next.expect("tail");
+                assert_eq!(next.offset, MIB);
+                assert_eq!(next.limit, 1);
+                let tail = objects.download(id, next.offset, next.limit).expect("tail");
+                assert_eq!(tail.as_slice(), &[last]);
+            }
+
+            let mut bad_hash = first_hash;
+            let flipped = if bad_hash.as_bytes()[0] == b'0' {
+                "1"
+            } else {
+                "0"
+            };
+            bad_hash.replace_range(0..1, flipped);
+            let bad = [FinishedChunk {
+                index: 0,
+                len: MIB,
+                sha256: bad_hash,
+            }];
+            let again = objects.next_read(id, &bad).expect("plan").expect("refetch");
+            assert_eq!(again.offset, 0);
+            assert_eq!(again.limit, MIB);
+        }
+    }
+
+    #[test]
+    fn shutter_delay_ms_follows_the_stored_self_timer() {
+        let cases = [
+            (SelfTimer::Off, 0),
+            (SelfTimer::Seconds(2), 2000),
+            (SelfTimer::Seconds(5), 5000),
+            (SelfTimer::Seconds(10), 10000),
+        ];
+        let (mut objects, _) = objects_holding(Vec::new());
+        for (timer, delay) in cases {
+            assert_eq!(timer.delay_ms(), delay);
+            objects.set_self_timer(timer).expect("supported");
+            assert_eq!(objects.shutter_delay_ms(), delay);
+        }
+        assert_eq!(
+            objects.set_self_timer(SelfTimer::Seconds(3)),
+            Err(SelfTimerError::Unsupported)
+        );
+        assert_eq!(objects.self_timer(), SelfTimer::Seconds(10));
+        assert_eq!(objects.shutter_delay_ms(), 10000);
+        assert_eq!(SelfTimer::Seconds(3).delay_ms(), 0);
+    }
+
+    #[test]
+    fn live_replaces_the_stored_frame() {
+        let rejected = [
+            (0, 0, vec![], LiveFrameError::Empty),
+            (0, 1, vec![], LiveFrameError::Empty),
+            (1, 0, vec![], LiveFrameError::Empty),
+            (1, 1, vec![0, 0], LiveFrameError::Length),
+            (1, 1, vec![0, 0, 0, 0], LiveFrameError::Length),
+        ];
+        for (width, height, rgb, err) in rejected {
+            assert_eq!(LiveFrame::new(width, height, rgb), Err(err));
+        }
+
+        let (mut objects, _) = objects_holding(Vec::new());
+        assert_eq!(objects.live(), None);
+        objects.set_live(LiveFrame::new(1, 1, vec![9, 8, 7]).expect("frame"));
+        objects.set_live(LiveFrame::new(1, 1, vec![4, 5, 6]).expect("frame"));
+        let frame = objects.live().expect("latest");
+        assert_eq!((frame.width, frame.height), (1, 1));
+        assert_eq!(frame.rgb.as_slice(), &[4, 5, 6]);
+    }
+
+    #[test]
+    fn download_progress_caps_received_at_the_object_length() {
+        let (mut objects, id) = objects_holding(vec![0; 3]);
+        assert_eq!(objects.download_progress(ObjectId::from_raw(0)), None);
+
+        let start = objects.download_progress(id).expect("object");
+        assert_eq!(start.received, 0);
+        assert_eq!(start.total, 3);
+
+        objects.note_received(id, 2);
+        let partial = objects.download_progress(id).expect("partial");
+        assert_eq!(partial.received, 2);
+        assert_eq!(partial.total, 3);
+
+        objects.note_received(id, 5);
+        let done = objects.download_progress(id).expect("capped");
+        assert_eq!(done.received, 3);
+        assert_eq!(done.total, 3);
     }
 }
