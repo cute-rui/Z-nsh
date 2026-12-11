@@ -976,6 +976,7 @@ mod tests {
             temp: None,
             tint: None,
             gains: Some([0.5, 1.0, 1.0]),
+            extra: Default::default(),
         });
         let scaled = grade(gained);
         assert_ne!(scaled[0], plain[0]);
@@ -986,6 +987,7 @@ mod tests {
             temp: None,
             tint: None,
             gains: Some([0.5, f64::NAN, 1.0]),
+            extra: Default::default(),
         });
         assert_eq!(grade(skipped), plain);
     }
@@ -1054,6 +1056,7 @@ mod tests {
                 amount,
                 radius,
                 threshold,
+                extra: Default::default(),
             });
             assert_eq!(
                 render_nxa(&image, &nxa(adjust), size),
@@ -1068,6 +1071,7 @@ mod tests {
             amount: Some(100.0),
             radius: Some(1.0),
             threshold: Some(0.0),
+            extra: Default::default(),
         });
         assert_eq!(
             render_nxa(&dark, &nxa(clamped), size),
