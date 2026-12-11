@@ -30,26 +30,101 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked --manifest-path apps/workstation/ext/workstation-render/Cargo.toml
 
-  prerelease:
-    name: build prerelease
+  package-phone-and-windows:
+    name: package companion apk and workstation windows
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [workspace, companion, workstation]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: install Android SDK and NDK
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.1" "platform-tools" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: install nsh
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          $nsh = Join-Path $env:LOCALAPPDATA "nsh\bin\nsh.exe"
+          & $nsh --version
+          & $nsh component add android windows-linker
+          echo "NSH=$nsh" >> $env:GITHUB_ENV
+      - name: rust targets for Android
+        run: rustup target add aarch64-linux-android
+      - name: package the camera companion
+        shell: pwsh
+        run: |
+          Push-Location apps/companion
+          & $env:NSH package App.tsx --target android --abi arm64-v8a
+          Pop-Location
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item (Get-ChildItem apps/companion/.nsh/out -Filter *.apk | Select-Object -First 1).FullName dist/companion-android-arm64.apk
+      - name: package the workstation for Windows
+        shell: pwsh
+        run: |
+          Push-Location apps/workstation
+          & $env:NSH package App.tsx --target windows
+          Pop-Location
+          Copy-Item (Get-ChildItem apps/workstation/.nsh/out -Filter *.zip | Select-Object -First 1).FullName dist/workstation-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apps-windows
+          path: dist/*
+
+  package-workstation-linux:
+    name: package workstation linux
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: install GTK and nsh
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libpango1.0-dev libwebkitgtk-6.0-dev
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: package the workstation for Linux
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          nsh --version
+          nsh component add linux-linker
+          cd apps/workstation
+          nsh package App.tsx --target linux
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp .nsh/out/*.tar.gz "$GITHUB_WORKSPACE/dist/workstation-linux-x64.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apps-linux
+          path: dist/*
+
+  prerelease:
+    name: publish prerelease
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [workspace, companion, workstation, package-phone-and-windows, package-workstation-linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release --locked --workspace
-      - run: cargo build --release --locked --manifest-path apps/companion/ext/companion-camera/Cargo.toml
-      - run: cargo build --release --locked --manifest-path apps/workstation/ext/workstation-render/Cargo.toml
-      - name: collect release libraries
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: apps-*
+          path: dist
+          merge-multiple: true
+      - name: checksums
         run: |
-          mkdir dist
-          cp target/release/libnx_*.rlib dist/
-          cp apps/companion/ext/companion-camera/target/release/libcompanion_camera.rlib dist/
-          cp apps/workstation/ext/workstation-render/target/release/libworkstation_render.rlib dist/
-          (cd dist && sha256sum *.rlib > SHA256SUMS)
+          cd dist
+          sha256sum * > SHA256SUMS
+          ls -l
       - name: publish prerelease
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,4 +135,10 @@ jobs:
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "Prerelease $tag" \
-            --notes "Release build of the workspace libraries and the two Native Shell modules. This is not a stable release."
+            --notes "$(cat <<'EOF'
+          Camera companion is companion-android-arm64.apk.
+          Imaging workstation is workstation-windows-x64.zip and workstation-linux-x64.tar.gz.
+          The Linux archive needs GTK 4 and WebKitGTK 6.0 on the machine that runs it.
+          This is not a stable release.
+          EOF
+          )"
