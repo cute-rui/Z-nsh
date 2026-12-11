@@ -29,3 +29,35 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked --manifest-path apps/workstation/ext/workstation-render/Cargo.toml
+
+  prerelease:
+    name: build prerelease
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [workspace, companion, workstation]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked --workspace
+      - run: cargo build --release --locked --manifest-path apps/companion/ext/companion-camera/Cargo.toml
+      - run: cargo build --release --locked --manifest-path apps/workstation/ext/workstation-render/Cargo.toml
+      - name: collect release libraries
+        run: |
+          mkdir dist
+          cp target/release/libnx_*.rlib dist/
+          cp apps/companion/ext/companion-camera/target/release/libcompanion_camera.rlib dist/
+          cp apps/workstation/ext/workstation-render/target/release/libworkstation_render.rlib dist/
+          (cd dist && sha256sum *.rlib > SHA256SUMS)
+      - name: publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="prerelease-${GITHUB_SHA::7}"
+          gh release create "$tag" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "Prerelease $tag" \
+            --notes "Release build of the workspace libraries and the two Native Shell modules. This is not a stable release."
