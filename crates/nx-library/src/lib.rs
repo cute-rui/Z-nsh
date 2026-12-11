@@ -3,6 +3,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 use std::time::UNIX_EPOCH;
 
 use nx_contract::{Adjust, CaptureTime, Crop, Gps, Label, Rating};
@@ -50,6 +51,7 @@ pub struct Folder {
     pub path: PathBuf,
     pub parent_id: Option<FolderId>,
     pub mtime: i64,
+    pub favorite: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,6 +79,16 @@ pub struct File {
     pub subject: Vec<String>,
     pub gps: Option<Gps>,
     pub capture_time: Option<CaptureTime>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileSort {
+    Name,
+    Mtime,
+    Size,
+    Format,
+    Rating,
+    Label,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +122,7 @@ impl TaskProgress {
 pub enum TaskState {
     Queued,
     Failed { error_code: String },
+    Skipped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,6 +201,8 @@ pub enum LibraryError {
     MissingTask,
     Progress,
     Failed,
+    NotFailed,
+    Skipped,
     Io(io::Error),
     Sidecar(SidecarError),
 }
@@ -214,6 +229,8 @@ impl fmt::Display for LibraryError {
             LibraryError::MissingTask => f.write_str("task is missing"),
             LibraryError::Progress => f.write_str("progress out of range"),
             LibraryError::Failed => f.write_str("task has failed"),
+            LibraryError::NotFailed => f.write_str("task has not failed"),
+            LibraryError::Skipped => f.write_str("task is skipped"),
             LibraryError::Io(err) => write!(f, "{err}"),
             LibraryError::Sidecar(err) => write!(f, "{err}"),
         }
@@ -243,7 +260,9 @@ impl std::error::Error for LibraryError {
             | LibraryError::NotManual
             | LibraryError::MissingTask
             | LibraryError::Progress
-            | LibraryError::Failed => None,
+            | LibraryError::Failed
+            | LibraryError::NotFailed
+            | LibraryError::Skipped => None,
         }
     }
 }
@@ -285,8 +304,59 @@ impl Library {
         self.folders.values()
     }
 
+    pub fn favorite(&mut self, path: &Path) -> Result<(), LibraryError> {
+        self.set_favorite(path, true)
+    }
+
+    pub fn unfavorite(&mut self, path: &Path) -> Result<(), LibraryError> {
+        self.set_favorite(path, false)
+    }
+
+    pub fn favorites(&self) -> impl Iterator<Item = &Folder> {
+        self.folders.values().filter(|folder| folder.favorite)
+    }
+
+    fn set_favorite(&mut self, path: &Path, favorite: bool) -> Result<(), LibraryError> {
+        let Some(folder) = self.folder_mut(path) else {
+            return Err(LibraryError::NotInLibrary);
+        };
+        folder.favorite = favorite;
+        Ok(())
+    }
+
+    fn folder_mut(&mut self, path: &Path) -> Option<&mut Folder> {
+        if self.folders.contains_key(path) {
+            return self.folders.get_mut(path);
+        }
+        let canonical = fs::canonicalize(path).ok()?;
+        self.folders.get_mut(&canonical)
+    }
+
     pub fn files(&self) -> impl Iterator<Item = &File> {
         self.files.values()
+    }
+
+    pub fn files_sorted(&self, sort: FileSort, descending: bool) -> Vec<&File> {
+        let mut files: Vec<&File> = self.files.values().collect();
+        files.sort_by(|left, right| {
+            let by_field = match sort {
+                FileSort::Name => left.name.cmp(&right.name),
+                FileSort::Mtime => left.mtime.cmp(&right.mtime),
+                FileSort::Size => left.size.cmp(&right.size),
+                FileSort::Format => left.format.cmp(&right.format),
+                FileSort::Rating => missing_below(left.rating.map(|rating| rating.value()))
+                    .cmp(&missing_below(right.rating.map(|rating| rating.value()))),
+                FileSort::Label => missing_below(left.label.map(label_rank))
+                    .cmp(&missing_below(right.label.map(label_rank))),
+            };
+            let order = by_field.then(left.id.0.cmp(&right.id.0));
+            if descending {
+                order.reverse()
+            } else {
+                order
+            }
+        });
+        files
     }
 
     pub fn relations(&self) -> impl Iterator<Item = &Relation> {
@@ -353,6 +423,7 @@ impl Library {
         };
         match task.state {
             TaskState::Failed { .. } => Err(LibraryError::Failed),
+            TaskState::Skipped => Err(LibraryError::Skipped),
             TaskState::Queued => {
                 task.progress = TaskProgress::new(progress)?;
                 Ok(())
@@ -366,6 +437,7 @@ impl Library {
         };
         match task.state {
             TaskState::Failed { .. } => Err(LibraryError::Failed),
+            TaskState::Skipped => Err(LibraryError::Skipped),
             TaskState::Queued => {
                 task.bytes = bytes;
                 Ok(())
@@ -379,6 +451,7 @@ impl Library {
         };
         match task.state {
             TaskState::Failed { .. } => Err(LibraryError::Failed),
+            TaskState::Skipped => Err(LibraryError::Skipped),
             TaskState::Queued => {
                 task.retries = retries;
                 Ok(())
@@ -392,6 +465,7 @@ impl Library {
         };
         match task.state {
             TaskState::Failed { .. } => Err(LibraryError::Failed),
+            TaskState::Skipped => Err(LibraryError::Skipped),
             TaskState::Queued => {
                 task.elapsed_ms = elapsed_ms;
                 Ok(())
@@ -409,12 +483,44 @@ impl Library {
         Ok(())
     }
 
+    pub fn retry_task(&mut self, id: TaskId) -> Result<(), LibraryError> {
+        let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) else {
+            return Err(LibraryError::MissingTask);
+        };
+        match &task.state {
+            TaskState::Failed { .. } => {}
+            TaskState::Queued | TaskState::Skipped => return Err(LibraryError::NotFailed),
+        }
+        task.state = TaskState::Queued;
+        Ok(())
+    }
+
+    pub fn skip_task(&mut self, id: TaskId) -> Result<(), LibraryError> {
+        let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) else {
+            return Err(LibraryError::MissingTask);
+        };
+        task.state = TaskState::Skipped;
+        Ok(())
+    }
+
+    pub fn failure_list(&self) -> Vec<(TaskId, &str)> {
+        let mut rows = Vec::new();
+        for task in &self.tasks {
+            match &task.state {
+                TaskState::Failed { error_code } => rows.push((task.id, error_code.as_str())),
+                TaskState::Queued | TaskState::Skipped => {}
+            }
+        }
+        rows.sort_by_key(|(id, _)| id.0);
+        rows
+    }
+
     pub fn task_line(&self, id: TaskId) -> Result<String, LibraryError> {
         let Some(task) = self.tasks.iter().find(|task| task.id == id) else {
             return Err(LibraryError::MissingTask);
         };
         let error_code = match &task.state {
-            TaskState::Queued => "",
+            TaskState::Queued | TaskState::Skipped => "",
             TaskState::Failed { error_code } => error_code.as_str(),
         };
         Ok(format!(
@@ -452,7 +558,46 @@ impl Library {
             return Err(LibraryError::NotAJpeg);
         }
         let rating = Rating::new(stars).map_err(|_| LibraryError::Rating)?;
-        write_jpeg_field(jpeg, "rating", Value::from(u64::from(rating.value())))
+        let previous = stored_rating(jpeg);
+        write_jpeg_field(jpeg, "rating", Value::from(u64::from(rating.value())))?;
+        remember_rating(jpeg, previous);
+        Ok(())
+    }
+
+    pub fn undo_rating(&mut self, id: FileId) -> Option<Rating> {
+        self.move_rating(id, RatingStack::Undo)
+    }
+
+    pub fn redo_rating(&mut self, id: FileId) -> Option<Rating> {
+        self.move_rating(id, RatingStack::Redo)
+    }
+
+    fn move_rating(&mut self, id: FileId, from: RatingStack) -> Option<Rating> {
+        let path = self.jpeg_path(id)?;
+        let key = fs::canonicalize(&path).ok()?;
+        let restored = pop_rating(&key, from)?;
+        let current = stored_rating(&path);
+        let value = Value::from(u64::from(restored.value()));
+        if write_jpeg_field(&path, "rating", value).is_err() {
+            push_rating(&key, from, restored);
+            return None;
+        }
+        if let Some(current) = current {
+            push_rating(&key, from.other(), current);
+        }
+        if let Some(file) = self.files.values_mut().find(|file| file.id == id) {
+            file.rating = Some(restored);
+        }
+        Some(restored)
+    }
+
+    fn jpeg_path(&self, id: FileId) -> Option<PathBuf> {
+        let file = self.files.values().find(|file| file.id == id)?;
+        let folder = self
+            .folders
+            .values()
+            .find(|folder| folder.id == file.folder_id)?;
+        Some(folder.path.join(&file.name))
     }
 
     pub fn set_gps(jpeg: &Path, latitude: i64, longitude: i64) -> Result<(), LibraryError> {
@@ -588,6 +733,7 @@ impl Library {
                         path: observed.path.clone(),
                         parent_id,
                         mtime: observed.mtime,
+                        favorite: false,
                     },
                 );
             }
@@ -662,6 +808,23 @@ impl Library {
                 ids.retain(|id| live.contains(id));
             }
         }
+    }
+}
+
+fn missing_below(rank: Option<u8>) -> i16 {
+    match rank {
+        None => -1,
+        Some(rank) => i16::from(rank),
+    }
+}
+
+fn label_rank(label: Label) -> u8 {
+    match label {
+        Label::Red => 0,
+        Label::Yellow => 1,
+        Label::Green => 2,
+        Label::Blue => 3,
+        Label::Purple => 4,
     }
 }
 
@@ -891,4 +1054,81 @@ fn write_jpeg_field(jpeg: &Path, key: &str, value: Value) -> Result<(), LibraryE
     map.insert(key.to_owned(), value);
     let bytes = serde_json::to_vec(&document).map_err(|_| LibraryError::Document)?;
     write_sidecar(&sidecar, &bytes).map_err(LibraryError::Sidecar)
+}
+
+#[derive(Clone, Copy)]
+enum RatingStack {
+    Undo,
+    Redo,
+}
+
+impl RatingStack {
+    fn other(self) -> Self {
+        match self {
+            RatingStack::Undo => RatingStack::Redo,
+            RatingStack::Redo => RatingStack::Undo,
+        }
+    }
+}
+
+#[derive(Default)]
+struct RatingHistory {
+    undo: Vec<Rating>,
+    redo: Vec<Rating>,
+}
+
+impl RatingHistory {
+    fn pop(&mut self, stack: RatingStack) -> Option<Rating> {
+        match stack {
+            RatingStack::Undo => self.undo.pop(),
+            RatingStack::Redo => self.redo.pop(),
+        }
+    }
+
+    fn push(&mut self, stack: RatingStack, rating: Rating) {
+        match stack {
+            RatingStack::Undo => self.undo.push(rating),
+            RatingStack::Redo => self.redo.push(rating),
+        }
+    }
+}
+
+fn rating_histories() -> &'static Mutex<HashMap<PathBuf, RatingHistory>> {
+    static HISTORIES: LazyLock<Mutex<HashMap<PathBuf, RatingHistory>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    &HISTORIES
+}
+
+fn pop_rating(key: &Path, stack: RatingStack) -> Option<Rating> {
+    let mut histories = rating_histories().lock().unwrap();
+    let entry = histories.get_mut(key)?;
+    entry.pop(stack)
+}
+
+fn push_rating(key: &Path, stack: RatingStack, rating: Rating) {
+    rating_histories()
+        .lock()
+        .unwrap()
+        .entry(key.to_path_buf())
+        .or_default()
+        .push(stack, rating);
+}
+
+fn stored_rating(jpeg: &Path) -> Option<Rating> {
+    read_sidecar(&jpeg.with_extension("nxs"))
+        .ok()
+        .and_then(|document| document.rating)
+}
+
+fn remember_rating(jpeg: &Path, previous: Option<Rating>) {
+    let key = match fs::canonicalize(jpeg) {
+        Ok(key) => key,
+        Err(_) => return,
+    };
+    let mut histories = rating_histories().lock().unwrap();
+    let entry = histories.entry(key).or_default();
+    if let Some(previous) = previous {
+        entry.push(RatingStack::Undo, previous);
+    }
+    entry.redo.clear();
 }
