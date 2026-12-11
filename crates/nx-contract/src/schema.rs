@@ -4,6 +4,13 @@ use crate::error::Error;
 use crate::json::integer;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenPolicy {
+    ReadWrite,
+    ReadOnly,
+    Reject,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SchemaVersion {
     value: u32,
 }
@@ -27,6 +34,14 @@ impl SchemaVersion {
         self.value > 1
     }
 
+    pub fn open_policy(found: u32) -> OpenPolicy {
+        match found {
+            0 => OpenPolicy::Reject,
+            1 => OpenPolicy::ReadWrite,
+            2.. => OpenPolicy::ReadOnly,
+        }
+    }
+
     pub(crate) fn from_json(value: Value) -> Result<Self, Error> {
         let number = integer(&value).map_err(|_| Error::Schema)?;
         Self::parse(number)
@@ -34,5 +49,22 @@ impl SchemaVersion {
 
     pub(crate) fn to_json(self) -> Value {
         Value::Number(Number::from(self.value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OpenPolicy, SchemaVersion};
+
+    #[test]
+    fn open_policy_classifies_the_three_schema_bounds() {
+        let cases = [
+            (0, OpenPolicy::Reject),
+            (1, OpenPolicy::ReadWrite),
+            (2, OpenPolicy::ReadOnly),
+        ];
+        for (found, want) in cases {
+            assert_eq!(SchemaVersion::open_policy(found), want, "found={found}");
+        }
     }
 }
