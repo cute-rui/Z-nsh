@@ -1,8 +1,12 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
 
 use crate::adjust::Adjust;
 use crate::error::Error;
+use crate::json::{self, Object};
 use crate::schema::SchemaVersion;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +58,58 @@ impl Label {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Orientation {
+    Horizontal,
+    Rotate90,
+    Rotate180,
+    Rotate270,
+    FlipHorizontal,
+    FlipVertical,
+}
+
+impl Orientation {
+    pub const KEY: &str = "orientation";
+
+    pub fn parse(text: &str) -> Result<Self, Error> {
+        match text {
+            "Horizontal" => Ok(Orientation::Horizontal),
+            "Rotate90" => Ok(Orientation::Rotate90),
+            "Rotate180" => Ok(Orientation::Rotate180),
+            "Rotate270" => Ok(Orientation::Rotate270),
+            "FlipHorizontal" => Ok(Orientation::FlipHorizontal),
+            "FlipVertical" => Ok(Orientation::FlipVertical),
+            _ => Err(Error::Shape),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Orientation::Horizontal => "Horizontal",
+            Orientation::Rotate90 => "Rotate90",
+            Orientation::Rotate180 => "Rotate180",
+            Orientation::Rotate270 => "Rotate270",
+            Orientation::FlipHorizontal => "FlipHorizontal",
+            Orientation::FlipVertical => "FlipVertical",
+        }
+    }
+
+    pub fn from_json(text: &str) -> Result<Self, Error> {
+        let mut map = json::parse_object(text)?;
+        match map.remove(Self::KEY) {
+            None => Ok(Orientation::Horizontal),
+            Some(Value::String(value)) => Orientation::parse(&value),
+            Some(_) => Err(Error::Shape),
+        }
+    }
+
+    pub fn to_json(self) -> Result<String, Error> {
+        let mut map = Object::new();
+        map.insert(Self::KEY.to_string(), Value::String(self.as_str().to_string()));
+        json::to_text(&Value::Object(map))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Crop {
     pub x: f64,
@@ -77,6 +133,42 @@ impl Crop {
             angle: parse_coord(angle)?,
         })
     }
+
+    pub fn inscribed(
+        image_w: u32,
+        image_h: u32,
+        ratio_num: u32,
+        ratio_den: u32,
+    ) -> Result<Self, Error> {
+        if image_w == 0 || image_h == 0 || ratio_den == 0 {
+            return Err(Error::Shape);
+        }
+        let (unit_w, unit_h) = reduce_ratio(ratio_num, ratio_den);
+        let scale = if unit_w == 0 {
+            image_h / unit_h
+        } else {
+            (image_w / unit_w).min(image_h / unit_h)
+        };
+        let w = scale * unit_w;
+        let h = scale * unit_h;
+        Ok(Crop {
+            x: ((image_w - w) / 2) as f64,
+            y: ((image_h - h) / 2) as f64,
+            w: w as f64,
+            h: h as f64,
+            angle: 0.0,
+        })
+    }
+
+    pub fn reset() -> Self {
+        Crop {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+            angle: 0.0,
+        }
+    }
 }
 
 impl fmt::Display for Crop {
@@ -87,6 +179,20 @@ impl fmt::Display for Crop {
             self.x, self.y, self.w, self.h, self.angle
         )
     }
+}
+
+fn reduce_ratio(num: u32, den: u32) -> (u32, u32) {
+    let divisor = gcd(num, den);
+    (num / divisor, den / divisor)
+}
+
+fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        let next = a % b;
+        a = b;
+        b = next;
+    }
+    a
 }
 
 fn parse_coord(text: &str) -> Result<f64, Error> {
@@ -200,5 +306,50 @@ impl Sidecar {
             None => Ok(None),
             Some(text) => CaptureTime::parse(text).map(Some),
         }
+    }
+}
+
+pub fn nxs_path(image: &Path) -> PathBuf {
+    image.with_extension("nxs")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{nxs_path, Crop, Orientation};
+    use crate::error::Error;
+
+    #[test]
+    fn jpg_and_jpeg_end_in_img_nxs() {
+        let cases = [
+            ("C:/roll/img.JPG", "C:/roll/img.nxs"),
+            ("img.jpeg", "img.nxs"),
+        ];
+        for (image, sidecar) in cases {
+            assert_eq!(nxs_path(Path::new(image)), PathBuf::from(sidecar), "{image}");
+        }
+    }
+
+    #[test]
+    fn inscribed_crop_matches_ratio_and_reset_clears() {
+        let crop = Crop::inscribed(4, 2, 1, 1).unwrap();
+        assert_eq!((crop.x, crop.y, crop.w, crop.h, crop.angle), (1.0, 0.0, 2.0, 2.0, 0.0));
+        assert_eq!(Crop::inscribed(4, 2, 1, 0), Err(Error::Shape));
+        assert_eq!(Crop::inscribed(0, 2, 1, 1), Err(Error::Shape));
+        let reset = Crop::reset();
+        assert_eq!((reset.x, reset.y, reset.w, reset.h, reset.angle), (0.0, 0.0, 0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn orientation_json_missing_rotate90_and_unknown() {
+        assert_eq!(Orientation::from_json("{}").unwrap(), Orientation::Horizontal);
+        let stored = Orientation::Rotate90.to_json().unwrap();
+        assert_eq!(stored, r#"{"orientation":"Rotate90"}"#);
+        assert_eq!(Orientation::from_json(&stored).unwrap(), Orientation::Rotate90);
+        assert_eq!(
+            Orientation::from_json(r#"{"orientation":"nope"}"#),
+            Err(Error::Shape)
+        );
     }
 }
