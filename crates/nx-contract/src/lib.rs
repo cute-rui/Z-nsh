@@ -22,10 +22,10 @@ pub use camera::{
     DEFAULT_PTP_PORT, PASSPHRASE_OCTETS, PTP_MDNS_SERVICE, SSID_OCTETS,
 };
 pub use library::{
-    AlbumRow, Clash, FileRow, FolderRow, PresetRow, RelationRow, TaskRow, render_name,
-    render_subdir, resolve_clash, unique_name,
+    render_name, render_subdir, resolve_clash, unique_name, AlbumRow, Clash, FileRow, FolderRow,
+    PresetRow, RelationRow, TaskRow,
 };
-pub use nxa::Nxa;
+pub use nxa::{Applied, Nxa};
 pub use profile::{profile_file, ColorProfile, Lut3d, LutEncoding, LUT_ENCODING, LUT_SIZE};
 pub use sidecar::{nxs_path, CaptureTime, Crop, Gps, Label, Orientation, Rating, Sidecar};
 pub use upload::{remote_dir, HostKeyPin, PutMeta, Retry, UploadErrorCode, UploadKind};
