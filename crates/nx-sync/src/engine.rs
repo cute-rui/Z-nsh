@@ -1,4 +1,6 @@
 use crate::{Error, Result};
+#[path = "shares.rs"]
+mod shares;
 pub(crate) fn relative(path: &str) -> Result<()> {
     if path.split('/').any(|s| {
         s.is_empty()
@@ -140,6 +142,8 @@ struct State {
     folders: BTreeMap<String, Policy>,
     uploads: BTreeMap<String, Asset>,
     cleanup: BTreeSet<String>,
+    #[serde(default)]
+    shares: BTreeMap<String, shares::Share>,
     #[serde(default)]
     cached: BTreeMap<String, (u64, u128, String)>,
 }

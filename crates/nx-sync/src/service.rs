@@ -100,6 +100,7 @@ struct Request {
     text: String,
 }
 type Status = Arc<Mutex<Value>>;
+type Link = Arc<Mutex<Option<(String, Instant, Zeroizing<String>)>>>;
 
 /// Never put a recovery secret in the shared worker status or a log.
 fn generate(recovery: Recovery) -> Result<Value> {
@@ -149,6 +150,7 @@ fn run(
     app: &str,
     request: Request,
     status: &Status,
+    link: &Link,
     cache: &mut Option<GitStore>,
 ) -> Result<Value> {
     if request.action == "disconnect" {
@@ -212,6 +214,41 @@ fn run(
         profile.store(app)?;
     }
     let path = &request.path;
+    if matches!(
+        request.action.as_str(),
+        "share" | "revealShare" | "revokeShare"
+    ) {
+        if request.text.is_empty()
+            || profile.root != PathBuf::from(&request.text)
+            || profile.media != "S3"
+        {
+            return Err(Error::InvalidConfig);
+        }
+        if wifi_wait {
+            return Err(Error::NeedsMedia);
+        }
+        let backend = backend.as_ref().ok_or(Error::NeedsMedia)?;
+        let mut ready = None;
+        if request.action == "revokeShare" {
+            library.revoke_share(backend, path)?;
+        } else {
+            let object = if request.action == "share" {
+                library.create_share(
+                    backend,
+                    path,
+                    request.value.try_into().map_err(|_| Error::InvalidConfig)?,
+                )?
+            } else {
+                path.clone()
+            };
+            let url = library.share_url(backend, &object)?;
+            ready = Some(object.clone());
+            *link.lock().unwrap() = Some((object, Instant::now(), url));
+        }
+        return Ok(
+            json!({"state":"LinksUpdated","root":profile.root,"shares":library.shares(backend,false)?,"ready":ready,"revision":crate::id()}),
+        );
+    }
     match request.action.as_str() {
         "create" | "connect" | "sync" | "resume" => (),
         "policy" => {
@@ -240,6 +277,11 @@ fn run(
     }
     *status.lock().unwrap() = json!({"state":"Syncing","root":profile.root});
     let mut report = library.sync(git, media, create)?;
+    let shares = if profile.media == "S3" {
+        library.shares(backend.as_ref().ok_or(Error::NeedsMedia)?, !wifi_wait)?
+    } else {
+        vec![]
+    };
     match request.action.as_str() {
         "download" => report.downloaded += 1,
         "save" | "label" | "rating" | "adjust" | "evict" => report.applied += 1,
@@ -247,7 +289,7 @@ fn run(
     }
     Ok(
         json!({"state":if !report.deferred.is_empty(){"Deferred"}else if wifi_wait{"WaitingForWifi"}else{"Synced"},"root":profile.root,"media":profile.media,
-        "git":profile.git,"report":report,"revision":crate::id(),"folders":library.policies(),"time":crate::now()}),
+        "git":profile.git,"shares":shares,"report":report,"revision":crate::id(),"folders":library.policies(),"time":crate::now()}),
     )
 }
 
@@ -258,6 +300,7 @@ pub struct SyncService {
     releases: crate::releases::Releases,
     tx: mpsc::SyncSender<Request>,
     status: Status,
+    link: Link,
     next: Instant,
     local_check: Instant,
     reviewed: Option<Value>,
@@ -274,6 +317,8 @@ impl SyncService {
         let (tx, rx) = mpsc::sync_channel::<Request>(8);
         let status = Arc::new(Mutex::new(json!({"state":"Idle"})));
         let shared = status.clone();
+        let link: Link = Arc::new(Mutex::new(None));
+        let ready = link.clone();
         std::thread::spawn(move || {
             let mut cache = None;
             let mut revision = None;
@@ -298,7 +343,8 @@ impl SyncService {
                 }
                 *shared.lock().unwrap() = json!({"state":"Connecting"});
                 let op = Operation::start(Area::Sync, &request.action);
-                let response = run(app, request, &shared, &mut cache);
+                ready.lock().unwrap().take();
+                let response = run(app, request, &shared, &ready, &mut cache);
                 op.finish(response.is_ok() || matches!(&response, Err(Error::Paused)));
                 let result = response.unwrap_or_else(|e| json!({"state":e.to_string()}));
                 revision = result["root"]
@@ -313,6 +359,7 @@ impl SyncService {
             releases: crate::releases::Releases::new(meta, installer),
             tx,
             status,
+            link,
             next: Instant::now(),
             local_check: Instant::now(),
             reviewed: None,
@@ -359,6 +406,13 @@ impl SyncService {
             }
             "generate" => return generate(Recovery::generate()),
             "readQR" => return decode_image(&request.text),
+            "takeShare" => {
+                let (id, created, url) = self.link.lock().unwrap().take().ok_or(Error::NotFound)?;
+                if request.path != id || created.elapsed() > Duration::from_secs(60) {
+                    return Err(Error::NotFound);
+                }
+                return Ok(json!({"link":url.as_str()}));
+            }
             "status" => return Ok(self.status.lock().unwrap().clone()),
             "poll" => {
                 let current = {

@@ -310,3 +310,41 @@ impl MediaStore for RemoteMedia {
         }
     }
 }
+
+impl RemoteMedia {
+    pub(crate) fn share_store(&self) -> Result<(String, Self)> {
+        use sha2::{Digest, Sha256};
+        let Backend::S3(bucket, credentials) = &self.backend else {
+            return Err(Error::Unsupported);
+        };
+        let prefix = format!("{}shares/", self.prefix);
+        let identity = format!(
+            "{:x}",
+            Sha256::digest(bucket.object_url(&prefix).as_str().as_bytes())
+        );
+        Ok((
+            identity,
+            Self {
+                agent: self.agent.clone(),
+                prefix,
+                backend: Backend::S3(bucket.clone(), credentials.clone()),
+            },
+        ))
+    }
+
+    pub(crate) fn signed_read(&self, object: &str, seconds: u64) -> Result<Zeroizing<String>> {
+        if !(1..=604800).contains(&seconds) {
+            return Err(Error::InvalidConfig);
+        }
+        let Backend::S3(bucket, credentials) = &self.backend else {
+            return Err(Error::Unsupported);
+        };
+        let name = self.name(object)?;
+        Ok(Zeroizing::new(
+            bucket
+                .get_object(Some(credentials), &name)
+                .sign(Duration::from_secs(seconds))
+                .to_string(),
+        ))
+    }
+}

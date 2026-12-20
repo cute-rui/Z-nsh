@@ -16,10 +16,12 @@ type Report = {
 type Status = {
   state: string, report?: Report, revision?:string, root?: string, media?: string,
   folders?: Record<string, string>, time?: number, key?: string, qr?: string,
+  shares?:{id:string,path:string,expires:number}[],ready?:string,link?:string,
   diagnostics?: Diagnostics, saved?:boolean,
 };
 
 const messages: Record<string, string> = {
+  LinksUpdated:"Sharing updated",
   HostKey:"Host key changed or unconfirmed. Check the server fingerprint.",
   Idle: "Choose a library to start",
   Connecting: "Connecting…", Syncing: "Checking edits and originals…",
@@ -114,6 +116,15 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
     offset.set(0);
   }
   const adjust = signal("");
+  const shareTtl=signal(3600);
+  const shareReview=signal("");
+  const visibleLink=signal("");
+  let visibleUntil=0;
+  let handledLink="";
+  function share(action:string,path:string){
+    visibleLink.set("");shareReview.set("");
+    send(action,{path,value:shareTtl(),text:previous().root||""});
+  }
   const confirm = signal("");
   const document = signal("");
   const current = signal<Status>({ state: "Idle" });
@@ -159,7 +170,17 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
     }
   }
   function send(action: string, args: Record<string, unknown> = {}) {
+    if(visibleLink()&&Date.now()>=visibleUntil)visibleLink.set("");
     const status = command(action, args);
+    if(status.state==="LinksUpdated" && status.root===previous().root && status.shares && status.revision!==handledLink){
+      handledLink=status.revision||"";
+      previous.set({...previous(),shares:status.shares,revision:status.revision});
+      if(opened()&&!privacy()&&status.ready){
+        const result=command("takeShare",{path:status.ready});
+        visibleUntil=Date.now()+60000;
+        visibleLink.set(result.link||"");
+      }
+    }
     current.set(status);
     if (status.state === "Disconnected" && previous().root) {
       previous.set({state:"Idle"}); remoteOnly.clear();search.set("");refreshList();
@@ -178,6 +199,7 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
   const timer = setInterval(() => send("poll",{known:previous().revision||""}), 2000);
   cleanup(() => clearInterval(timer));
   function clearSecrets() {
+    visibleLink.set("");shareReview.set("");
     token.set(""); password.set(""); recovery.set(""); qr.set("");
   }
   function connect() {
@@ -212,6 +234,7 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
   }
   function select(path: string) {
     item.set(path);
+    visibleLink.set("");shareReview.set("");
     confirm.set("");
   }
   return (
@@ -377,6 +400,33 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
                   <Action text="Cancel" press={() => confirm.set("")} />
                 </View>
               ) : null}
+              {previous().media==="S3"?<View style={{gap:7}}>
+                <Text style={heading()}>{t("Read-only S3 links")}</Text>
+                <Text style={note()}>{t("Anyone with the link can download an unencrypted copy, including EXIF and GPS. Revoke it here on this device.")}</Text>
+                <View style={row}>
+                  {[[900,"15 min"],[3600,"1 h"],[86400,"24 h"],[604800,"7 d"]].map(([seconds,label])=>
+                    <Action text={String(label)} active={shareTtl()===Number(seconds)} press={()=>{shareReview.set("");shareTtl.set(Number(seconds));}}/>)}
+                </View>
+                {item()&&previous().report?.items.includes(item())&&!remoteOnly.has(item())?
+                  shareReview()===item()?<View style={{gap:5}}>
+                    <Text style={note()}>{item()}</Text>
+                    <View style={row}>
+                      <Action text="Upload sharing copy" danger press={()=>share("share",item())}/>
+                      <Action text="Cancel" press={()=>shareReview.set("")}/>
+                    </View>
+                  </View>:<Action text="Review link" press={()=>shareReview.set(item())}/>:null}
+                {visibleLink()?<View style={{gap:4}}>
+                  <Text selectable style={note()}>{visibleLink()}</Text>
+                  <Action text="Hide link" press={()=>visibleLink.set("")}/>
+                </View>:null}
+                {(previous().shares||[]).map(entry=><View style={{gap:4}}>
+                  <Text style={note()}>{entry.path+" · "+(entry.expires?t("Expires")+" "+dateTime(entry.expires):t("Cleanup pending"))}</Text>
+                  <View style={row}>
+                    {entry.expires*1000>Date.now()?<Action text="Show link" press={()=>share("revealShare",entry.id)}/>:null}
+                    <Action text="Revoke link" danger press={()=>share("revokeShare",entry.id)}/>
+                  </View>
+                </View>)}
+              </View>:null}
               <Text style={note()}>{t("Rating")}</Text>
               <View style={row}>{[0,1,2,3,4,5].map(n => <Action text={String(n) + " ★"} press={() => onItem("rating", n)} />)}</View>
               <Text style={note()}>{t("Color label")}</Text>

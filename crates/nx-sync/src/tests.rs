@@ -5,7 +5,7 @@ use std::{
     cell::RefCell,
     collections::BTreeMap,
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::Path,
     process::{Command, Stdio},
@@ -563,6 +563,38 @@ fn git_and_both_media_providers() -> Result<()> {
             nx_core::sidecar_value(&fs::read(phone.path().join(side))?).unwrap(),
             change
         );
+        if provider == "buckets/library" {
+            assert!(a.create_share(&media, photo, 0).is_err());
+            assert!(a.create_share(&media, side, 900).is_err());
+            assert!(a.revoke_share(&media, &object).is_err());
+            let shared = a.create_share(&media, photo, 900)?;
+            let link = a.share_url(&media, &shared)?;
+            assert!(link.contains("/znsh/shares/") && link.contains("X-Amz-Expires="));
+            let mut fetched = vec![];
+            crate::client()
+                .get(link.as_str())
+                .call()?
+                .into_reader()
+                .read_to_end(&mut fetched)?;
+            assert_eq!(fetched, bytes);
+            assert_eq!(a.shares(&media, false)?.len(), 1);
+            assert!(b.shares(&media, false)?.is_empty());
+            assert!(b.revoke_share(&media, &shared).is_err());
+            a.revoke_share(&media, &shared)?;
+            assert!(a.share_url(&media, &shared).is_err());
+            assert!(crate::client().get(link.as_str()).call().is_err());
+            assert_eq!(fs::read(dir.join(&object))?, bytes);
+            fs::write(phone.path().join(photo), b"changed after upload")?;
+            assert!(matches!(
+                a.create_share(&media, photo, 900),
+                Err(Error::Conflict)
+            ));
+        } else {
+            assert!(matches!(
+                a.create_share(&media, photo, 900),
+                Err(Error::Unsupported)
+            ));
+        }
         media.remove(&object)?;
         assert!(!dir.join(object).exists());
     }
