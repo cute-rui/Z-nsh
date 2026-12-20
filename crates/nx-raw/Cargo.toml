@@ -1,0 +1,18 @@
+[package]
+name = "nx-raw"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Isolated RAW development helper for the imaging workstation"
+
+[[bin]]
+name = "nxraw"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+rawler = "0.8.0"
+tiff = "0.11"
+
+[dev-dependencies]
+tempfile = "3"

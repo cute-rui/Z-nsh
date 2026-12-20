@@ -6,7 +6,7 @@ The Android camera companion and desktop imaging workstation share Rust library 
 
 Open an existing folder by absolute path. **Refresh** indexes changes made outside the app. Choose **Import** for a mounted card, an optional backup volume, date or camera folders and a filename template. Originals with the same base name share one sequence number. Matching content is skipped and name collisions receive a suffix.
 
-**Multi-select** applies ratings, color labels, protection, adjustments or metadata to the selection. Same-directory RAW and JPEG pairs share one edit history. **View / Compare** shows up to four pictures. The viewer and batch exporter use the same RGB16 renderer. JPEG, TIFF, PNG, BMP and WebP support development. Other indexed formats may only have metadata. Use **Tasks** to retry an export or save a failure list.
+**Multi-select** applies ratings, color labels, protection, adjustments or metadata to the selection. Same-directory RAW and JPEG pairs share one edit history. **View / Compare** shows up to four pictures. The viewer and batch exporter use the same RGB16 renderer. JPEG, TIFF, PNG, BMP and WebP support development. Desktop packages include the [nxraw process](crates/nx-raw/README.md) for supported RAW files. Other indexed formats may only have metadata. Use **Tasks** to retry an export or save a failure list.
 
 The hidden `.znsh/` directory contains the local index, preview cache, job records and import report. Sidecars, presets and albums stay outside the cache. Keep the index if you need local undo history. See [imaging and calibration](docs/imaging.md) for file conventions.
 

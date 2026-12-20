@@ -490,7 +490,7 @@ impl Catalog {
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(
-            json!({"root":self.root,"files":files,"total":total,"offset":offset,"folders":folders,"albums":albums,"cache":self.usage()?}),
+            json!({"root":self.root,"raw":crate::develop::available(),"files":files,"total":total,"offset":offset,"folders":folders,"albums":albums,"cache":self.usage()?}),
         )
     }
 

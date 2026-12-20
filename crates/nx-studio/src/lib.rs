@@ -2,6 +2,7 @@
 
 pub mod calibration;
 mod color;
+mod develop;
 
 use anyhow::{ensure, Result};
 use sha2::{Digest, Sha256};

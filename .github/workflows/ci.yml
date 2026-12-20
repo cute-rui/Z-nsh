@@ -178,8 +178,8 @@ jobs:
           Push-Location apps/workstation
           & $env:NSH package App.tsx --target windows
           Pop-Location
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item (Get-ChildItem apps/workstation/.nsh/out -Filter *.zip | Select-Object -First 1).FullName dist/workstation-windows-x64.zip
+          cargo build --release --locked --bin nxraw --bin nxexport --bin nxcalib
+          python .github/scripts/desktop-components.py windows workstation-windows-x64
       - uses: actions/upload-artifact@v4
         with:
           name: apps-windows
@@ -249,8 +249,9 @@ jobs:
           nsh component add linux-linker
           cd apps/workstation
           nsh package App.tsx --target linux
-          mkdir -p "$GITHUB_WORKSPACE/dist"
-          cp .nsh/out/*.tar.gz "$GITHUB_WORKSPACE/dist/workstation-linux-x64.tar.gz"
+          cd "$GITHUB_WORKSPACE"
+          cargo build --release --locked --bin nxraw --bin nxexport --bin nxcalib
+          python3 .github/scripts/desktop-components.py linux workstation-linux-x64
       - uses: actions/upload-artifact@v4
         with:
           name: apps-linux
@@ -288,6 +289,8 @@ jobs:
           Camera companion is companion-android-arm64.apk.
           Imaging workstation is workstation-windows-x64.zip and workstation-linux-x64.tar.gz.
           The Linux archive needs GTK 4 and WebKitGTK 6.0 on the machine that runs it.
-          Calibration evidence is in the precision-reports artifact. Synthetic fixtures measure the pipeline only.\n          A calibrated sRGB profile remains an approximation of the camera pipeline.\n          This is not a stable release.
+          Calibration evidence is in the precision-reports artifact. Synthetic fixtures measure the pipeline only.
+          A calibrated sRGB profile remains an approximation of the camera pipeline.
+          This is a prerelease build.
           EOF
           )"

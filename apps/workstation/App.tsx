@@ -9,7 +9,7 @@ const backend = new Workstation();
 type Fields = Record<string, any>;
 type Asset = { path: string, name: string, bytes: number, format: string, problem?: string, linked: boolean, edits: Fields, exif: Fields };
 type Page = {
-  root: string, folders: {path: string, favorite: boolean}[], albums: string[],
+  root: string, raw?: boolean, folders: {path: string, favorite: boolean}[], albums: string[],
   files: Asset[], total: number, offset: number, cache: number,
 };
 type Frame = { name: string, frame: { src: string, width: number, height: number, histogram: number[][] } };
@@ -76,7 +76,7 @@ function Studio() {
   const selected = signal<string[]>([]);
   const active = () => page().files.find(a => a.path === selected()[0]);
   const edits = () => active()?.edits || {};
-  const renderable = () => selected().length > 0 && page().files.every(a => !selected().includes(a.path) || editable.includes(a.format));
+  const renderable = () => selected().length > 0 && page().files.every(a => !selected().includes(a.path) || editable.includes(a.format) || (page().raw && a.format === "RAW"));
   const root = signal("");
   const left = signal("Folders");
   const right = signal("Edit");

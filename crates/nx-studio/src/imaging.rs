@@ -166,6 +166,12 @@ impl Rendered {
 }
 
 pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> Result<Rendered> {
+    let raw = if crate::catalog::format(path) == Some("RAW") {
+        Some(crate::develop::decode(path)?)
+    } else {
+        None
+    };
+    let path = raw.as_ref().map(|r| r.image.as_path()).unwrap_or(path);
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(1200 << 20);
     limits.max_image_width = Some(100_000);
