@@ -56,7 +56,7 @@ public final class KeepMedia extends Activity {
                 runOnUiThread(()->{
                     if(stop.get())return;
                     plan=files;
-                    details.setText(files.items.size()+text(" local files · "," 个本地文件 · "," ファイル · ")+
+                    details.setText(files.items.size()+text(files.items.size()==1?" local file · ":" local files · "," 个本地文件 · "," ファイル · ")+
                         android.text.format.Formatter.formatFileSize(this,files.total)+"\n\n"+
                         text("Copy photos, videos and audio, including embedded GPS. Choose a trusted folder outside the library. Settings, credentials and edits stay behind.",
                         "复制照片、视频和音频，保留内嵌 GPS。请选择图库之外的可信文件夹。不会复制设置、凭据和编辑。",

@@ -126,6 +126,19 @@ tap("Cameras")
 wait_for("Saved cameras")
 tap("Library")
 wait_for("Local library  ·  1")
+tap("Settings")
+wait_for("Language")
+for attempt in range(12):
+    if any(label(n)=="Keep media outside this app" and rect(n)[3]-rect(n)[1]>=24 for n in nodes):
+        break
+    subprocess.run(["adb","shell","input","swipe",str(width//2),str(height*4//5),
+                    str(width//2),str(height*2//5),"230"],check=True)
+    wait_for("Settings")
+tap("Keep media outside this app")
+wait_for("Choose destination")
+assert any("1 local file · " in label(n) for n in nodes), [label(n) for n in nodes]
+subprocess.run(["adb","shell","input","keyevent","KEYCODE_BACK"],check=True)
+wait_for("Settings")
 tap("Cameras")
 wait_for("Saved cameras")
 # Relaunch with a larger system type size and scrollable navigation.

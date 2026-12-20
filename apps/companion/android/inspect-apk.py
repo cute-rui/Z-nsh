@@ -1,5 +1,6 @@
 """CI checks for the final merged APK manifest, including AAR components."""
 import os
+import re
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -38,3 +39,16 @@ with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
     summary.write(f"Android x86_64 emulator package measures {size / 1_000_000:.2f} MB. "
                   "The release bundle size still requires a separate measurement.\n")
 
+
+# Exercise the full command path at build time. Operations crossing this
+# boundary must be visible to both the Rust adapter and the Java receiver.
+companion = Path(__file__).resolve().parents[1]
+source = (companion / "App.tsx").read_text()
+calls = set(re.findall(r'(?:radio\(\s*|operation:\s*)"([a-zA-Z]+)"',source))
+adapter = (companion / "ext/companion-camera/src/android.rs").read_text()
+allowed = set(re.findall(r'"([a-zA-Z]+)"',adapter.split("fn radio(")[1].split('"Internal operation"')[0]))
+receiver = (companion / "android/src/CameraRadio.java").read_text()
+receiver += (companion / "android/src/UsbHost.java").read_text()
+for action in calls:
+    assert action in allowed and f'"{action}"' in receiver, f"Unreachable camera action {action}"
+assert not allowed.intersection({"socket","installRelease","decodeStill","usbOpen","usbRead","usbWrite"})
