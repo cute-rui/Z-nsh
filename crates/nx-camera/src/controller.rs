@@ -1,5 +1,6 @@
 //! The native shells exchange typed requests with one worker per camera.
 use crate::{
+    conditions::{Bandwidth, History, Outcome, Power},
     profile::Profile,
     ptp::{Camera, CameraError, Event, Photo, PROPERTIES},
     ptpip::{Direct, PtpIp, SocketFactory},
@@ -27,6 +28,9 @@ use std::{
 pub trait Platform: SocketFactory + Send + 'static {
     fn usb(&self, _device: u32) -> Result<Box<dyn crate::ptp::Transport + Send>> {
         bail!("USB camera control requires the Android USB host")
+    }
+    fn conditions(&self) -> Value {
+        Value::Null
     }
     fn wifi(&self) -> bool {
         false
@@ -72,6 +76,8 @@ struct Registry {
 }
 #[derive(Serialize, Deserialize, Default)]
 struct Queue {
+    #[serde(default)]
+    history: History,
     pending: VecDeque<Photo>,
     failed: Vec<Photo>,
     paused: bool,
@@ -99,6 +105,9 @@ struct Worker<P: Platform> {
     live: bool,
     restore_view: bool,
     interactive: bool,
+    power: Power,
+    next_power: Instant,
+    bandwidth: Bandwidth,
     next_frame: Instant,
     focus_area: Option<crate::live::Area>,
     bad_frames: usize,
@@ -135,7 +144,7 @@ impl<P: Platform> Worker<P> {
             &self.queue,
         )?;
         self.send(json!({"queue":{"pending":self.queue.pending,"failed":self.queue.failed,
-            "paused":self.queue.paused, "remaining":self.candidates.len(),"enabled":self.queue.rule.enabled}}));
+            "paused":self.queue.paused,"records":self.queue.history.count(),"remaining":self.candidates.len(),"enabled":self.queue.rule.enabled}}));
         Ok(())
     }
     fn init(&mut self, root: &str) -> Result<()> {
@@ -175,6 +184,9 @@ impl<P: Platform> Worker<P> {
         self.busy = 0;
         self.settings.clear();
         self.device.clear();
+        self.power = Power::Normal;
+        self.next_power = Instant::now();
+        self.bandwidth = Bandwidth::default();
         self.queue = Queue::default();
         if let Some(mut link) = self.link.take() {
             let _ = link.close();
@@ -299,7 +311,14 @@ impl<P: Platform> Worker<P> {
                 break;
             }
             if photo.thumb > 0 && photo.thumb <= 2 << 20 {
+                let began = Instant::now();
                 if let Ok(data) = self.link()?.thumbnail(photo.handle) {
+                    self.bandwidth.observe(data.len(), began.elapsed());
+                    let data = if self.bandwidth.reduced() {
+                        crate::monitor::thumbnail(&data).unwrap_or(data)
+                    } else {
+                        data
+                    };
                     self.send(json!({"handle":photo.handle,"preview":format!("data:image/jpeg;base64,{}",STANDARD.encode(data))}));
                 }
             }
@@ -412,11 +431,15 @@ impl<P: Platform> Worker<P> {
             } else {
                 Duration::from_secs(1)
             };
+        let began = Instant::now();
         match self.link()?.live_frame() {
             Ok(frame) => {
                 self.bad_frames = 0;
                 self.focus_area = frame.area;
-                self.monitor.submit(frame);
+                let elapsed = began.elapsed();
+                self.bandwidth.observe(frame.jpeg.len(), elapsed);
+                self.monitor
+                    .submit(frame, self.bandwidth.reduced(), elapsed.as_millis() as u64);
                 Ok(())
             }
             Err(e) if network_error(&e) => Err(e),
@@ -776,7 +799,21 @@ impl<P: Platform> Worker<P> {
                 self.queue.paused = false;
                 self.queue()?;
             }
+            "exportTransfers" => {
+                ensure!(
+                    !self.device.is_empty() && self.queue.history.count() > 0,
+                    "No camera transfers recorded"
+                );
+                self.platform.radio(
+                    &json!({"operation":"report","csv":true,"report":self.queue.history.csv()}),
+                )?;
+            }
+            "clearTransfers" => {
+                self.queue.history = History::default();
+                self.queue()?;
+            }
             "resume" | "pause" | "retry" => {
+                self.next_power = Instant::now();
                 self.link()?;
                 if !id.is_empty() {
                     ensure!(id == self.device, "Open the matching camera to retry");
@@ -836,6 +873,19 @@ impl<P: Platform> Worker<P> {
         if Instant::now() < self.busy_until {
             return Ok(());
         }
+        if (!self.queue.pending.is_empty() || !self.candidates.is_empty())
+            && Instant::now() >= self.next_power
+        {
+            self.next_power = Instant::now() + Duration::from_secs(3);
+            let power = Power::read(&self.platform.conditions());
+            if self.power != power {
+                self.power = power;
+                self.send(json!({"protection":power.label(),"clear_progress":power.blocked()}));
+            }
+        }
+        if self.power.blocked() {
+            return Ok(());
+        }
         if self.queue.pending.is_empty()
             && !self.candidates.is_empty()
             && self.queue.failed.len() < 512
@@ -873,12 +923,44 @@ impl<P: Platform> Worker<P> {
         let foreground =
             cfg!(target_os = "android") && platform.radio(&json!({"operation":"transfer"})).is_ok();
         let transfer = Operation::start(Area::Transfer, "download");
+        let started = Instant::now();
+        let mut sampled = started;
+        let mut power = self.power;
+        let mut offset = 0;
+        let mut previous = None;
         let result = receive_events(
             link,
             &photo,
             &root,
             reserve,
             |n, total| {
+                offset = n;
+                if n < total && sampled.elapsed() >= Duration::from_secs(2) {
+                    sampled = Instant::now();
+                    let current = Power::read(&platform.conditions());
+                    if current != power {
+                        power = current;
+                        let _ = tx.try_send(
+                            json!({"protection":power.label(),"clear_progress":power.blocked()})
+                                .to_string(),
+                        );
+                    }
+                }
+                if power.blocked() {
+                    return false;
+                }
+                if power == Power::Warm && n < total {
+                    if let Some((prev, at)) = previous {
+                        let target =
+                            Duration::from_secs_f64(f64::from(n.saturating_sub(prev)) / 4_194_304.);
+                        std::thread::sleep(
+                            target
+                                .saturating_sub(Instant::now().saturating_duration_since(at))
+                                .min(Duration::from_millis(250)),
+                        );
+                    }
+                }
+                previous = Some((n, Instant::now()));
                 if foreground && notification.elapsed() >= Duration::from_secs(1) {
                     let _ = platform.radio(
                     &json!({"operation":"transfer","percent":u64::from(n)*100/u64::from(total)}),
@@ -900,11 +982,31 @@ impl<P: Platform> Worker<P> {
             },
         );
         transfer.finish(result.is_ok());
+        self.power = power;
+        let stopped = stop.load(Ordering::Acquire);
+        let code = result
+            .as_ref()
+            .err()
+            .and_then(|e| e.downcast_ref::<CameraError>())
+            .map(|e| e.0);
+        let outcome = match &result {
+            Ok(_) => Outcome::Complete,
+            Err(_) if power == Power::Low => Outcome::Battery,
+            Err(_) if power == Power::Critical => Outcome::Thermal,
+            Err(_) if stopped => Outcome::Interrupted,
+            Err(e) if network_error(e) => Outcome::Network,
+            Err(e) if e.to_string().starts_with("Insufficient storage") => Outcome::Storage,
+            Err(_) if code == Some(0x2019) => Outcome::Busy,
+            _ => Outcome::Failed,
+        };
+        self.queue
+            .history
+            .record(&photo, offset, started.elapsed(), outcome, code);
         for event in deferred {
             self.event(event);
         }
         if foreground {
-            let outcome = if stop.load(Ordering::Acquire) {
+            let outcome = if stopped || power.blocked() {
                 "paused"
             } else if result.is_ok() {
                 "complete"
@@ -914,6 +1016,12 @@ impl<P: Platform> Worker<P> {
             let _ = self
                 .platform
                 .radio(&json!({"operation":"finished","outcome":outcome,"device":self.device}));
+        }
+        if result.is_err() {
+            self.queue()?;
+            if power.blocked() {
+                return Ok(());
+            }
         }
         match result {
             Ok(download) => {
@@ -1018,6 +1126,9 @@ impl Controller {
             live: false,
             restore_view: false,
             interactive: true,
+            power: Power::Normal,
+            next_power: Instant::now(),
+            bandwidth: Bandwidth::default(),
             next_frame: Instant::now(),
             monitor: crate::monitor::Monitor::new(frame.clone()),
             focus_area: None,

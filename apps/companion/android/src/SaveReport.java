@@ -12,9 +12,10 @@ public final class SaveReport extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         if (saved != null) return;
+        boolean csv = getIntent().getBooleanExtra("csv",false);
         Intent prompt = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
-            .putExtra(Intent.EXTRA_TITLE, getIntent().getBooleanExtra("settings",false)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType(csv ? "text/csv" : "application/json")
+            .putExtra(Intent.EXTRA_TITLE, csv ? "znsh-transfers.csv" : getIntent().getBooleanExtra("settings",false)
                 ? "znsh-settings.json" : "znsh-diagnostics.json");
         startActivityForResult(prompt, 1);
     }

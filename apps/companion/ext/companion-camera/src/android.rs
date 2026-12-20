@@ -104,6 +104,9 @@ impl Platform for Wifi {
         invoke(&json!({"operation":"usbOpen","device":device}))?;
         Ok(Box::new(nx_camera::usb::Usb::new(CameraPipe)))
     }
+    fn conditions(&self) -> Value {
+        invoke(&json!({"operation":"conditions"})).unwrap_or(Value::Null)
+    }
     fn wifi(&self) -> bool {
         invoke(&json!({"operation":"network"})).is_ok_and(|v| v["wifi"] == true)
     }

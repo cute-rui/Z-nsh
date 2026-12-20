@@ -236,7 +236,7 @@ function Companion() {
       if (event.snapshot) local("scan");
       if (event.live && tab() !== "Remote" && !event.recording) doCamera("live",{on:false});
       if (event.connected === false) {
-        state.set({...state(), live:false,recording:false, liveControls:null, files: [], controls: [], info: null, queue: null, remaining: 0, heartbeat:null, clock:"",presets:[]});
+        state.set({...state(), protection:"",live:false,recording:false, liveControls:null, files: [], controls: [], info: null, queue: null, remaining: 0, heartbeat:null, clock:"",presets:[]});
         remote.set({}); handles.set([]);
       }
       if (event.preview) remote.set({...remote(), [event.handle]: event.preview});
@@ -506,7 +506,8 @@ function Companion() {
               </View> : <Text style={note()}>{t("Waiting for preview")}</Text>}
               {frame() ? <Text style={note()}>{frame()!.width + " × " + frame()!.height +
                 (frame()!.position && !frozen() && state().liveControls.position ? " · " + t("Tap to focus") : "")+
-                " · "+t("Processing")+" "+frame()!.processingMs+" ms"}</Text> : null}
+                " · "+t("Fetch")+" "+frame()!.fetchMs+" ms · "+t("Processing")+" "+frame()!.processingMs+" ms"+
+                (frame()!.reduced?" · "+t("Reduced preview"):"")}</Text> : null}
               {frame()?.histogram?<View style={{height:55,flexDirection:"row",alignItems:"flex-end",backgroundColor:"#17302d",gap:1}}>
                 {frame()!.histogram.map((count:number)=><View style={{flex:1,backgroundColor:"#8cd7bc",
                   height:50*Math.sqrt(count/Math.max(1,...frame()!.histogram))}}/>)}
@@ -634,6 +635,16 @@ function Companion() {
             </View>)}
           </View> : null}
           <Text style={title()}>{t("Camera downloads")}</Text>
+          {state().protection?<Text style={{color:palette().warning}}>{t(state().protection)}</Text>:null}
+          {state().queue?.records?<View style={{gap:5}}>
+            <Text style={note()}>{t("Recent transfer attempts")+" · "+state().queue.records}</Text>
+            <View style={row}>
+              <Button text="Save transfers as CSV" press={()=>doCamera("exportTransfers")}/>
+              <Button text={confirm()==="clearLog"?"Confirm clear log":"Clear log"} press={()=>{
+                if(confirm()==="clearLog"){doCamera("clearTransfers");confirm.set("");}else confirm.set("clearLog");
+              }}/>
+            </View>
+          </View>:null}
           <Text style={note()}>{(state().queue?.pending?.length || 0) + " pending  ·  " + (state().queue?.failed?.length || 0) + " failed"}</Text>
           <View style={row}>
             <Button text={state().queue?.paused ? "Resume" : "Pause"} press={() => doCamera(state().queue?.paused ? "resume" : "pause")} />

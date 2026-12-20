@@ -68,3 +68,11 @@ An export with an override or removal skips the entire original EXIF block even 
 Send an image or video from another Android app. Library lists the temporary copies and asks before importing them into Pictures/Shared. Incoming shares never trigger a camera transfer or register an arbitrary folder. On an active live view, open Library after shooting. Native Shell accepts at most 16 streams per share, 256 MiB per file and 512 MiB in total. Use the system Files picker for larger videos. Dismiss clears the review list. Temporary files remain subject to the system cache policy.
 
 Settings can export and review a small JSON document with language, JPEG quality, capture count and interval, preview grid and reserved space. Choose Apply settings to write imported values to the library. Existing desktop preferences are preserved. These fields participate in encrypted settings sync. Device access, connection records, automatic downloads and credentials are outside this file.
+
+## Camera transfer protection and records
+
+The Android worker samples [battery capacity](https://developer.android.com/reference/android/os/BatteryManager) and [thermal status](https://developer.android.com/reference/android/os/PowerManager) before downloads and between chunks. Below 15% or at critical temperature it keeps the checkpoint and waits. Moderate and severe heat add pacing between chunks. Recovery resumes the transfer unless the user has paused it. Unknown sensor readings leave the normal policy in place.
+
+Tasks shows the current hold reason and lets you clear or export the last 256 attempts for a connected camera. CSV includes UTC epoch seconds, object handle, object size, completed offset, elapsed milliseconds, retry index, result and any PTP error code. The completed offset includes resumed data. The log is stored locally with the device queue and removed when forgetting that camera.
+
+Slow preview reads reduce thumbnail quality and cap live display copies at a 720-pixel long edge. The display reports read and processing times separately. This only reduces internal processing and display traffic. The camera still chooses the wire JPEG format. Validate end-to-end latency and thermal response on physical hardware.

@@ -113,30 +113,59 @@ impl Look {
         }
         bins
     }
-    fn preview(&self, frame: Frame) -> Result<String> {
+    fn preview(&self, frame: Frame, reduced: bool, fetch_ms: u64) -> Result<String> {
         let start = Instant::now();
         let mut bytes = frame.jpeg;
         let mut histogram = None;
-        if self.mode != Mode::Original {
+        let (mut width, mut height) = (frame.width, frame.height);
+        if self.mode != Mode::Original || reduced {
             let mut image =
                 image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)?.into_rgb8();
-            histogram = Some(self.paint(&mut image));
-            if self.mode != Mode::Histogram {
+            if reduced && width.max(height) > 720 {
+                let scale = 720. / f64::from(width.max(height));
+                width = (f64::from(width) * scale).round().max(1.) as u32;
+                height = (f64::from(height) * scale).round().max(1.) as u32;
+                image = image::imageops::thumbnail(&image, width, height);
+            }
+            if self.mode != Mode::Original {
+                histogram = Some(self.paint(&mut image));
+            }
+            if reduced || self.mode != Mode::Histogram {
                 bytes.clear();
-                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 90)
-                    .encode_image(&image)?;
+                image::codecs::jpeg::JpegEncoder::new_with_quality(
+                    &mut bytes,
+                    if reduced { 68 } else { 90 },
+                )
+                .encode_image(&image)?;
             }
         }
-        Ok(
-            json!({"src":format!("data:image/jpeg;base64,{}",STANDARD.encode(bytes)),
-            "width":frame.width,"height":frame.height,"position":frame.area.is_some(),
-            "histogram":histogram,"processingMs":start.elapsed().as_millis()})
-            .to_string(),
-        )
+        Ok(json!({"src":format!("data:image/jpeg;base64,{}",STANDARD.encode(bytes)),
+            "width":width,"height":height,"position":frame.area.is_some(),
+            "histogram":histogram,"processingMs":start.elapsed().as_millis(),"fetchMs":fetch_ms,"reduced":reduced})
+            .to_string())
     }
 }
 
-type Job = (u64, Arc<Look>, Frame);
+pub(crate) fn thumbnail(bytes: &[u8]) -> Result<Vec<u8>> {
+    let reader =
+        image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Jpeg);
+    let (w, h) = reader.into_dimensions()?;
+    ensure!(
+        w > 0 && h > 0 && u64::from(w) * u64::from(h) <= 4_000_000,
+        "Invalid thumbnail size"
+    );
+    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg)?;
+    let small = if w.max(h) > 160 {
+        image.thumbnail(160, 160)
+    } else {
+        image
+    };
+    let mut data = vec![];
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut data, 65).encode_image(&small)?;
+    Ok(data)
+}
+
+type Job = (u64, Arc<Look>, Frame, bool, u64);
 pub(crate) struct Monitor {
     latest: Arc<Mutex<Option<Job>>>,
     wake: mpsc::SyncSender<()>,
@@ -153,8 +182,8 @@ impl Monitor {
         std::thread::spawn(move || {
             while receive.recv().is_ok() {
                 let job = slot.lock().unwrap().take();
-                if let Some((id, settings, frame)) = job {
-                    if let Ok(data) = settings.preview(frame) {
+                if let Some((id, settings, frame, reduced, fetch_ms)) = job {
+                    if let Ok(data) = settings.preview(frame, reduced, fetch_ms) {
                         let mut guard = out.lock().unwrap();
                         if id == version.load(Ordering::Acquire) {
                             *guard = Some(data)
@@ -184,11 +213,13 @@ impl Monitor {
         self.output.lock().unwrap().take();
         self.look = Arc::default();
     }
-    pub fn submit(&self, frame: Frame) {
+    pub fn submit(&self, frame: Frame, reduced: bool, fetch_ms: u64) {
         *self.latest.lock().unwrap() = Some((
             self.revision.load(Ordering::Acquire),
             self.look.clone(),
             frame,
+            reduced,
+            fetch_ms,
         ));
         let _ = self.wake.try_send(());
     }
@@ -198,6 +229,26 @@ impl Monitor {
 mod tests {
     use super::*;
     use image::{Rgb, RgbImage};
+    #[test]
+    fn adaptive_preview_limits_resolution_and_preserves_frame_ratio() -> Result<()> {
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&RgbImage::new(960, 540))?;
+        let thumb = image::load_from_memory(&thumbnail(&jpeg)?)?;
+        assert_eq!((thumb.width(), thumb.height()), (160, 90));
+        let raw = Frame {
+            jpeg,
+            width: 960,
+            height: 540,
+            area: None,
+        };
+        let packet: serde_json::Value =
+            serde_json::from_str(&Look::default().preview(raw, true, 190)?)?;
+        assert_eq!(packet["width"], 720);
+        assert_eq!(packet["height"], 405);
+        assert_eq!(packet["fetchMs"], 190);
+        assert_eq!(packet["reduced"], true);
+        Ok(())
+    }
     #[test]
     fn monitoring_counts_original_luma_and_never_changes_camera_bytes() -> Result<()> {
         let root = tempfile::tempdir()?;
@@ -233,7 +284,7 @@ mod tests {
             height: 24,
             area: None,
         };
-        let packet = Look::load(root.path(), Mode::Histogram, "")?.preview(raw)?;
+        let packet = Look::load(root.path(), Mode::Histogram, "")?.preview(raw, false, 31)?;
         let value: serde_json::Value = serde_json::from_str(&packet)?;
         assert_eq!(
             value["src"],
