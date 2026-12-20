@@ -72,3 +72,23 @@ On first access, the worker imports the matching legacy JSON record, commits it,
 
 The instrumentation fixture uses disposable scopes to exercise independent queues, a failed write after a delete, migration in both directions, large receipt sets and removal. Its APK is built separately from the companion.
 
+
+## Local service and output plug-ins
+
+Under **Tools**, select one image and enter the absolute path to a trusted `.nxsvc` or `.nxout` manifest outside the photo library. An output plug-in also needs a new absolute destination ending in the declared extension. **Review plug-in** prepares a rendered sRGB RGB16 TIFF copy without EXIF or XMP. Check the executable, version, fingerprint, selected file and output. Choose **Run plug-in** to authorize one invocation. Use **Cancel** to release the prepared copy.
+
+This is a private version 1 protocol. Plug-ins run with the user's OS permissions. They can read files, write files and contact network services. Process isolation protects the application against a child crash. It does not sandbox the program. Verify the executable digest with the publisher through an independent channel. The manifest's digest only checks that the chosen program matches that manifest.
+
+The manifest contains UTF-8 JSON. The executable is a native file in the same directory. Program names use ASCII letters, digits, periods, underscores and hyphens. On Windows use the actual filename including `.exe`. Replace the example digest with the lower-case hexadecimal SHA-256 of that build. The manifest and program are checked again before launch. Updating either requires a new review. Program paths and approvals do not enter synchronized settings.
+
+```json
+{"schema":1,"name":"Grayscale","version":"1.0","executable":"nx-image-plugin","sha256":"<digest>","format":"png"}
+```
+
+The [example worker](../crates/nx-studio/examples/nx-image-plugin.rs) supports both roles. It reads the rendered TIFF from standard input. A plug-in receives one fixed argument. The host clears inherited environment variables except SystemRoot on Windows. No library path or original filename is passed to the worker.
+
+- An `.nxout` worker receives `--znsh-output-v1` and writes a PNG, JPEG or TIFF to standard output. Set the manifest format to `png`, `jpg` or `tif`. The host verifies the format and decodes the staged image before publishing it without overwriting an existing file. The limits are 768 MiB and 100 megapixels.
+- An `.nxsvc` worker uses format `receipt`, receives `--znsh-service-v1` and writes a JSON object within 4096 bytes. Set `schema` to 1, `image` to the SHA-256 of the input TIFF in lower-case hexadecimal and `message` to a short single line for the user.
+
+The worker must exit successfully within ten minutes. A cancelled or failed worker has no output published by the host. A service may already have performed external actions. Verify its status before retrying.
+

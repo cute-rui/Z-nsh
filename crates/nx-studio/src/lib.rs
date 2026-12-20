@@ -16,6 +16,7 @@ mod locations;
 mod memo;
 mod optics;
 mod picture;
+mod plugin;
 pub use develop::register_still_decoder;
 
 use anyhow::{ensure, Result};

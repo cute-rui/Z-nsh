@@ -63,6 +63,7 @@ struct Worker {
     session: Option<Catalog>,
     due: Option<std::time::Instant>,
     reviewed_tool: Value,
+    plugin: Option<crate::plugin::Review>,
     events: mpsc::SyncSender<String>,
     cancel: Arc<AtomicBool>,
 }
@@ -124,6 +125,7 @@ impl Worker {
             }
             self.reviewed_tool = Value::Null;
             self.timeline = None;
+            self.plugin = None;
             self.inbox.opened(&catalog.root);
             if request.durable {
                 match edit_inbox::oldest(&catalog.root) {
@@ -563,6 +565,38 @@ impl Worker {
                 self.send(json!({"sheet":result}));
                 return Ok(());
             }
+            "inspectPlugin" => {
+                self.plugin = None;
+                let review = crate::plugin::Review::render(
+                    session,
+                    paths,
+                    &request.tool.program,
+                    &request.tool.copy,
+                )?;
+                ensure!(!cancel.load(Ordering::Acquire), "Cancelled");
+                let event =
+                    json!({"plugin":review.summary,"library":session.root,"token":request.token});
+                self.plugin = Some(review);
+                self.send(event);
+                return Ok(());
+            }
+            "releasePlugin" => {
+                self.plugin = None;
+                return Ok(());
+            }
+            "runPlugin" => {
+                let review = self.plugin.take().context("Review the plug-in again")?;
+                ensure!(
+                    session.root == request.root
+                        && paths.len() == 1
+                        && review.summary["source"] == paths[0],
+                    "Review the plug-in again"
+                );
+                let report =
+                    review.run(session, &request.token, || !cancel.load(Ordering::Acquire))?;
+                self.send(json!({"pluginReport":report}));
+                return Ok(());
+            }
             "findTools" => {
                 self.reviewed_tool = Value::Null;
                 let programs = crate::external::installed(&session.root, name)?;
@@ -919,6 +953,7 @@ impl Studio {
             session: None,
             due: None,
             reviewed_tool: Value::Null,
+            plugin: None,
             events: tx,
             cancel: cancel.clone(),
             previews,

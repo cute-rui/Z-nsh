@@ -547,3 +547,91 @@ fn queued_edit_survives_process_exit_and_requires_explicit_recovery() -> Result<
     assert_eq!(fs::read(&path)?, before);
     Ok(())
 }
+
+#[test]
+#[ignore = "PR job supplies two standalone executables"]
+fn private_image_plugins_survive_crashes_and_require_fresh_review() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let install = tempfile::tempdir()?;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let file = root.join("portrait.jpg");
+    image::RgbImage::from_pixel(24, 12, image::Rgb([195, 147, 33])).save(&file)?;
+    let original = fs::read(&file)?;
+    let worker = Studio::start();
+    receive(&worker, json!({"action":"open","root":root}), "page")?;
+    let service = install.path().join("report.nxsvc");
+    let output = install.path().join("paper.nxout");
+    let destination = root.join("proof.png");
+    let manifest = |path: &std::path::Path,
+                    program: &str,
+                    format: &str,
+                    version: &str|
+     -> Result<()> {
+        let digest = format!(
+            "{:x}",
+            Sha256::digest(fs::read(install.path().join(program))?)
+        );
+        fs::write(path,json!({"schema":1,"name":"Paper","version":version,"executable":program,"sha256":digest,"format":format}).to_string())?;
+        Ok(())
+    };
+    let inspect = |manifest: &std::path::Path, copy: Option<&std::path::Path>| {
+        receive(
+            &worker,
+            json!({"action":"inspectPlugin","paths":["portrait.jpg"],
+            "tool":{"program":manifest,"copy":copy.unwrap_or(std::path::Path::new(""))}}),
+            "plugin",
+        )
+    };
+    let run = |preview: &Value| {
+        receive(
+            &worker,
+            json!({"action":"runPlugin","root":root,"paths":["portrait.jpg"],"token":preview["token"]}),
+            "pluginReport",
+        )
+    };
+    fs::copy(std::env::var("NX_PLUGIN")?, install.path().join("worker"))?;
+    fs::copy(
+        std::env::var("NX_FAILED_PLUGIN")?,
+        install.path().join("failed"),
+    )?;
+    manifest(&output, "failed", "png", "0.1")?;
+    let crash = inspect(&output, Some(&destination))?;
+    assert!(run(&crash)
+        .unwrap_err()
+        .to_string()
+        .contains("Plug-in failed"));
+    assert!(!destination.exists());
+
+    manifest(&service, "worker", "receipt", "1.0")?;
+    let review = inspect(&service, None)?;
+    manifest(&service, "worker", "receipt", "1.1")?;
+    assert!(run(&review)
+        .unwrap_err()
+        .to_string()
+        .contains("Review the plug-in again"));
+    let next = inspect(&service, None)?;
+    assert_eq!(next["version"], "1.1");
+    assert_eq!(run(&next)?["receipt"], "24 × 12 pixels");
+    assert!(run(&next).is_err());
+
+    manifest(&output, "worker", "png", "1.1")?;
+    let review = inspect(&output, Some(&destination))?;
+    fs::write(&destination, b"existing")?;
+    assert!(run(&review).is_err());
+    assert_eq!(fs::read(&destination)?, b"existing");
+    fs::remove_file(&destination)?;
+    assert_eq!(
+        run(&inspect(&output, Some(&destination))?)?["saved"],
+        json!(destination)
+    );
+    let gray = image::open(&destination)?;
+    assert_eq!((gray.width(), gray.height()), (24, 12));
+    assert_eq!(gray.color().channel_count(), 1);
+    assert_eq!(fs::read(&file)?, original);
+    fs::copy(&service, root.join("unsafe.nxsvc"))?;
+    assert!(inspect(&root.join("unsafe.nxsvc"), None).is_err());
+    fs::copy(install.path().join("failed"), install.path().join("worker"))?;
+    assert!(inspect(&service, None).is_err());
+    Ok(())
+}

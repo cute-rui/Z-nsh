@@ -47,6 +47,12 @@ jobs:
           if-no-files-found: error
       - name: Read shared XMP fields in ExifTool
         run: cargo test -p nx-core --locked --lib read_iptc_with_exiftool -- --ignored --nocapture
+      - name: Check isolated service and output plug-ins after a child crash
+        run: |
+          ulimit -c 0
+          cargo build --locked -p nx-studio --example nx-image-plugin
+          printf 'fn main() { std::process::abort(); }' | rustc - -o "$RUNNER_TEMP/failed-worker"
+          NX_PLUGIN="$PWD/target/debug/examples/nx-image-plugin" NX_FAILED_PLUGIN="$RUNNER_TEMP/failed-worker" cargo test -p nx-studio --locked --test jobs private_image_plugins -- --ignored
       - name: Verify frame extraction and keyframe clip export
         run: |
           if ! command -v ffmpeg >/dev/null; then

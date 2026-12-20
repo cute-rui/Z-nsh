@@ -19,6 +19,7 @@ test("starts empty and exposes library workflows", async () => {
     ["Print", "Print layout"], ["Video", "Video tools"], ["Show", "Slideshow"]]) {
     await app.press("text:" + tab);
     expect(app.texts()).toContain(label);
+    if(tab==="Tools")expect(app.texts()).toContain("Review plug-in");
     if(tab==="Video") expect(app.texts()).toContain("Installed FFprobe · absolute path");
     if(tab==="Import"){
       await app.press("text:Import from a Wi-Fi camera");

@@ -4,6 +4,21 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Service and output plug-ins":["服务与输出插件", "サービスと出力プラグイン"],
+  "Choose one photo and a trusted local plug-in. It runs with your account permissions and can access files and the network.":["请选择一张照片和可信的本机插件。插件以当前账户权限运行，能访问文件和网络。", "写真を 1 枚と信頼できるローカルプラグインを選択します。プラグインはアカウントの権限でファイルやネットワークにアクセスできます。"],
+  "Plug-in manifest · .nxsvc or .nxout":["插件清单 · .nxsvc 或 .nxout", "プラグイン設定 · .nxsvc または .nxout"],
+  "New plug-in output · absolute path":["插件输出新文件 · 绝对路径", "新しいプラグイン出力 · 絶対パス"],
+  "Review plug-in":["检查插件", "プラグインを確認"],
+  "Rendered TIFF · no EXIF or XMP":["渲染后的 TIFF · 不含 EXIF 和 XMP", "現像済み TIFF · EXIF と XMP を除外"],
+  "Run plug-in":["运行插件", "プラグインを実行"],
+  "Service completed":["服务已完成", "サービス完了"],
+  "Service receipt":["服务回执", "サービスの結果"],
+  "Prepare plug-in copy":["准备插件副本", "プラグイン用コピーを準備"],
+  "Review the plug-in again":["请重新检查插件", "プラグインを再度確認してください"],
+  "Invalid plug-in manifest":["插件清单无效", "無効なプラグイン設定です"],
+  "Plug-in failed. No output was installed.":["插件运行失败，未写入输出文件。", "プラグインが失敗しました。出力は保存されていません。"],
+  "Choose a new file matching the plug-in format":["请选择符合插件格式的新文件", "プラグイン形式に合う新しいファイルを指定してください"],
+  "Plug-in fingerprint mismatch":["插件指纹不匹配", "プラグインのフィンガープリントが一致しません"],
   "RAW needs a compatible system decoder":["RAW 需要兼容的系统解码器", "RAW に対応するシステムデコーダーが必要です"],
   "RAW conversion uses the device decoder. Some cameras provide only an embedded preview. The JPEG will use those pixels.":["RAW 转换使用设备解码器。部分相机只提供内嵌预览图，此时导出的 JPEG 将使用预览图像素。", "RAW 変換には端末のデコーダーを使用します。埋め込みプレビューしか利用できない場合、JPEG はその画素から作成されます。"],
   "Maximum long edge":["最长边上限", "長辺の上限"],

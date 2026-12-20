@@ -45,6 +45,8 @@ impl Activity {
             "undo" => "Undo",
             "redo" => "Redo",
             "estimate" => "Estimate export",
+            "inspectPlugin" => "Prepare plug-in copy",
+            "runPlugin" => "Run plug-in",
             "frameIndex" => "Index video frames",
             _ => return 0,
         };

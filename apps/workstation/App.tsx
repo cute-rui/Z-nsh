@@ -131,6 +131,17 @@ function Studio() {
   const toolMode = signal("TIFF copy");
   const programs=signal<Record<string,string>>({});
   const reviewed = signal<Fields | null>(null);
+  const plugin=signal<Fields|null>(null);
+  const pluginReport=signal("");
+  const pluginFile=signal("");
+  const pluginOutput=signal("");
+  const forService=()=>pluginFile().endsWith(".nxsvc");
+  const pluginOptions=()=>({program:pluginFile(),copy:forService()?"":pluginOutput()});
+  const pluginKey=()=>JSON.stringify([page().root,selected(),pluginOptions()]);
+  function closePlugin(){
+    if(plugin())submit("releasePlugin");
+    plugin.set(null);pluginReport.set("");
+  }
   const suggestions=signal<string[]|null>(null);
   async function vendorDownloads(){
     const pages:Record<string,string>={
@@ -557,6 +568,11 @@ function Studio() {
       if (event.idle) { progress.set(""); pending.set(Math.max(0, pending() - 1)); }
       if (event.progress) progress.set(event.progress + "  " + event.done + (event.total ? " / " + event.total : ""));
       if (event.message) notice.set(event.message);
+      if(event.plugin){
+        if(event.library===page().root&&event.token===pluginKey())plugin.set({...event.plugin,key:event.token});
+        else if(event.library===page().root)submit("releasePlugin");
+      }
+      if(event.pluginReport)pluginReport.set(event.pluginReport.saved||event.pluginReport.receipt||t("Service completed"));
       if (event.tool) reviewed.set(event.tool);
       if(event.programs&&event.role===tool()&&event.library===page().root)suggestions.set(event.programs);
       if (event.viewer && event.token===String(viewId)) {
@@ -656,6 +672,7 @@ function Studio() {
     suggestions.set(null);destinationFile="";placeRequest++;places.set(null);copiedPlace.set("");
     watch.set(false); scope.set("Selection"); reviewed.set(null); recipes.set([]); recipe.set(null); allMatches.set(false);
     filters.set({...baseFilter,addressed}); history.set([""]); position.set(0);
+    plugin.set(null);pluginReport.set("");
     volumes.set(null);postImport.set("Stay here");incoming.set([]);importReview.set("");uploadOffset.set(-1);importErrors.set([]);
     selected.set([]); stopViewing(); thumbnail.set({});
     submit("open", {root: root().trim(),target:cacheBase()});
@@ -923,6 +940,26 @@ function Studio() {
             {field("combined","New TIFF path in library")}
             <Button text="Combine to RGB16 TIFF" active press={()=>submit("combine",{name:lookup("combined"),root:page().root,
               patch:{ordered:gridOrder(),doubled:doubleSize()}})}/>
+            <Text style={title()}>{t("Service and output plug-ins")}</Text>
+            <Text style={small()}>{t("Choose one photo and a trusted local plug-in. It runs with your account permissions and can access files and the network.")}</Text>
+            <Field label="Plug-in manifest · .nxsvc or .nxout" value={pluginFile()} change={path=>{closePlugin();pluginFile.set(path);}}/>
+            {!forService()?<Field label="New plug-in output · absolute path" value={pluginOutput()} change={path=>{closePlugin();pluginOutput.set(path);}}/>:null}
+            <Button text="Review plug-in" press={()=>{
+              closePlugin();submit("inspectPlugin",{tool:pluginOptions(),token:pluginKey()});
+            }}/>
+            {plugin()&&plugin()!.key===pluginKey()?<View style={{gap:6}}>
+              <Text style={title()}>{plugin()!.name+"  "+plugin()!.version}</Text>
+              <Text style={small()}>{plugin()!.program}</Text>
+              <Text style={small()}>{"SHA-256  "+plugin()!.digest}</Text>
+              <Text style={small()}>{t("Rendered TIFF · no EXIF or XMP")}</Text>
+              <Text style={small()}>{plugin()!.source+"  ·  "+plugin()!.width+" × "+plugin()!.height+" · "+byteSize(plugin()!.bytes)}</Text>
+              <Text style={small()}>{forService()?t("Service receipt"):plugin()!.output}</Text>
+              <Button text="Run plug-in" active press={()=>{
+                submit("runPlugin",{token:plugin()!.token});plugin.set(null);
+              }}/>
+              <Button text="Cancel" press={closePlugin}/>
+            </View>:null}
+            {pluginReport()?<Text style={small()}>{pluginReport()}</Text>:null}
             <Text style={title()}>{t("External programs")}</Text>
             <Choices values={["Photo editor","Video editor","Print tool","Transfer","Tethering","Camera setup","Picture Control"]}
               value={tool()} choose={role => {
