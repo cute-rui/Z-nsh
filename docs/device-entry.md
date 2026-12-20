@@ -57,3 +57,12 @@ In **Cloud sync → Connect storage**, **Scan recovery key** uses a separate rea
 ## Discovery and permissions
 
 [Bluetooth discovery](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions) requests Nearby devices on Android 12 and later. [Nearby Wi-Fi](https://developer.android.com/develop/connectivity/wifi/wifi-permissions) uses its dedicated permission from Android 13. Earlier versions may require location for discovery. Choose **Only this time** when Android offers it. Neither discovery API derives the user's location. Android can filter some BLE beacons with this declaration. The separate phone location action reads a single fix and requires confirmation before writing sidecars. Denying discovery leaves address entry and local library browsing available.
+
+## Android camera state
+
+The [Room database](https://developer.android.com/training/data-storage/room) lives in the app's private database directory with Android backup disabled. It stores registered cameras, legacy shooting presets, remote assets, transfer order and state, bounded transfer events and the queue checkpoint. The library location scopes the registry. A library and camera pair scope each queue. Credentials stay outside these tables. The shared native catalog still owns local file metadata, edits and exports. Uploads keep their own resumable journal.
+
+On first access, the worker imports the matching legacy JSON record, commits it, then reads it back and compares the typed record before removing the old file. Each camera queue migrates when that camera connects. A failure leaves the file available for a retry. Forgetting a camera removes the Room queue in the same transaction as the registry change. The app serializes DB access on worker threads and never enables destructive migrations. [Schema migration](https://developer.android.com/training/data-storage/room/migrating-db-versions) between versions 1 and 2 changes only the task lookup index. Database downgrades do not recreate legacy JSON for an old APK. Back up the original library and camera configuration before installing a development build.
+
+The instrumentation fixture uses disposable scopes to exercise independent queues, a failed write after a delete, migration in both directions, large receipt sets and removal. Its APK is built separately from the companion.
+

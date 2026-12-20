@@ -54,7 +54,7 @@ Camera files go under `Pictures/Z-nsh/<camera>/<date>` inside the selected libra
 
 The **Location** section in the library requests a single reading. Review the coordinates and accuracy before saving to the selected sidecars. **Remove sidecar location** leaves any GPS embedded in the original file intact.
 
-The PR workflow assembles the radio library with `apps/companion/android/prepare.py` before packaging. It uses JDK 17 and Android SDK platform 35 or newer. The generated AAR is excluded from version control.
+The PR workflow assembles the radio library with `apps/companion/android/prepare.py` before packaging. It uses JDK 17, Maven and Android SDK platform 35 or newer. The [camera store](docs/device-entry.md#android-camera-state) uses Room 2.6.1. Maven resolves the runtime and annotation processor separately from Google Maven and Maven Central. The generated AAR is excluded from version control.
 
 ## Appearance and navigation
 

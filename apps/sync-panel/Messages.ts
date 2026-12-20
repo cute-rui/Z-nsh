@@ -4,6 +4,8 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Camera database unavailable. Check free space and retry.":["无法打开相机数据库。请检查可用空间后重试。", "カメラのデータベースを利用できません。空き容量を確認し、もう一度お試しください。"],
+  "Camera migration failed":["相机记录迁移失败", "カメラ情報の移行に失敗しました"],
   "Save":["保存", "保存"],
   "+1 frame":["下一帧", "1コマ進む"],
   "−1 frame":["上一帧", "1コマ戻る"],
