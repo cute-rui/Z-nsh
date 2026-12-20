@@ -104,6 +104,10 @@ type Link = Arc<Mutex<Option<(String, Instant, Zeroizing<String>)>>>;
 
 /// Never put a recovery secret in the shared worker status or a log.
 fn generate(recovery: Recovery) -> Result<Value> {
+    let png = Zeroizing::new(qr_png(&key)?);
+    Ok(json!({"key":key.as_str(),"qr":format!("data:image/png;base64,{}",png.as_str())}))
+}
+fn qr_png(key: &str) -> Result<String> {
     // A raster image is accepted by the same importer on every platform.
     let key = recovery.expose();
     let code = qrcode::QrCode::new(key.as_bytes()).map_err(|_| Error::InvalidConfig)?;
@@ -119,8 +123,87 @@ fn generate(recovery: Recovery) -> Result<Value> {
     pixels
         .write_to(&mut data, image::ImageFormat::Png)
         .map_err(|_| Error::InvalidDocument)?;
-    let png = Zeroizing::new(STANDARD.encode(data.get_ref()));
-    Ok(json!({"key":key.as_str(),"qr":format!("data:image/png;base64,{}",png.as_str())}))
+    Ok(STANDARD.encode(data.get_ref()))
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct CameraCode {
+    znsh_camera: u8,
+    address: std::net::SocketAddrV4,
+    name: String,
+}
+impl CameraCode {
+    fn validate(&self) -> Result<()> {
+        let ip = self.address.ip();
+        if self.znsh_camera != 1
+            || self.address.port() == 0
+            || !(ip.is_private() || ip.is_link_local())
+            || matches!(ip.octets()[3], 0 | 255)
+            || self.name.len() > 128
+            || self.name.trim().is_empty()
+            || self.name.chars().any(|c| {
+                c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+            })
+        {
+            return Err(Error::InvalidDocument);
+        }
+        Ok(())
+    }
+}
+fn camera_code(address: &str, name: &str) -> Result<Value> {
+    let code = CameraCode {
+        znsh_camera: 1,
+        address: address.parse().map_err(|_| Error::InvalidConfig)?,
+        name: name.to_string(),
+    };
+    code.validate()?;
+    let png = qr_png(&serde_json::to_string(&code)?)?;
+    Ok(json!({"qr":format!("data:image/png;base64,{png}")}))
+}
+
+/// The result is a suggestion for the connection form. No network action is performed.
+pub fn camera_tag(bytes: &[u8]) -> Result<Value> {
+    if bytes.len() > 512 {
+        return Err(Error::TooLarge);
+    }
+    let code: CameraCode = serde_json::from_slice(bytes)?;
+    code.validate()?;
+    Ok(json!({"host":code.address.ip(),"port":code.address.port(),"name":code.name}))
+}
+pub fn scan_luma(width: u32, height: u32, pixels: Vec<u8>, recovery: bool) -> Result<Value> {
+    if width == 0
+        || height == 0
+        || u64::from(width) * u64::from(height) != pixels.len() as u64
+        || pixels.len() > 2_000_000
+    {
+        return Err(Error::InvalidDocument);
+    }
+    read_symbol(
+        image::GrayImage::from_raw(width, height, pixels).ok_or(Error::InvalidDocument)?,
+        recovery,
+    )
+}
+fn read_symbol(image: image::GrayImage, recovery: bool) -> Result<Value> {
+    let mut result = None;
+    for grid in rqrr::PreparedImage::prepare(image).detect_grids() {
+        if let Ok((_, text)) = grid.decode() {
+            let text = Zeroizing::new(text);
+            if result.is_some() {
+                return Err(Error::InvalidDocument);
+            }
+            result = Some(if recovery {
+                let key = Recovery::import(&text)?;
+                json!({"key":key.expose().as_str()})
+            } else {
+                camera_tag(text.as_bytes())?
+            });
+        }
+    }
+    result.ok_or(if recovery {
+        Error::WrongKey
+    } else {
+        Error::InvalidDocument
+    })
 }
 fn decode_image(data: &str) -> Result<Value> {
     if data.len() > 12 << 20 {
@@ -137,14 +220,7 @@ fn decode_image(data: &str) -> Result<Value> {
     let image = image::load_from_memory(&bytes)
         .map_err(|_| Error::InvalidDocument)?
         .into_luma8();
-    for grid in rqrr::PreparedImage::prepare(image).detect_grids() {
-        if let Ok((_, text)) = grid.decode() {
-            if let Ok(key) = Recovery::import(&text) {
-                return Ok(json!({"key":key.expose().as_str()}));
-            }
-        }
-    }
-    Err(Error::WrongKey)
+    read_symbol(image, true)
 }
 fn run(
     app: &str,
@@ -415,6 +491,7 @@ impl SyncService {
                 return Ok(json!({"saved":true}));
             }
             "generate" => return generate(Recovery::generate()),
+            "cameraCode" => return camera_code(&request.path, &request.text),
             "readQR" => return decode_image(&request.text),
             "takeShare" => {
                 let (id, created, url) = self.link.lock().unwrap().take().ok_or(Error::NotFound)?;

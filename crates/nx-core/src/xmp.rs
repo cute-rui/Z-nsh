@@ -120,7 +120,16 @@ pub fn sidecar_value(bytes: &[u8]) -> Result<Value, SidecarError> {
             .filter(|n| n.has_tag_name((RDF, "li")))
             .map(|n| Value::String(n.text().unwrap_or_default().to_owned()))
             .collect();
-        let value = if list {
+        let value = if key == "sceneCodes" {
+            let codes = items
+                .iter()
+                .map(|item| item.as_str().unwrap_or_default())
+                .collect::<Vec<_>>();
+            if codes.is_empty() || !codes.iter().all(|s| valid_scene(s)) {
+                return Err(bad());
+            }
+            Value::String(codes.join(","))
+        } else if list {
             Value::Array(items)
         } else if items.len() == 1 {
             items.remove(0)
@@ -134,6 +143,9 @@ pub fn sidecar_value(bytes: &[u8]) -> Result<Value, SidecarError> {
     Ok(Value::Object(out))
 }
 
+fn valid_scene(s: &str) -> bool {
+    s.len() == 6 && s.bytes().all(|b| b.is_ascii_digit())
+}
 fn xml_name(name: &str) -> bool {
     name.starts_with(|c: char| c.is_alphabetic() || c == '_')
         && name
@@ -177,10 +189,20 @@ pub fn sidecar_bytes(doc: &Value) -> Result<Vec<u8>, SidecarError> {
                 elements.push_str(&format!(r#"<Iptc4xmpCore:CreatorContactInfo rdf:parseType="Resource"><Iptc4xmpCore:CiEmailWork>{email}</Iptc4xmpCore:CiEmailWork></Iptc4xmpCore:CreatorContactInfo>"#));
                 continue;
             }
-            "sceneCodes" | "event" | "title" | "subject" | "rights" | "caption" | "author" => {
+            "sceneCodes" => {
+                elements.push_str("<Iptc4xmpCore:Scene><rdf:Bag>");
+                for code in v.as_str().ok_or_else(bad)?.split(',') {
+                    if !valid_scene(code) {
+                        return Err(bad());
+                    }
+                    elements.push_str(&format!("<rdf:li>{code}</rdf:li>"));
+                }
+                elements.push_str("</rdf:Bag></Iptc4xmpCore:Scene>");
+                continue;
+            }
+            "event" | "title" | "subject" | "rights" | "caption" | "author" => {
                 let lang = " xml:lang=\"x-default\"";
                 let (tag, container, attr) = match k.as_str() {
-                    "sceneCodes" => ("Iptc4xmpCore:Scene", "Bag", ""),
                     "event" => ("Iptc4xmpExt:Event", "Alt", lang),
                     "title" => ("dc:title", "Alt", lang),
                     "subject" => ("dc:subject", "Bag", ""),
@@ -194,13 +216,6 @@ pub fn sidecar_bytes(doc: &Value) -> Result<Vec<u8>, SidecarError> {
                     .map(Vec::as_slice)
                     .unwrap_or(std::slice::from_ref(v))
                 {
-                    if k == "sceneCodes"
-                        && !value
-                            .as_str()
-                            .is_some_and(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_digit()))
-                    {
-                        return Err(bad());
-                    }
                     elements.push_str(&format!(
                         "<rdf:li{attr}>{}</rdf:li>",
                         escape(value.as_str().ok_or_else(bad)?)
@@ -295,7 +310,7 @@ fn foreign_attributes_survive_editing_and_parser_limits_apply() {
 fn agency_fixture() -> Value {
     serde_json::json!({"schema":2,"editor":"Z/2","title":"News & Sport","headline":"Final",
         "sublocation":"Bay 3","country":"Japan","city":"Tokyo","province":"Tokyo",
-        "contactEmail":"desk@example.org","event":"Summer games","sceneCodes":["010100","010200"]})
+        "contactEmail":"desk@example.org","event":"Summer games","sceneCodes":"010100,010200"})
 }
 
 #[test]
@@ -303,7 +318,7 @@ fn extended_fields_stay_independent_after_a_round_trip() {
     let mut doc = agency_fixture();
     let bytes = sidecar_bytes(&doc).unwrap();
     assert_eq!(sidecar_value(&bytes).unwrap(), doc);
-    doc["sceneCodes"] = serde_json::json!(["short"]);
+    doc["sceneCodes"] = serde_json::json!("short");
     assert!(sidecar_bytes(&doc).is_err());
     let unsupported = String::from_utf8(bytes).unwrap().replace(
         "</Iptc4xmpCore:CreatorContactInfo>",

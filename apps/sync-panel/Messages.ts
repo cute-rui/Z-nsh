@@ -3,6 +3,15 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Scan recovery key":["扫描恢复密钥", "復旧キーをスキャン"],
+  "Scanner unavailable":["扫描器不可用", "スキャナーを利用できません"],
+  "Camera QR code":["相机二维码", "カメラの QR コード"],
+  "Scan camera QR":["扫描相机二维码", "カメラ QR を読み取る"],
+  "Read NFC tag":["读取 NFC 标签", "NFC タグを読み取る"],
+  "Use camera address":["填入相机地址", "カメラのアドレスを入力"],
+  "Use a camera with a local IPv4 address":["请使用具有局域网 IPv4 地址的相机", "ローカル IPv4 アドレスのカメラを使用してください"],
+  "Contains the name, local IP and port. No password.":["只包含名称、局域网 IP 和端口，不含密码。", "名前、ローカル IP、ポートのみを含みます。パスワードは含みません。"],
+  "Check the address on your camera before connecting.":["连接前请核对相机显示的地址。", "接続する前にカメラのアドレスを確認してください。"],
   "Scene codes · six digits, comma-separated":["场景代码 · 六位数字，逗号分隔", "シーンコード · 6 桁の数字をカンマで区切る"],
   "title":["标题", "タイトル"],
   "headline":["题注标题", "見出し"],

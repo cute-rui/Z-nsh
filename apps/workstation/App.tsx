@@ -1230,11 +1230,11 @@ function Studio() {
             {["title","headline","caption","author","rights","subject","contactEmail","sublocation","city","province","country","event","sceneCodes","gps","captureTime"].map(k =>
               <View style={{gap: 4}}>
                 <Field label={k === "subject" ? "Keywords · comma-separated" : k==="sceneCodes"?"Scene codes · six digits, comma-separated":k==="gps"?"Latitude,longitude · µ°":k}
-                  value={fields()["info." + k] ?? (["subject","sceneCodes"].includes(k) ? (edits()[k] || []).join(", ") : edits()[k] || "")}
+                  value={fields()["info." + k] ?? (k === "subject" ? (edits()[k] || []).join(", ") : edits()[k] || "")}
                   change={v => change("info." + k, v)} />
                 <Button text={"Save " + k} press={() => {
                   const s = fields()["info." + k];
-                  if (s !== undefined) edit({[k]: !s ? null : ["subject","sceneCodes"].includes(k) ? s.split(",").map((v: string) => v.trim()).filter(Boolean) : s});
+                  if (s !== undefined) edit({[k]: !s ? null : k==="sceneCodes"?s.replace(/\s/g,""): k==="subject" ? s.split(",").map((v: string) => v.trim()).filter(Boolean) : s});
                 }} />
               </View>
             )}

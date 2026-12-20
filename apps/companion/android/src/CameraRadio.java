@@ -136,6 +136,8 @@ public final class CameraRadio {
         MAIN.postDelayed(() -> stop(manager, session), 10000);
     }
 
+    static native String readSymbol(int width, int height, byte[] bytes, boolean recovery);
+    public static String scanSymbol(Context ctx,String action) { return CodeReader.request(ctx,action); }
     public static byte[] externalFrame(){return ExternalVideo.frame();}
     public static String command(Context context, String input) {
         try {

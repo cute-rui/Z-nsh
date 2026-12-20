@@ -72,7 +72,7 @@ function Field(props: { label: string, value: string, set: (value: string) => vo
 
 type Diagnostics = {schema:number, level:string, architecture:string, platform:string, lastWorkerPanic:number|null,
   events:{at:number, area:string, operation:string, outcome:string, ms:number}[]};
-export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveReport?:(report:string) => string }) {
+export function SyncPanel(props: { scanner?:boolean, bridge: Bridge, children: JSX.Element, saveReport?:(report:string) => string }) {
   restoreContrast();
   const privacy = signal(false);
   const snapshot = signal<Diagnostics | null>(null);
@@ -234,12 +234,27 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
       refreshList();
     }
   }
+  let scanningKey=false;
+  function scanKey(){
+    const result=JSON.parse(props.bridge.command("scan:recovery"));
+    scanningKey=!!result.waiting;
+    if(!scanningKey) current.set({state:"WrongKey"});
+  }
   const timer = setInterval(() => {
+    if(scanningKey){
+      const result=JSON.parse(props.bridge.command("scan:take-recovery"));
+      scanningKey=!!result.waiting;
+      if(!scanningKey&&setup()){
+        if(result.key){recovery.set(result.key);qr.set("");}
+        else if(result.error)current.set({state:"WrongKey"});
+      }
+    }
     if(sendingReport())checkDelivery(command("reportDestination"));
     send("poll",{known:previous().revision||""});
   }, 2000);
   cleanup(() => clearInterval(timer));
   function clearSecrets() {
+    scanningKey=false;
     visibleLink.set("");shareReview.set("");
     token.set(""); password.set(""); recovery.set(""); qr.set("");
   }
@@ -405,6 +420,7 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
                     const generated = command("generate");
                     recovery.set(generated.key || ""); qr.set(generated.qr || "");
                   }} />
+                  {props.scanner?<Action text="Scan recovery key" press={scanKey}/>:null}
                   <Action text="Read QR image" press={() => { void pickQR(); }} />
                 </View>
                 {qr() ? (

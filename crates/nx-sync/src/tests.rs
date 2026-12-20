@@ -677,3 +677,38 @@ fn credential_service_round_trip() -> Result<()> {
         .is_err());
     Ok(())
 }
+
+#[test]
+fn camera_codes_are_local_hints_without_credentials_or_recovery_data() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let mut service = SyncService::new("fixture-camera-qr");
+    let generated = service_command(
+        &mut service,
+        json!({"action":"cameraCode","text":"Studio 1","path":"192.168.1.2:15740"}),
+    );
+    let encoded = generated["qr"].as_str().unwrap().split_once(',').unwrap().1;
+    let data = STANDARD.decode(encoded).unwrap();
+    let image = image::load_from_memory(&data).unwrap().into_luma8();
+    let (w, h) = image.dimensions();
+    assert_eq!(
+        scan_luma(w, h, image.as_raw().clone(), false).unwrap(),
+        json!({"host":"192.168.1.2","port":15740,"name":"Studio 1"})
+    );
+    assert!(scan_luma(w, h, image.into_raw(), true).is_err());
+    assert!(scan_luma(u32::MAX, 10, vec![0], false).is_err());
+    let mut tag = json!({"znshCamera":1,"address":"169.254.1.1:15740","name":"Camera"});
+    assert!(camera_tag(tag.to_string().as_bytes()).is_ok());
+    tag["password"] = json!("no");
+    assert!(camera_tag(tag.to_string().as_bytes()).is_err());
+    tag.as_object_mut().unwrap().remove("password");
+    for invalid in [
+        "192.168.1.1:0",
+        "127.0.0.1:1",
+        "example.org:443",
+        "1.2.3.4:8080",
+        "224.1.1.1:80",
+    ] {
+        tag["address"] = json!(invalid);
+        assert!(camera_tag(tag.to_string().as_bytes()).is_err());
+    }
+}

@@ -212,3 +212,63 @@ pub fn decode_still(path: &std::path::Path, edge: u32) -> Result<std::path::Path
         .context("Image decoder unavailable")?
         .into())
 }
+
+// Runs on the scanner's HandlerThread. The raw frame stays out of the UI
+// engine and camera event history. Only a validated result crosses back.
+extern "system" fn symbol(
+    env: jni::JNIEnv<'_>,
+    _class: JClass<'_>,
+    width: jni::sys::jint,
+    height: jni::sys::jint,
+    data: JByteArray<'_>,
+    recovery: jni::sys::jboolean,
+) -> jni::sys::jstring {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if env.get_array_length(&data).ok()? > 2_000_000 {
+            return None;
+        }
+        let bytes = env.convert_byte_array(&data).ok()?;
+        let parsed = if width == 0 && height == 0 && recovery == 0 {
+            nx_sync::camera_tag(&bytes)
+        } else {
+            nx_sync::scan_luma(
+                width.try_into().ok()?,
+                height.try_into().ok()?,
+                bytes,
+                recovery != 0,
+            )
+        }
+        .ok()?;
+        Some(env.new_string(parsed.to_string()).ok()?.into_raw())
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(std::ptr::null_mut())
+}
+
+pub fn scan(action: &str) -> String {
+    let result = with_radio(|env, app, class| {
+        if matches!(action, "recovery" | "camera" | "nfc") {
+            env.register_native_methods(
+                class,
+                &[jni::NativeMethod {
+                    name: "readSymbol".into(),
+                    sig: "(II[BZ)Ljava/lang/String;".into(),
+                    fn_ptr: symbol as *const () as *mut std::ffi::c_void,
+                }],
+            )?;
+        }
+        let action = env.new_string(action)?;
+        let response = JString::from(
+            env.call_static_method(
+                class,
+                "scanSymbol",
+                "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(app), JValue::Object(&action)],
+            )?
+            .l()?,
+        );
+        Ok(String::from(env.get_string(&response)?))
+    });
+    result.unwrap_or_else(|_| json!({"error":true}).to_string())
+}

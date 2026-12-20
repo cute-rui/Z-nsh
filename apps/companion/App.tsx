@@ -46,6 +46,22 @@ function toggle<T>(list: T[], value: T) { return list.includes(value) ? list.fil
 
 function Companion() {
   const tab = signal("Cameras");
+  let scanningCamera=false;
+  const code=signal({id:"",qr:""});
+  const scanned=signal<Data|null>(null);
+  function beginScan(type:"camera"|"nfc"){
+    scanned.set(null);error.set("");
+    const result=JSON.parse(cloud.command("scan:"+type));
+    scanningCamera=!!result.waiting;
+    if(!scanningCamera)error.set(t("Scanner unavailable"));
+  }
+  function displayCode(id:string){
+    if(code().id===id){code.set({id:"",qr:""});return;}
+    const target=state().cameras[id];
+    const result=JSON.parse(cloud.command(JSON.stringify({action:"cameraCode",text:target.alias,path:target.address})));
+    if(result.qr)code.set({id,qr:result.qr});
+    else error.set(t("Use a camera with a local IPv4 address"));
+  }
   const news = signal<Data>({});
   function checkNews(){
     if(!platform.android)return;
@@ -399,6 +415,12 @@ function Companion() {
   cleanup(()=>clearInterval(policyTimer));
   const timer = setInterval(update, 95);
   const discovery = setInterval(() => {
+    if(scanningCamera){
+      const result=JSON.parse(cloud.command("scan:take-camera"));
+      scanningCamera=!!result.waiting;
+      if(result.host)scanned.set(result);
+      if(result.error)error.set(t("Scanner unavailable"));
+    }
     if (platform.android && !progress() && !state().bracketing) {
       radio("updates");
       if (tab() === "Nearby") radio("status");
@@ -429,6 +451,7 @@ function Companion() {
     if (name!=="Remote" && state().live) doCamera("live",{on:false});
     if(name==="Remote"&&platform.android&&!state().connected&&!state().external)radio("externalList");
     if(tab()!==name)body?.scrollTo({y:0,animated:false});
+    code.set({id:"",qr:""});scanned.set(null);
     error.set(""); tab.set(name); confirm.set(""); password.set("");
     fixId=0; fixSelection=""; fix.set({});
     if (name === "Library" && currentRoot()) local("scan");
@@ -481,6 +504,11 @@ function Companion() {
             {Object.keys(state().cameras).map(id => <View style={{gap: 6}}>
               <Text style={title()}>{state().cameras[id].alias}</Text>
               <Text style={note()}>{state().cameras[id].model + "  ·  " + (state().cameras[id].address || "USB")}</Text>
+              {state().cameras[id].address?<Button text="Camera QR code" active={code().id===id} press={()=>displayCode(id)}/>:null}
+              {code().id===id?<View style={{gap:5}}>
+                <Image src={code().qr} style={{width:224,height:224,alignSelf:"center"}}/>
+                <Text style={note()}>{t("Contains the name, local IP and port. No password.")}</Text>
+              </View>:null}
               <View style={row}>
                 <Button text="Reconnect" press={() => connect(id)} />
                 {news().parallel!==false&&state().cameras[id].address&&(!state().connected||state().id!==id)&&!secondId()?
@@ -518,6 +546,20 @@ function Companion() {
         {tab() === "Nearby" ? <View style={{gap: 10}}>
           <View style={card()}>
             <Text style={title()}>{t("Nearby cameras")}</Text>
+            {platform.android?<View style={row}>
+              <Button text="Scan camera QR" press={()=>beginScan("camera")}/>
+              <Button text="Read NFC tag" press={()=>beginScan("nfc")}/>
+            </View>:null}
+            {scanned()?<View style={{gap:7}}>
+              <Text style={title()}>{scanned()!.name}</Text>
+              <Text style={note()}>{scanned()!.host+"  ·  "+scanned()!.port}</Text>
+              <Text style={note()}>{t("Check the address on your camera before connecting.")}</Text>
+              <Button text="Use camera address" active press={()=>{
+                const values=scanned()!;
+                set("alias",values.name);set("host",values.host);set("port",String(values.port));switchTab("Cameras");
+              }}/>
+              <Button text="Cancel" press={()=>scanned.set(null)}/>
+            </View>:null}
             <Text style={note()}>{state().radio?.wifi || "Select a camera access point"}</Text>
             <Text style={note()}>{t("Android may need location for discovery. Choose Only this time if offered. This does not geotag photos.")}</Text>
             <Text style={note()}>{t("Bluetooth identifies nearby cameras. You can connect by Wi-Fi address without Bluetooth.")}</Text>
@@ -957,7 +999,7 @@ function Companion() {
               {field("meta." + k, k + "  ·  " + (original()?.edits[k] || ""))}
               <Button text={"Save " + k} press={() => {
                 const s = get("meta." + k);
-                if (s) local("edit", {patch: {[k]: ["subject","sceneCodes"].includes(k) ? s.split(",").map((v: string) => v.trim()) : s}});
+                if (s) local("edit", {patch: {[k]: k==="sceneCodes"?s.replace(/\s/g,""): k==="subject" ? s.split(",").map((v: string) => v.trim()) : s}});
               }} />
             </View>)}
             <Text style={title()}>{t("Metadata templates")}</Text>
@@ -1060,7 +1102,7 @@ function App() {
   return <View style={{flex: 1, backgroundColor: palette().background, paddingTop: insets().top,
       paddingBottom: keyboardFrame().height > 0 ? 0 : insets().bottom,
       paddingLeft: insets().left, paddingRight: insets().right}}>
-    <ReleaseGate bridge={cloud} render={()=><SyncPanel bridge={cloud} saveReport={report => camera.command(JSON.stringify({action:"radio", operation:"report",report}))}><Companion /></SyncPanel>}/>
+    <ReleaseGate bridge={cloud} render={()=><SyncPanel scanner={platform.android} bridge={cloud} saveReport={report => camera.command(JSON.stringify({action:"radio", operation:"report",report}))}><Companion /></SyncPanel>}/>
   </View>;
 }
 mount(App);

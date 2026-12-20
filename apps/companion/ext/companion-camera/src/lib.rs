@@ -79,6 +79,10 @@ impl CloudSync {
 
     /// Enqueue an operation or read the most recent public status.
     pub fn command(&mut self, request: String) -> String {
+        #[cfg(target_os = "android")]
+        if let Some(action) = request.strip_prefix("scan:") {
+            return android::scan(action);
+        }
         self.service.command(request)
     }
 }

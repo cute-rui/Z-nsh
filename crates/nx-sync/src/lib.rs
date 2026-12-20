@@ -9,7 +9,7 @@ mod releases;
 mod reports;
 pub use releases::Installer;
 mod service;
-pub use service::SyncService;
+pub use service::{camera_tag, scan_luma, SyncService};
 
 pub use crypto::Recovery;
 pub use engine::*;
