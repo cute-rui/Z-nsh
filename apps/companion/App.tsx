@@ -1,4 +1,4 @@
-import { PhotoDialog, type PhotoFrame } from "./PhotoDialog";
+import { CompareDialog, PhotoDialog, type PhotoFrame } from "./PhotoDialog";
 import process from "process";
 import { Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CameraLink, CloudSync, Gallery } from "companion-camera";
@@ -95,6 +95,11 @@ function Companion() {
   }
   const viewer = signal<PhotoFrame[]>([]);
   const enlarged = signal(false);
+  const pair=signal(false);
+  let viewId=0;
+  function dismissViewer(){
+    viewId++;enlarged.set(false);pair.set(false);viewer.set([]);
+  }
   function movePhoto(step:number) {
     const images=page().files.filter((a: Data) => ["JPEG","PNG","TIFF","WebP","BMP"].includes(a.format));
     const next=images[images.findIndex((a:Data)=>a.path===viewer()[0]?.name)+step];
@@ -219,7 +224,7 @@ function Companion() {
         set("destination", event.root + "/Exports");
         set("filename", "{stem}-{seq}");
         if (platform.android) Storage.setItem("camera-root", event.root).catch(() => error.set("Could not remember the library"));
-        paths.set([]); viewer.set([]); album.set("");
+        paths.set([]); dismissViewer(); album.set("");
         local("open", {root: event.root});
       }
       if (!event.preview && !event.idle && !event.error) state.set({...state(), ...event});
@@ -252,8 +257,9 @@ function Companion() {
         if (event.page.root!==page().root) {trash.set([]);credit.set(null);sample.set({token:"",src:""});}
         page.set(event.page); thumbnails.set({});
         paths.set(paths().filter(s => page().files.some((f: Data) => f.path === s)));
+        if(!paths().length) dismissViewer();
       }
-      if (event.viewer) viewer.set(event.viewer);
+      if (event.viewer && event.token===String(viewId)) viewer.set(event.viewer);
       if (event.revision===page().revision && event.cacheBytes!=null) page.set({...page(),cache:event.cacheBytes});
       if (event.thumbnail && event.revision===page().revision) thumbnails.set({...thumbnails(), [event.path]: event.thumbnail});
       if (event.error) error.set(event.error);
@@ -305,11 +311,14 @@ function Companion() {
     local("edit",{patch});
     if (viewer().length) view(full());
   }
-  function view(original: boolean) {
+  function view(original: boolean,compare=pair(),before=false) {
+    if(!paths().length||paths().length>4){error.set(t("Select one to four images"));return;}
     full.set(original);
-    local("view", {original});
+    pair.set(compare&&paths().length<=2);
+    local("view", {original,compare:pair(),before,token:String(++viewId)});
   }
   return <View style={{flex: 1, paddingHorizontal: 12, gap: 9}}>
+    {enlarged() && viewer().length>1?<CompareDialog items={viewer()} close={()=>enlarged.set(false)}/>:null}
     {enlarged() && viewer().length===1 ? <PhotoDialog image={viewer()[0]}
       metadata={page().files.find((file:Data)=>file.path===viewer()[0].name)?.exif || {}}
       close={()=>enlarged.set(false)} move={movePhoto} /> : null}
@@ -615,14 +624,15 @@ function Companion() {
             </View>
             {viewer().length ? <View style={{gap: 7}}>
               <View style={row}>
-                {viewer().length===1 ? <Button text="Full screen" press={()=>enlarged.set(true)} /> : null}
-                <Button text="Back to grid" press={() => viewer.set([])} />
+                <Button text="Full screen" press={()=>enlarged.set(true)} />
+                <Button text="Back to grid" press={dismissViewer} />
                 <Button text={full() ? "Fit" : "100%"} press={() => view(!full())} />
-                <Button text="Before" press={() => local("view", {before: true, original: full()})} />
-                <Button text="After" press={() => view(full())} />
+                <Button text="Before" press={() => view(full(),false,true)} />
+                <Button text="After" press={() => view(full(),false)} />
+                {paths().length<=2?<Button text="Side by side" active={pair()} press={()=>view(full(),!pair())}/>:null}
               </View>
               {viewer().map(item => <View style={{gap: 5}}>
-                <Text style={note}>{item.name}</Text>
+                <Text style={note}>{t(item.before?"Before":"After")+"  ·  "+item.name}</Text>
                 {full() ? <Scroll horizontal><Image src={item.frame.src} style={{width: item.frame.width, height: item.frame.height}} /></Scroll>
                   : <Image src={item.frame.src} style={{width: "100%", height: 300, objectFit: "contain"}} />}
               </View>)}
@@ -644,7 +654,7 @@ function Companion() {
             <Text style={title}>{paths().length + " selected"}</Text>
             <View style={row}>
               <Button text="View / Compare" active press={() => view(false)} />
-              <Button text="Deselect" press={() => {paths.set([]); viewer.set([]);}} />
+              <Button text="Deselect" press={() => {paths.set([]); dismissViewer();}} />
               <Button text="Undo" press={() => local("undo")} />
               <Button text="Redo" press={() => local("redo")} />
             </View>

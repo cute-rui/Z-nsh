@@ -1,8 +1,8 @@
 import { createAnimatedValue, effect, Image, safeAreaInsets, signal, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
-import { t } from "sync-panel";
+import { Comparison, t } from "sync-panel";
 
-export type PhotoFrame = {name: string, frame: {src: string, width:number, height:number}};
+export type PhotoFrame = {name: string, before?:boolean, frame: {src: string, width:number, height:number}};
 type Metadata = Record<string,unknown>;
 const text = {color: "#f4faf8",fontSize:14};
 function Command(props:{name:string,press:()=>void}) {
@@ -69,6 +69,24 @@ export function PhotoDialog(props:{image:PhotoFrame,metadata:Metadata,close:()=>
       <Command name="Previous" press={()=>props.move(-1)} />
       <Command name="Fit" press={()=>position(1)} />
       <Command name="Next" press={()=>props.move(1)} />
+    </View>
+  </Dialog>;
+}
+
+
+export function CompareDialog(props:{items:PhotoFrame[],close:()=>void}) {
+  const insets=safeAreaInsets();
+  const zoom=signal("Fit");
+  const reset=signal(0);
+  return <Dialog open animation="fade" statusBar={{foreground:"light"}} onOpenChange={({open})=>{if(!open) props.close();}}
+    style={{flex:1,backgroundColor:"#081315",paddingTop:insets().top,paddingBottom:insets().bottom,
+      paddingLeft:insets().left,paddingRight:insets().right}}>
+    <Comparison items={props.items} reset={reset()} zoom={zoom()} touch/>
+    <View style={{flexDirection:"row",justifyContent:"space-between",padding:8}}>
+      <Command name="Fit" press={()=>{zoom.set("Fit");reset.set(reset()+1);}}/>
+      <Command name="50%" press={()=>zoom.set("50%")}/>
+      <Command name="100%" press={()=>zoom.set("100%")}/>
+      <Command name="Close" press={props.close}/>
     </View>
   </Dialog>;
 }

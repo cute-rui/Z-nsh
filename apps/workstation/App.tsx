@@ -1,11 +1,11 @@
 import { Places, degrees, type PlacesPage } from "./Places";
 import { DevelopCanvas, automatic, temperatures } from "./Develop";
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
-import { Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
+import { Comparison, Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CloudSync, Workstation } from "workstation-render";
 import { cleanup, Image, mount, openUrl, Scroll, signal, Storage, Text, Video, View, type VideoRef } from "nsh";
 import { Input } from "nsh/base";
-import { Window } from "nsh/desktop";
+import { Window, displays } from "nsh/desktop";
 
 const cloud = new CloudSync();
 const backend = new Workstation();
@@ -15,7 +15,7 @@ type Page = {
   root: string, revision?: number, raw?: boolean, folders: {path: string, favorite: boolean}[], albums: string[],
   files: Asset[], total: number, offset: number, cache: number,
 };
-type Frame = { name: string, frame: { src: string, width: number, height: number, histogram: number[][] } };
+type Frame = { name: string, before?: boolean, frame: { src: string, width: number, height: number, histogram: number[][] } };
 type Job = { id: number, source: string, state: string, destination?: string, error?: string };
 const ink = "#193531";
 const accent = "#096b62";
@@ -127,6 +127,30 @@ function Studio() {
   const position = signal(0);
   const viewer = signal<Frame[]>([]);
   const before = signal(false);
+  const paired=signal(false);
+  const strip=signal("Hide filmstrip");
+  const projecting=signal(false);
+  const monitor=signal("");
+  let viewId=0;
+  function closeScreen(){
+    projecting.set(false);
+    playing.set(false);
+    expanded.set(false);
+  }
+  function fullScreen(){
+    if(projecting()){closeScreen();return;}
+    if(!viewer().length){
+      if(!selected().length||selected().length>4||["Video","Audio"].includes(active()?.format||"")){
+        failure.set("Select one to four images");return;
+      }
+      view();
+    }
+    projecting.set(true);
+  }
+  function togglePair(){
+    if(!paired()&&selected().length>2){failure.set("Choose one or two files for before and after");return;}
+    paired.set(!paired());before.set(false);view();
+  }
   const zoom = signal("Fit");
   const extra = signal(false);
   const expanded = signal(false);
@@ -230,7 +254,7 @@ function Studio() {
   }
   function stopViewing() {
     mark.set("");
-    playing.set(false); media.set(""); viewer.set([]);
+    viewId++;projecting.set(false);paired.set(false);playing.set(false); media.set(""); viewer.set([]);
   }
   function slide() {
     const photos = page().files.filter(a => editable.includes(a.format) || a.format === "RAW" && page().raw);
@@ -252,10 +276,11 @@ function Studio() {
   bind("Last photo", "end", () => move(48));
   bind("Next page", "pagedown", () => filter({offset: page().offset + 48}));
   bind("Previous page", "pageup", () => filter({offset: Math.max(0, page().offset - 48)}));
+  bind("Full screen", "f11", fullScreen);
   bind("Focus", "f", () => expanded.set(!expanded()));
   bind("Close viewer", "escape", () => {expanded.set(false);stopViewing();});
   bind("View selection", "enter", view);
-  bind("Before or after", "space", () => {before.set(!before());view();});
+  bind("Before or after", "space", () => {paired.set(false);before.set(!before());view();});
   bind("Show grid", "g", () => {stopViewing();layout.set("Grid");});
   bind("Show list", "l", () => {stopViewing();layout.set("List");});
   bind("Toggle EXIF", "i", () => extra.set(!extra()));
@@ -350,7 +375,7 @@ function Studio() {
       if (event.progress) progress.set(event.progress + "  " + event.done + (event.total ? " / " + event.total : ""));
       if (event.message) notice.set(event.message);
       if (event.tool) reviewed.set(event.tool);
-      if (event.viewer) {viewer.set(event.viewer); lastSlide = Date.now();}
+      if (event.viewer && event.token===String(viewId)) {viewer.set(event.viewer); lastSlide = Date.now();}
       if (event.exportRoot && event.exporting!=null){
         const rate=event.elapsed?Math.round(event.done*60/event.elapsed):0;
         batch.set({root:event.exportRoot,active:event.exporting,
@@ -392,7 +417,7 @@ function Studio() {
           selected.set([destinationFile]);destinationFile="";
         }
         if(layout()==="Map") regions(places()?.selected??null);
-        if (viewer().length && !selected().length) viewer.set([]);
+        if (viewer().length && !selected().length) stopViewing();
       }
       if (event.path && event.thumbnail) thumbnail.set({...thumbnail(), [event.path]: event.thumbnail});
     }
@@ -444,7 +469,8 @@ function Studio() {
     }
     media.set("");
     if (!selected().length || selected().length > 4) { failure.set("Select one to four images"); return; }
-    submit("view", {before: before(), original: zoom() !== "Fit", output: {space: lookup("display") || "sRGB", proof: proof()}});
+    if(selected().length>2)paired.set(false);
+    submit("view", {token:String(++viewId),compare:paired(),before: before(), original: zoom() !== "Fit", output: {space: lookup("display") || "sRGB", proof: proof()}});
   }
   function apply(action: string, args: Fields = {}) {
     submit(action, {...args, scope: scope()});
@@ -500,6 +526,17 @@ function Studio() {
     if (viewer().length) view();
   }
   return <View style={{flex: 1, gap: 1, backgroundColor: "#cbd9d6"}}>
+    {projecting() && viewer().length ? <Window id="photo-display" title={t("Full screen")}
+      defaultMode="fullScreen" display={displays().find(d=>d.id===monitor())?.id} closeOnEscape
+      onOpenChange={({open})=>{if(!open)closeScreen();}}>
+      <View focusable style={{flex:1,backgroundColor:"#081315"}} onKeyDown={e=>{
+        const key=chord(e);
+        if(key==="escape"){closeScreen();return;}
+        bindings(commands,custom()).get(key)?.run();
+      }}>
+        <Comparison items={viewer()} zoom={zoom()} plain/>
+      </View>
+    </Window>:null}
     <View style={{flex: 1, flexDirection: "row", gap: 1}}>
       {!expanded() ? <View style={{width: 232, backgroundColor: "#ffffff"}}>
         <Scroll style={{flex: 1}}><View style={panel}>
@@ -663,8 +700,9 @@ function Studio() {
           <Button text="View / Compare" active={!!viewer().length} press={view} />
           <Button text={playing() ? "Stop show" : "Slideshow"} active={playing()} press={() => {
             if (playing()) {playing.set(false); expanded.set(false);}
-            else {playing.set(true); expanded.set(true); selected.set([]); before.set(false); zoom.set("Fit"); slide();}
+            else {playing.set(true); paired.set(false);expanded.set(true); selected.set([]); before.set(false); zoom.set("Fit"); slide();}
           }} />
+          <Button text="Full screen" active={projecting()} press={fullScreen}/>
           <Button text={expanded() ? "Show panels" : "Focus"} press={() => expanded.set(!expanded())} />
         </View>
         {media() ? <View style={row}>
@@ -683,18 +721,21 @@ function Studio() {
           <Button text="−" press={() => edge.set(Math.max(80, edge() - 24))} />
           <Button text="+" press={() => edge.set(Math.min(256, edge() + 24))} />
         </View> : <View style={row}>
-          <Button text={before() ? "Original" : "Edited"} active={!before()} press={() => { before.set(!before()); view(); }} />
+          <Button text={before() ? "Original" : "Edited"} active={!before()} press={() => { paired.set(false);before.set(!before()); view(); }} />
+          <Button text="Side by side" active={paired()} press={togglePair}/>
           <Choices values={["Fit", "50%", "100%", "200%"]} value={zoom()} choose={v => {zoom.set(v); view();}} />
           <Button text="Previous" press={() => move(-1)} /><Button text="Next" press={() => move(1)} />
         </View>}
         <View style={row}>
           <Text style={{color: "#d2e5e2", fontSize: 13}}>{page().total + " files   ·   " + selected().length + " selected"}</Text>
+          {viewer().length?<Choices values={["Horizontal strip","Vertical strip","Hide filmstrip"]} value={strip()} choose={strip.set}/>:null}
           <Button text="EXIF" active={extra()} press={() => extra.set(!extra())} />
         </View>
         {media() ? <Video ref={player} src={media()} paused={paused()} controls progressUpdateInterval={100}
           onLoad={e => duration.set(e.duration)} onProgress={e => time.set(e.currentTime)} onEnd={() => paused.set(true)}
           onError={() => failure.set("Playback failed. Check your platform media codecs.")}
-          style={{flex: 1, objectFit: "contain", backgroundColor: "#000000"}} /> : viewer().length ? <Scroll style={{flex: 1}}>
+          style={{flex: 1, objectFit: "contain", backgroundColor: "#000000"}} /> : viewer().length ? <View style={{flex:1,flexDirection:strip()==="Vertical strip"?"row":"column",gap:7}}>
+          {viewer().length>1?<Comparison items={viewer()} zoom={zoom()}/>:<Scroll style={{flex: 1}}>
           <Scroll horizontal>
             <View style={{flexDirection: "row", gap: 8}}>
               {viewer().map(item => <View style={{gap: 8}}>
@@ -711,7 +752,21 @@ function Studio() {
               </View>)}
             </View>
           </Scroll>
-        </Scroll> : layout()==="Map" ? (places()?
+          </Scroll>}
+          {strip()!=="Hide filmstrip"?<Scroll horizontal={strip()==="Horizontal strip"}
+            style={strip()==="Horizontal strip"?{height:98,flexShrink:0}:{width:116,flexShrink:0}}>
+            <View style={{flexDirection:strip()==="Horizontal strip"?"row":"column",gap:5}}>
+              {page().files.map(f=><View role="button" focusable accessibilityLabel={f.path}
+                focusVisibleStyle={{borderColor:"#ffe297",borderWidth:2}} onPress={()=>{
+                  scope.set("Selection");mark.set("");selected.set([f.path]);view();
+                }} style={{gap:3,width:106,padding:5,borderRadius:6,backgroundColor:selected().includes(f.path)?"#08776b":"#26393b"}}>
+                {thumbnail()[f.path]?<Image src={thumbnail()[f.path]} style={{width:96,height:60,objectFit:"contain"}}/>:
+                  <Text style={{color:"#ffffff",height:60}}>{f.format}</Text>}
+                <Text style={{fontSize:12,color:"#ffffff"}}>{f.name}</Text>
+              </View>)}
+            </View>
+          </Scroll>:null}
+        </View> : layout()==="Map" ? (places()?
           <Places data={places()!} load={regions} open={showPlace}/>:
           <Text style={{flex:1,color:"#d2e5e2"}}>{t(page().root?"Loading map…":"Open a library first")}</Text>
         ) : <Scroll style={{flex: 1}}>
@@ -988,6 +1043,10 @@ function Studio() {
             </View>:null}
           </View> : null}
           {right() === "Show" ? <View style={{gap: 9}}>
+            <Text style={title}>{t("Display")}</Text>
+            <Button text="Current display" active={!monitor()} press={()=>monitor.set("")}/>
+            {displays().map(d=><Button literal text={d.name||d.id} active={monitor()===d.id} press={()=>monitor.set(d.id)}/>)}
+            <Button text="Full screen" active={projecting()} press={fullScreen}/>
             <Text style={title}>{t("Slideshow")}</Text>
             <Text style={small}>{t("Show developed photos on this page, in the current sort order.")}</Text>
             {field("seconds", "Seconds per photo")}

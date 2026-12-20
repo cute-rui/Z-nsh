@@ -39,6 +39,7 @@ struct Request {
     import: Import,
     id: i64,
     before: bool,
+    compare: bool,
     original: bool,
 }
 struct Worker {
@@ -528,24 +529,31 @@ impl Worker {
                     !paths.is_empty() && paths.len() <= 4,
                     "Select one to four files"
                 );
+                ensure!(
+                    !request.compare || paths.len() <= 2,
+                    "Choose one or two files for before and after"
+                );
                 let mut images = vec![];
+                let edge = if request.original { 0 } else { 2048 };
+                let space = if request.output.space == "Source" {
+                    "sRGB"
+                } else {
+                    &request.output.space
+                };
+                let modes: &[bool] = if request.compare {
+                    &[true, false]
+                } else {
+                    std::slice::from_ref(&request.before)
+                };
                 for name in paths {
-                    let edge = if request.original { 0 } else { 2048 };
-                    let space = if request.output.space == "Source" {
-                        "sRGB"
-                    } else {
-                        &request.output.space
-                    };
-                    let image = session.display(
-                        name,
-                        edge,
-                        request.before,
-                        space,
-                        &request.output.proof,
-                    )?;
-                    images.push(json!({"name":name,"frame":image}));
+                    for before in modes {
+                        ensure!(!cancel.load(Ordering::Acquire), "Cancelled");
+                        let image =
+                            session.display(name, edge, *before, space, &request.output.proof)?;
+                        images.push(json!({"name":name,"frame":image,"before":before}));
+                    }
                 }
-                self.send(json!({"viewer":images}));
+                self.send(json!({"viewer":images,"token":request.token}));
                 return Ok(());
             }
             _ => anyhow::bail!("Unknown command"),

@@ -1,3 +1,4 @@
+export { Comparison, cellLayout, limitShift } from "./Compare";
 import { language, t } from "./Messages";
 export { language, t };
 export const libraryRevision = signal(0);

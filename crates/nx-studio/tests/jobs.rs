@@ -158,6 +158,16 @@ fn studio_worker_opens_edits_previews_and_applies_an_adjustment_set() -> Result<
         );
     }
     let viewer = receive(&worker, json!({"action":"view","paths":paths}), "viewer")?;
+    let pair = receive(
+        &worker,
+        json!({"action":"view","paths":paths,"compare":true}),
+        "viewer",
+    )?;
+    assert_eq!(pair.as_array().unwrap().len(), 2);
+    assert_eq!(pair[0]["before"], true);
+    assert_eq!(pair[1]["before"], false);
+    assert_eq!(pair[1], viewer[0]);
+    assert_ne!(pair[0]["frame"]["src"], pair[1]["frame"]["src"]);
     let frame = &viewer[0]["frame"];
     assert_eq!(frame["width"], 24);
     assert_eq!(

@@ -1,3 +1,4 @@
+import { cellLayout,limitShift } from "sync-panel";
 import { dimensions,stroke } from "./Develop";
 import { bindings } from "./Shortcuts";
 import { expect, open, test } from "nsh/test";
@@ -102,4 +103,32 @@ test("image and pointer geometry use the same scale in fit and pixel views", asy
   expect(mark.geometry.dy).toBe(0);
   const next=stroke("gradient",[[0.25,0.5],[0.75,0.5]],6000,4000,0.1,0.5,0.75);
   expect(next.geometry.radius).toBe(mark.geometry.radius);
+});
+
+
+test("two and four synchronized viewports clip at the same pixel", async()=>{
+  expect(cellLayout(2,{width:410,height:920}).height).toBe(460);
+  expect(cellLayout(2,{width:1281,height:640}).width).toBe(640);
+  const cell=cellLayout(4,{width:1281,height:769});
+  expect(cell.width).toBe(640);
+  expect(cell.height).toBe(384);
+  expect(limitShift(1,480,cell.width)).toBe(0);
+  expect(limitShift(400,1080,cell.width)).toBe(220);
+  expect(limitShift(-400,1080,cell.width)).toBe(-220);
+  expect(limitShift(24,1080,cell.width)).toBe(24);
+});
+
+test("the empty catalog has a map, location controls, credits and display selection",async()=>{
+  const app=await open("./App.tsx",{height:960,width:1280,platform:"linux"});
+  await app.press("text:Map");
+  expect(app.texts()).toContain("Open a library first");
+  await app.press("text:Info");
+  expect(app.texts()).toContain("Remove heading");
+  await app.press("text:Export");
+  await app.press("text:Watermark");
+  expect(app.texts()).toContain("Preview watermark");
+  await app.press("text:PNG");
+  expect(app.texts()).toContain("Library PNG path");
+  await app.press("text:Show");
+  expect(app.texts()).toContain("Current display");
 });

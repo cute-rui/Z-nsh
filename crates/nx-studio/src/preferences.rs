@@ -54,7 +54,7 @@ impl Preferences {
         ensure!(
             (80..=256).contains(&self.thumbnails)
                 && self.gap <= 32
-                && matches!(self.grid.as_str(), "Grid" | "List")
+                && matches!(self.grid.as_str(), "Grid" | "List" | "Map")
                 && (1..=3600).contains(&self.seconds),
             "Invalid display settings"
         );
