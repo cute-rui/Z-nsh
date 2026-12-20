@@ -66,6 +66,7 @@ fn relative(root: &Path, name: &str) -> Result<PathBuf> {
     Ok(p)
 }
 
+mod cache;
 pub mod catalog;
 pub mod external;
 pub mod imaging;

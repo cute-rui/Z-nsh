@@ -78,7 +78,8 @@ impl Worker {
                 request.root.is_absolute(),
                 "Enter the absolute path to your library"
             );
-            let catalog = Catalog::open(&request.root)?;
+            let catalog = Catalog::open_with_cache(&request.root, &request.target)?;
+            self.send(json!({"openedLibrary":request.root}));
             let initial = catalog.page(&request.filter)?;
             if initial["total"] != 0 {
                 self.previews.show(&catalog, initial, "")?;
@@ -190,9 +191,25 @@ impl Worker {
             "previews" | "stopPreviews" => {
                 return self.previews.prepare(request.action == "previews")
             }
-            "clear" => {
+            "changeCache" => {
                 self.previews.prepare(false)?;
-                session.clear(name)?;
+                session.change_cache(&request.target)?;
+                let _ = events
+                    .send(json!({"cacheBase":request.target,"cacheRoot":session.root}).to_string());
+                message = "Preview location updated".into();
+            }
+            "clear" | "cacheSizes" => {
+                if request.action == "clear" {
+                    self.previews.prepare(false)?;
+                    session.clear_level(name, request.id.try_into()?)?;
+                }
+                let sizes = session.cache_sizes()?;
+                let _ = events.send(
+                    json!({"cacheRoot":session.root,"cacheSizes":sizes,
+                    "cacheBytes":sizes[0]+sizes[1]})
+                    .to_string(),
+                );
+                return Ok(());
             }
             "limit" => session.cache_limit(request.id.try_into()?)?,
             "album" | "smart" => session.album(
@@ -417,6 +434,10 @@ impl Worker {
                         &prefs,
                         (request.action == "settingsExport").then_some(request.target.as_path()),
                     )?;
+                    if request.action == "preferences" {
+                        let page = session.page(filter)?;
+                        return self.previews.show(session, page, "Settings saved");
+                    }
                     self.send(json!({"message":"Settings saved"}));
                 }
                 return Ok(());
@@ -704,8 +725,14 @@ impl Worker {
                 for name in paths {
                     for before in modes {
                         ensure!(!cancel.load(Ordering::Acquire), "Cancelled");
-                        let image =
-                            session.display(name, edge, *before, space, &request.output.proof)?;
+                        let image = session.display(
+                            name,
+                            edge,
+                            *before,
+                            space,
+                            &request.output.proof,
+                            request.output.relative,
+                        )?;
                         images.push(json!({"name":name,"frame":image,"before":before}));
                     }
                 }

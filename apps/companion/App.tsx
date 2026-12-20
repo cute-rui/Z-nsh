@@ -61,6 +61,7 @@ function Companion() {
   const stampToken=()=>JSON.stringify([page().root,page().revision,paths()[0],credit()]);
   function requestStamp(){local("creditPreview",{output:{credit:credit()},token:stampToken()});}
   const namePlan=signal<{token:string,digest:string,changes:[string,string][],albums:number}|null>(null);
+  const cacheSizes=signal<number[]>([]);
   const trash=signal<{path:string,id:string,bytes:number,removed:number}[]>([]);
   const page = signal<Data>({files: [], total: 0, offset: 0, albums: []});
   const controls = signal<Data>({port: String(platform.port), interval: "2", count: "1", reserve: "512"});
@@ -363,12 +364,14 @@ function Companion() {
       if (event.page) {
         namePlan.set(null);
         if (event.page.root!==page().root) {trash.set([]);credit.set(null);sample.set({token:"",src:""});}
-        page.set(event.page); thumbnails.set({});
+        cacheSizes.set([]);page.set(event.page); thumbnails.set({});
         paths.set(paths().filter(s => page().files.some((f: Data) => f.path === s)));
         if(!paths().length) dismissViewer();
       }
       if (event.viewer && event.token===String(viewId)) viewer.set(event.viewer);
-      if (event.revision===page().revision && event.cacheBytes!=null) page.set({...page(),cache:event.cacheBytes});
+      if ((event.revision===page().revision || (event.cacheSizes && event.cacheRoot===page().root)) && event.cacheBytes!=null) {
+        page.set({...page(),cache:event.cacheBytes});cacheSizes.set(event.cacheSizes||[]);
+      }
       if (event.thumbnail && event.revision===page().revision) thumbnails.set({...thumbnails(), [event.path]: event.thumbnail});
       if (event.error) error.set(event.error);
     }
@@ -1022,6 +1025,9 @@ function Companion() {
             <Field name="Until · YYYY-MM-DD" value={rule().until} change={until => revise({until})} />
             <Button text="Save camera rule" active press={() => doCamera("rule", {rule:rule(),reserve:Number(get("reserve"))})} />
           </View>}
+          <Button text="Measure preview storage" press={()=>local("cacheSizes")}/>
+          {cacheSizes().length?[256,2048].map((n,i)=><Button text={t("Clear")+" "+n+" px · "+byteSize(cacheSizes()[i])}
+            press={()=>local("clear",{id:n})}/>):null}
           <Button text="Clear previews" press={() => local("clear", {name: ""})} />
           <Updates bridge={cloud} model={state().info?.model} firmware={state().info?.firmware}/>
           <Button text="Allow transfer notifications" press={() => radio("permissions", {purpose: "notifications"})} />

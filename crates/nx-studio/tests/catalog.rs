@@ -104,6 +104,8 @@ fn portable_preferences_and_templates_reopen_and_table_export_quotes_metadata() 
     let mut prefs = Preferences {
         language: "日本語".into(),
         thumbnails: 188,
+        color_thumbnails: true,
+        relative: true,
         ..Default::default()
     };
     prefs.shortcuts.insert("Next photo".into(), "ctrl+n".into());
@@ -124,6 +126,7 @@ fn portable_preferences_and_templates_reopen_and_table_export_quotes_metadata() 
     let library = Catalog::open(root)?;
     let loaded = library.preferences()?;
     assert_eq!(loaded.language, "日本語");
+    assert!(loaded.color_thumbnails && loaded.relative);
     assert_eq!(loaded.thumbnails, 188);
     assert_eq!(loaded.shortcuts.len(), 1);
     let backup = root.join("prefs.json");

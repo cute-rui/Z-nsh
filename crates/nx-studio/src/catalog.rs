@@ -42,7 +42,7 @@ pub struct Filter {
 pub struct Catalog {
     pub(crate) root: PathBuf,
     pub(crate) db: Connection,
-    cache: PathBuf,
+    pub(crate) cache: PathBuf,
 }
 pub(crate) fn stamp(path: &Path) -> Result<i64> {
     Ok(path
@@ -155,6 +155,9 @@ pub(crate) fn subdir(parent: &Path, name: &str) -> Result<PathBuf> {
 
 impl Catalog {
     pub fn open(root: &Path) -> Result<Self> {
+        Self::open_with_cache(root, Path::new(""))
+    }
+    pub fn open_with_cache(root: &Path, base: &Path) -> Result<Self> {
         let root = root.canonicalize()?;
         ensure!(root.is_dir(), "Select a library directory");
         let state = subdir(&root, ".znsh")?;
@@ -216,18 +219,18 @@ impl Catalog {
                 [],
             )?;
         }
-        let cache = subdir(&state, "Cache")?;
+        let cache = crate::cache::directory(&root, base)?;
         let library = Self { root, db, cache };
+        library.attach_cache()?;
         library.recover()?;
         Ok(library)
     }
 
     /// Only open an already initialized library. This connection never runs
     /// migrations, task recovery or sidecar recovery during a foreground edit.
-    pub(crate) fn for_previews(root: &Path) -> Result<Self> {
+    pub(crate) fn for_previews(root: &Path, cache: PathBuf) -> Result<Self> {
         let state = root.join(".znsh");
         let db_path = state.join("library.db");
-        let cache = state.join("Cache");
         ensure!(
             !state.is_symlink() && !db_path.is_symlink() && !cache.is_symlink(),
             "Unsafe preview folder"
@@ -654,7 +657,7 @@ impl Catalog {
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(
-            json!({"root":self.root,"deferred":self.deferred()?,"recovered":self.recovery_notice()?,"raw":crate::develop::available(),"files":files,"total":total,"offset":offset,"folders":folders,"albums":albums,"cache":self.usage()?}),
+            json!({"root":self.root,"deferred":self.deferred()?,"recovered":self.recovery_notice()?,"raw":crate::develop::available(),"files":files,"total":total,"offset":offset,"folders":folders,"albums":albums,"cache":self.usage()?,"cacheLimit":self.cache_budget()? >> 20,"cacheDirectory":self.cache}),
         )
         })
     }
@@ -921,12 +924,20 @@ impl Catalog {
         )?)
     }
     pub fn clear(&self, folder: &str) -> Result<()> {
-        let tx = self.db.unchecked_transaction()?;
+        self.clear_level(folder, 0)
+    }
+    pub fn clear_level(&self, folder: &str, edge: u32) -> Result<()> {
+        ensure!([0, 256, 2048].contains(&edge), "Unknown cache level");
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        self.ensure_cache()?;
         let mut statement = self
             .db
-            .prepare("SELECT key FROM cache WHERE ?1='' OR substr(path,1,length(?1)+1)=?1||'/'")?;
+            .prepare("SELECT key FROM cache WHERE (?2=0 OR edge=?2) AND (?1='' OR substr(path,1,length(?1)+1)=?1||'/')")?;
         let keys = statement
-            .query_map([folder], |r| r.get::<_, String>(0))?
+            .query_map(params![folder, edge], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for key in keys {
             self.remove_cache(&key)?;
@@ -934,7 +945,7 @@ impl Catalog {
         tx.commit()?;
         Ok(())
     }
-    fn remove_cache(&self, key: &str) -> Result<()> {
+    pub(crate) fn remove_cache(&self, key: &str) -> Result<()> {
         ensure!(
             key.len() == 40 && key.bytes().all(|c| c.is_ascii_hexdigit()),
             "Invalid cache key"
@@ -948,20 +959,30 @@ impl Catalog {
     }
     pub fn cache_limit(&self, mb: u64) -> Result<()> {
         ensure!(mb <= 1024 * 1024, "Cache limit is too large");
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        self.ensure_cache()?;
         self.db.execute(
             "INSERT OR REPLACE INTO option(name,value) VALUES('cache',?)",
             [mb << 20],
         )?;
-        self.prune()
+        self.prune()?;
+        tx.commit()?;
+        Ok(())
     }
-    fn prune(&self) -> Result<()> {
-        let limit = self
+    fn cache_budget(&self) -> Result<u64> {
+        Ok(self
             .db
             .query_row("SELECT value FROM option WHERE name='cache'", [], |r| {
                 r.get::<_, u64>(0)
             })
             .optional()?
-            .unwrap_or(2 << 30);
+            .unwrap_or(2 << 30))
+    }
+    fn prune(&self) -> Result<()> {
+        let limit = self.cache_budget()?;
         let mut usage = self.usage()?;
         while usage > limit {
             let mut statement = self
@@ -984,7 +1005,7 @@ impl Catalog {
         Ok(())
     }
     pub fn preview(&self, name: &str, edge: u32, before: bool) -> Result<Value> {
-        self.display(name, edge, before, "sRGB", "")
+        self.display(name, edge, before, "sRGB", "", false)
     }
     pub fn display(
         &self,
@@ -993,6 +1014,7 @@ impl Catalog {
         before: bool,
         space: &str,
         proof: &str,
+        relative_intent: bool,
     ) -> Result<Value> {
         ensure!([256, 2048, 0].contains(&edge), "Unknown preview size");
         let source = relative(&self.root, name)?;
@@ -1031,7 +1053,7 @@ impl Catalog {
         }
         let mut digest = Sha1::new();
         digest.update(format!(
-            "v3:{name}:{}:{edge}:{space}:{proof}:{document}",
+            "v3:{name}:{}:{edge}:{space}:{proof}:{relative_intent}:{document}",
             stamp(&source)?
         ));
         for p in dependencies {
@@ -1065,6 +1087,7 @@ impl Catalog {
             keep_icc: false,
             space: space.to_owned(),
             proof: proof.to_owned(),
+            relative: relative_intent,
             ..Default::default()
         };
         let frame = imaging::render(&self.root, &source, &document, &settings)?;
@@ -1079,6 +1102,7 @@ impl Catalog {
                 &self.db,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
+            self.ensure_cache()?;
             let previous = tx
                 .query_row(
                     "SELECT key FROM cache WHERE path=? AND edge=?",

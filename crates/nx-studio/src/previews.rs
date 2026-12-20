@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::{collections::VecDeque, path::PathBuf, sync::mpsc, time::Instant};
 
 enum Request {
-    Page(PathBuf, u64, VecDeque<String>),
+    Page(PathBuf, PathBuf, u64, VecDeque<String>),
     Prepare(bool),
 }
 pub(crate) struct Previews {
@@ -37,8 +37,12 @@ impl Previews {
             .collect();
         let data = json!({"page":page,"jobs":catalog.jobs()?,"message":message});
         self.events.send(data.to_string())?;
-        self.tx
-            .send(Request::Page(catalog.root.clone(), self.page, paths))?;
+        self.tx.send(Request::Page(
+            catalog.root.clone(),
+            catalog.cache.clone(),
+            self.page,
+            paths,
+        ))?;
         Ok(())
     }
     pub fn prepare(&self, active: bool) -> Result<()> {
@@ -79,13 +83,13 @@ impl Preparation {
             update: Instant::now(),
         })
     }
-    fn step(&mut self, db: &Catalog) -> Result<bool> {
+    fn step(&mut self, db: &Catalog, monitor: &str, relative: bool) -> Result<bool> {
         let name=db.db.prepare_cached("SELECT path FROM file WHERE path>? AND format NOT IN ('Video','Audio') ORDER BY path LIMIT 1")?
             .query_row([&self.last],|r|r.get::<_,String>(0)).optional()?;
         let Some(name) = name else { return Ok(false) };
         if db
-            .preview(&name, 256, false)
-            .and_then(|_| db.preview(&name, 2048, false))
+            .display(&name, 256, false, monitor, "", relative)
+            .and_then(|_| db.display(&name, 2048, false, monitor, "", relative))
             .is_err()
         {
             self.skipped += 1;
@@ -105,6 +109,8 @@ impl Preparation {
 fn process(rx: mpsc::Receiver<Request>, events: mpsc::SyncSender<String>) {
     let mut db = None::<Catalog>;
     let mut page = 0;
+    let mut monitor = String::from("sRGB");
+    let mut relative = false;
     let mut paths = VecDeque::new();
     let mut build = None::<Preparation>;
     loop {
@@ -122,10 +128,13 @@ fn process(rx: mpsc::Receiver<Request>, events: mpsc::SyncSender<String>) {
         };
         if let Some(request) = request {
             match request {
-                Request::Page(root, id, names) => {
-                    if db.as_ref().is_none_or(|c| c.root != root) {
+                Request::Page(root, cache, id, names) => {
+                    if db
+                        .as_ref()
+                        .is_none_or(|c| c.root != root || c.cache != cache)
+                    {
                         build = None;
-                        db = match Catalog::for_previews(&root) {
+                        db = match Catalog::for_previews(&root, cache) {
                             Ok(c) => Some(c),
                             Err(e) => {
                                 let _ = events.send(
@@ -134,6 +143,22 @@ fn process(rx: mpsc::Receiver<Request>, events: mpsc::SyncSender<String>) {
                                 None
                             }
                         };
+                    }
+                    monitor = "sRGB".into();
+                    relative = false;
+                    if let Some(catalog) = db.as_ref() {
+                        if let Ok(prefs) = catalog.preferences() {
+                            if prefs.color_thumbnails && !prefs.monitor.is_empty() {
+                                if crate::color::check_monitor(&catalog.root, &prefs.monitor)
+                                    .is_ok()
+                                {
+                                    monitor = prefs.monitor;
+                                    relative = prefs.relative;
+                                } else {
+                                    let _=events.try_send(json!({"message":"Monitor profile unavailable. Using sRGB for thumbnails.","cacheRoot":catalog.root}).to_string());
+                                }
+                            }
+                        }
                     }
                     page = id;
                     paths = names;
@@ -165,7 +190,9 @@ fn process(rx: mpsc::Receiver<Request>, events: mpsc::SyncSender<String>) {
             continue;
         };
         if let Some(name) = paths.pop_front() {
-            let thumb = catalog.preview(&name, 256, false).ok();
+            let thumb = catalog
+                .display(&name, 256, false, &monitor, "", relative)
+                .ok();
             let mut value = json!({"revision":page,"path":name,"thumbnail":thumb.as_ref().and_then(|v|v["src"].as_str())});
             if paths.is_empty() {
                 value["cacheBytes"] = json!(catalog.usage().ok())
@@ -174,7 +201,7 @@ fn process(rx: mpsc::Receiver<Request>, events: mpsc::SyncSender<String>) {
                 return;
             }
         } else if let Some(b) = &mut build {
-            match b.step(catalog) {
+            match b.step(catalog, &monitor, relative) {
                 Ok(true) => {
                     if b.update.elapsed().as_millis() > 500 {
                         let _ = events.try_send(b.report(catalog, true));

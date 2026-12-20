@@ -14,7 +14,7 @@ const backend = new Workstation();
 type Fields = Record<string, any>;
 type Asset = { path: string, name: string, bytes: number, format: string, location?:{gps?:string,heading?:number}, voice?:{path:string,url:string}, problem?: string, linked: boolean, sequence?: number, cover?: boolean, edits: Fields, exif: Fields };
 type Page = {
-  deferred?: boolean, recovered?: string | null,
+  cacheLimit?: number, cacheDirectory?:string, deferred?: boolean, recovered?: string | null,
   root: string, revision?: number, raw?: boolean, folders: {path: string, favorite: boolean}[], albums: string[],
   files: Asset[], total: number, offset: number, cache: number,
 };
@@ -126,6 +126,18 @@ function Studio() {
   const lookup = (name: string) => fields()[name] || "";
   const change = (name: string, v: string) => fields.set({...fields(), [name]: v});
   loadPrograms();
+  const cacheBase=signal("");
+  const cacheSizes=signal<number[]>([]);
+  const reopen=signal(false);
+  function saveStartup(){
+    const location=reopen()?page().root:"";
+    const result=location?Storage.setItem("startup-library",location):Storage.removeItem("startup-library");
+    result.catch(()=>failure.set("Could not save startup preferences"));
+  }
+  function rememberCache(base:string){
+    cacheBase.set(base);change("cacheBase",base);
+    Storage.setItem("preview-base",base).catch(()=>failure.set("Could not save the preview location"));
+  }
   const field = (name: string, label: string) => <Field value={lookup(name)} label={label} change={v => change(name, v)} />;
   const history = signal<string[]>([""]);
   const position = signal(0);
@@ -243,6 +255,7 @@ function Studio() {
   }
   const mode = signal("rgb");
   const proof = signal("Off");
+  const manageThumbnails=signal(false);
   const recipes = signal<string[]>([]);
   const recipe = signal<Fields|null>(null);
   const allMatches = signal(false);
@@ -372,12 +385,14 @@ function Studio() {
     if (!setBindings(p.shortcuts)) return;
     language.set(p.language); edge.set(p.thumbnails); gap.set(p.gap); extra.set(p.info); layout.set(p.grid);
     change("display",p.monitor); change("printer",p.printer); change("seconds",String(p.seconds));
-    output.set({...output(),space:p.color_space}); sheet.set({...sheet(),loop:p.loop_show});
+    manageThumbnails.set(!!p.color_thumbnails);
+    output.set({...output(),space:p.color_space,relative:!!p.relative}); sheet.set({...sheet(),relative:!!p.relative,loop:p.loop_show});
   }
   function saveSettings(action: string) {
     submit(action,{target: lookup("settingsFile"),patch: {
       version:1, language:language(), thumbnails:edge(), gap:gap(), grid:layout(), info:extra(),
       color_space:output().space, monitor:lookup("display"), printer:lookup("printer"),
+      relative:!!output().relative,color_thumbnails:manageThumbnails(),
       shortcuts:custom(), seconds:Number(lookup("seconds")), loop_show:!!sheet().loop,
     }});
   }
@@ -397,7 +412,12 @@ function Studio() {
       if ((event.exportRoot && event.exportRoot!==page().root) || (event.cacheRoot && event.cacheRoot!==page().root)) continue;
       if (event.revision && event.revision!==page().revision) continue;
       if (event.recoveryChanged) submit("list");
-      if (event.cacheBytes!=null) page.set({...page(),cache:event.cacheBytes});
+      if(event.openedLibrary && reopen())Storage.setItem("startup-library",event.openedLibrary).catch(()=>failure.set("Could not save the library location"));
+      if(event.cacheBase!==undefined)rememberCache(event.cacheBase);
+      if(event.cacheBytes!=null){
+        page.set({...page(),cache:event.cacheBytes});
+        cacheSizes.set(event.cacheSizes||[]);
+      }
       if (event.preparing!=null) preparation.set({active:event.preparing,
         summary:event.total!=null?event.done+" / "+event.total+"  ·  "+t("Skipped")+" "+event.skipped:""});
       if (event.error) {failure.set(event.error); endShow(); watch.set(false);}
@@ -451,6 +471,8 @@ function Studio() {
         namePlan.set(null);
         if (event.page.root!==page().root) {places.set(null);copiedPlace.set("");trash.set([]);credit.set(null);sample.set({token:"",src:""});}
         if (event.page.root!==page().root) preparation.set({active:false,summary:""});
+        if(event.page.root!==page().root||event.page.cacheLimit!==page().cacheLimit)change("cache",String(event.page.cacheLimit));
+        cacheSizes.set([]);
         page.set(event.page);
         thumbnail.set({});
         const stillSelected = selected().filter(s => page().files.some(a => a.path === s));
@@ -478,6 +500,16 @@ function Studio() {
     if (playing() && pending() === 0 && Date.now() - lastSlide >= Math.max(1, Number(lookup("seconds")) || 4) * 1000) slide();
   }, 75);
   cleanup(() => clearInterval(timer));
+  async function startup(){
+    try{
+      const base=await Storage.getItem("preview-base")||"";
+      const previous=await Storage.getItem("startup-library")||"";
+      if(page().root||root()||pending())return;
+      cacheBase.set(base);change("cacheBase",base);
+      if(previous){reopen.set(true);root.set(previous);open();}
+    }catch{failure.set("Could not read startup preferences");}
+  }
+  startup();
   function open() {
     if (!root().trim()) { failure.set("Enter an absolute folder path"); return; }
     destinationFile="";placeRequest++;places.set(null);copiedPlace.set("");
@@ -485,7 +517,7 @@ function Studio() {
     filters.set({...baseFilter}); history.set([""]); position.set(0);
     volumes.set(null);incoming.set([]);importReview.set("");uploadOffset.set(-1);importErrors.set([]);
     selected.set([]); stopViewing(); thumbnail.set({});
-    submit("open", {root: root().trim()});
+    submit("open", {root: root().trim(),target:cacheBase()});
   }
   function filter(values: Fields) {
     filters.set({...filters(), offset: 0, ...values});
@@ -513,7 +545,7 @@ function Studio() {
     media.set("");
     if (!selected().length || selected().length > 4) { failure.set("Select one to four images"); return; }
     if(selected().length>2)paired.set(false);
-    submit("view", {token:String(++viewId),compare:paired(),before: before(), original: zoom() !== "Fit", output: {space: lookup("display") || "sRGB", proof: proof()}});
+    submit("view", {token:String(++viewId),compare:paired(),before: before(), original: zoom() !== "Fit", output: {space: lookup("display") || "sRGB", proof: proof(),relative:!!output().relative}});
   }
   function apply(action: string, args: Fields = {}) {
     submit(action, {...args, scope: scope()});
@@ -660,6 +692,7 @@ function Studio() {
           </View> : null}
           {left() === "Settings" ? <View style={{gap: 9}}>
             <Text style={title()}>{t("Library preferences")}</Text>
+            {page().root||reopen()?<Button text="Reopen last library at startup" active={reopen()} press={()=>{reopen.set(!reopen());saveStartup();}}/>:null}
             <Button text="High contrast" active={highContrast()} press={toggleContrast}/>
             {page().root ? <View style={{gap:6}}>
               <Text style={small()}>{t("Sidecar saving for this library")}</Text>
@@ -676,6 +709,16 @@ function Studio() {
               <Text style={small()}>{gap() + " px spacing"}</Text>
               <Button text="+" press={() => gap.set(Math.min(32,gap()+2))} />
             </View>
+            <Text style={title()}>{t("Color management")}</Text>
+            <Choices values={["Source", ...spaces]} value={output().space} choose={space=>output.set({...output(),space})}/>
+            {field("display", "Monitor ICC · library-relative path")}
+            {field("printer","RGB printer ICC path · default sRGB")}
+            <Button text="Use monitor profile for thumbnails" active={manageThumbnails()} press={()=>manageThumbnails.set(!manageThumbnails())}/>
+            <Choices values={["Perceptual","Relative colorimetric"]} value={output().relative?"Relative colorimetric":"Perceptual"}
+              choose={intent=>{
+                const relative=intent==="Relative colorimetric";
+                output.set({...output(),relative});sheet.set({...sheet(),relative});
+              }}/>
             <Button text="Save settings" active press={() => saveSettings("preferences")} />
             {field("settingsFile","Settings JSON · absolute path")}
             <View style={row}>
@@ -743,11 +786,21 @@ function Studio() {
           </View> : null}
           {left() === "Cache" ? <View style={{gap: 10}}>
             <Text style={title()}>{(page().cache / 1048576).toFixed(1) + " MiB in use"}</Text>
+            <Text style={small()}>{page().cacheDirectory||cacheBase()}</Text>
+            {field("cacheBase","Preview location · existing directory")}
+            <Text style={small()}>{t("Switching clears indexed previews. Originals and edits stay in place.")}</Text>
+            {page().root && lookup("cacheBase").trim()?<Button text="Use this location" press={()=>submit("changeCache",{target:lookup("cacheBase").trim()})}/>:null}
+            <Button text="Use library cache" press={()=>{
+              if(page().root)submit("changeCache",{target:""});else rememberCache("");
+            }}/>
             {field("cache", "Preview limit · MiB")}
             <Button text="Set limit" press={() => submit("limit", {id: Number(lookup("cache"))})} />
             <Button text={preparation().active?"Stop preparing previews":"Prepare library previews"}
               press={()=>submit(preparation().active?"stopPreviews":"previews")} />
             {preparation().summary?<Text style={small()}>{preparation().summary}</Text>:null}
+            <Button text="Measure preview storage" press={()=>submit("cacheSizes")}/>
+            {cacheSizes().length?[256,2048].map((n,i)=><Button text={t("Clear")+" "+n+" px · "+byteSize(cacheSizes()[i])}
+              press={()=>submit("clear",{id:n})}/>):null}
             <Button text="Clear folder previews" press={() => submit("clear", {name: filters().folder})} />
           </View> : null}
         </View></Scroll>

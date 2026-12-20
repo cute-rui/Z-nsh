@@ -33,8 +33,29 @@ fn rgb(bytes: &[u8]) -> Result<ColorProfile> {
     Ok(profile)
 }
 fn convert(frame: &mut Frame, src: &ColorProfile, dst: &ColorProfile) -> Result<()> {
-    let transform =
-        src.create_transform_16bit(Layout::Rgb, dst, Layout::Rgb, TransformOptions::default())?;
+    transform(frame, src, dst, TransformOptions::default())
+}
+fn intent(relative: bool) -> TransformOptions {
+    TransformOptions {
+        rendering_intent: if relative {
+            moxcms::RenderingIntent::RelativeColorimetric
+        } else {
+            moxcms::RenderingIntent::Perceptual
+        },
+        ..Default::default()
+    }
+}
+pub(crate) fn check_monitor(root: &Path, name: &str) -> Result<()> {
+    rgb(&load(root, name)?)?;
+    Ok(())
+}
+fn transform(
+    frame: &mut Frame,
+    src: &ColorProfile,
+    dst: &ColorProfile,
+    options: TransformOptions,
+) -> Result<()> {
+    let transform = src.create_transform_16bit(Layout::Rgb, dst, Layout::Rgb, options)?;
     let width = frame.width() as usize * 3;
     let mut converted = vec![0; width];
     for row in frame.as_mut().chunks_exact_mut(width) {
@@ -66,11 +87,12 @@ pub fn output(
     source: Option<Vec<u8>>,
     space: &str,
     proof: &str,
+    relative: bool,
 ) -> Result<Option<Vec<u8>>> {
     let working = ColorProfile::new_srgb();
     if !proof.is_empty() && proof != "Off" {
         let target = rgb(&load(root, proof)?)?;
-        convert(pixels, &working, &target)?;
+        transform(pixels, &working, &target, intent(relative))?;
         convert(pixels, &target, &working)?;
     }
     let output = match space {
@@ -79,7 +101,7 @@ pub fn output(
     };
     if let Some(bytes) = &output {
         if space != "sRGB" {
-            convert(pixels, &working, &rgb(bytes)?)?;
+            transform(pixels, &working, &rgb(bytes)?, intent(relative))?;
         }
     }
     Ok(output)
@@ -148,20 +170,7 @@ pub fn print(
     if profile != "sRGB" {
         let printer = rgb(&data)?;
         let working = ColorProfile::new_srgb();
-        let opts = TransformOptions {
-            rendering_intent: if relative {
-                moxcms::RenderingIntent::RelativeColorimetric
-            } else {
-                moxcms::RenderingIntent::Perceptual
-            },
-            ..Default::default()
-        };
-        let tx = working.create_transform_16bit(Layout::Rgb, &printer, Layout::Rgb, opts)?;
-        let mut row = vec![0; pixels.width() as usize * 3];
-        for source in pixels.as_mut().chunks_exact_mut(row.len()) {
-            tx.transform(source, &mut row)?;
-            source.copy_from_slice(&row);
-        }
+        transform(pixels, &working, &printer, intent(relative))?;
         if proof {
             convert(pixels, &printer, &working)?;
         }

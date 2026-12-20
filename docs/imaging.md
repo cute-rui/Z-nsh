@@ -134,3 +134,9 @@ In **Remote**, refresh camera controls and select single-frame capture on the ca
 The controller reads each setting back, waits for a new object and capture completion for the same transaction, and then requests the next frame. One command acknowledgement alone cannot advance the sequence. A camera that omits transaction IDs will time out after one shot. On interruption the controller attempts to restore the initial value. Check the camera manually if disconnected or if restoration fails. No vendor pixel-shift command is sent.
 
 The Android app suppresses successful transfer alerts while a shooting sequence or acknowledged movie recording is active. Foreground-service progress and transfer failure actions remain available under the user's notification settings.
+
+## Preview locations and monitor rendering
+
+The workstation defaults to the library's private cache and an empty start screen. **Cache** lets you choose an existing local directory. Each library gets its own subdirectory. Switching an open library removes indexed previews from its previous cache. A database opened on another device cannot select or delete files from a previous device's cache. Cache locations and **Reopen last library at startup** stay on this device.
+
+Both apps can measure and clear the 256 and 2048 pixel levels separately. The next view can recreate cleared entries. **Settings → Color management** sets output space, printer and monitor ICC paths relative to the library, and the default rendering intent. Save the settings to enable the monitor profile for thumbnails. If the profile is unavailable, the thumbnail worker reports a fallback to sRGB.

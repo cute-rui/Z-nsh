@@ -28,6 +28,7 @@ pub struct Output {
     pub keep_xmp: bool,
     pub space: String,
     pub proof: String,
+    pub relative: bool,
 }
 impl Default for Output {
     fn default() -> Self {
@@ -44,6 +45,7 @@ impl Default for Output {
             keep_xmp: false,
             space: "Source".into(),
             proof: String::new(),
+            relative: false,
         }
     }
 }
@@ -306,7 +308,14 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
     if let Some(mark) = &settings.credit {
         mark.draw(root, &mut pixels)?;
     }
-    let icc = crate::color::output(root, &mut pixels, source, &settings.space, &settings.proof)?;
+    let icc = crate::color::output(
+        root,
+        &mut pixels,
+        source,
+        &settings.space,
+        &settings.proof,
+        settings.relative,
+    )?;
     let icc = icc.filter(|_| settings.keep_icc);
     Ok(Rendered {
         pixels,

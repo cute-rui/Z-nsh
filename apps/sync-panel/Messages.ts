@@ -3,6 +3,14 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Use monitor profile for thumbnails":["缩略图应用显示器配置", "サムネイルにもモニタープロファイルを適用"],
+  "Color management":["色彩管理", "カラーマネジメント"],
+  "Reopen last library at startup":["启动时打开上次图库", "起動時に前回のライブラリを開く"],
+  "Preview location · existing directory":["预览缓存位置 · 已有目录", "プレビュー保存先 · 既存のフォルダー"],
+  "Switching clears indexed previews. Originals and edits stay in place.":["切换位置会清理已索引的预览。原件和编辑仍保留在原位置。", "切り替えると登録済みのプレビューを消去します。原本と編集はそのままです。"],
+  "Use this location":["使用此位置", "この場所を使用"],
+  "Use library cache":["改用图库缓存", "ライブラリ内に保存"],
+  "Measure preview storage":["统计预览占用", "プレビュー容量を確認"],
   "Three-shot exposure bracket":["三张包围曝光", "3 枚の露出ブラケット"],
   "Confirm capture":["确认拍摄", "撮影を確定"],
   "Camera compensation values in capture order. The middle value is restored after shooting.":["按拍摄顺序显示相机补偿值。拍摄结束后恢复中间值。", "撮影順のカメラ補正値。撮影後は中央の値に戻します。"],
