@@ -114,7 +114,12 @@ pub(crate) fn metadata(path: &Path) -> Result<Value> {
         ] {
             if let Some(field) = exif.get_field(tag, In::PRIMARY) {
                 let val = field.display_value().with_unit(&exif).to_string();
-                record[key] = json!(val.trim_matches('"'));
+                let v = val.trim_matches('"');
+                if key == "shot_at" && v.len() >= 10 && v.as_bytes().get(4) == Some(&b':') {
+                    record[key] = json!(v.replacen(':', "-", 2));
+                } else {
+                    record[key] = json!(v);
+                }
             }
         }
         if let Some(iso) = exif
@@ -529,6 +534,12 @@ impl Catalog {
                 }
                 "edit" => merge(&mut after, patch)?,
                 "paste" => after["adjust"] = patch.clone(),
+                "preset" => {
+                    after["adjust"] = patch["adjust"].clone();
+                    if let Some(style) = patch.get("styleId") {
+                        after["styleId"] = style.clone();
+                    }
+                }
                 "undo" | "redo" => {
                     let sql = if action == "undo" {
                         "SELECT id,after_doc,before_doc FROM history WHERE sidecar=? AND applied=1 ORDER BY id DESC LIMIT 1"

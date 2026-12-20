@@ -10,6 +10,7 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -72,14 +73,86 @@ pub struct Import {
     pub template: String,
     pub edits: Value,
 }
+#[derive(Default)]
+struct SourceGroup {
+    files: Vec<PathBuf>,
+    sidecars: Vec<PathBuf>,
+}
+
+impl SourceGroup {
+    fn destinations(&self, root: &Path, plan: &Import, seq: usize) -> Result<Vec<PathBuf>> {
+        ensure!(self.sidecars.len() <= 1, "Ambiguous sidecars on source");
+        let input = &self.files[0];
+        let metadata = super::catalog::metadata(input)?;
+        let date = metadata["shot_at"]
+            .as_str()
+            .and_then(|s| s.get(..10))
+            .unwrap_or("undated")
+            .replace(':', "-");
+        let camera = metadata["camera"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("unknown")
+            .replace(['/', '\\', ':'], "-");
+        let stem = input
+            .file_stem()
+            .and_then(|v| v.to_str())
+            .context("Invalid source filename")?;
+        let filename = nx_contract::render_name(
+            if plan.template.is_empty() {
+                "{stem}"
+            } else {
+                &plan.template
+            },
+            stem,
+            &date,
+            seq as u64,
+        )?;
+        component(&filename)?;
+        let folder = nx_contract::render_subdir(&plan.folder, &date, &camera)?;
+        let parent = if folder.is_empty() {
+            root.to_path_buf()
+        } else {
+            relative(root, &folder)?
+        };
+        for i in 1..=100_000 {
+            let base = if i == 1 {
+                filename.clone()
+            } else {
+                format!("{filename}_{i}")
+            };
+            let mut dest = Vec::new();
+            for file in &self.files {
+                let ext = file
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .context("Missing extension")?;
+                let target = relative(&parent, &format!("{base}.{ext}"))?;
+                if target.try_exists()? && !same_file(file, &target)? {
+                    break;
+                }
+                ensure!(!dest.contains(&target), "Duplicate source extension");
+                dest.push(target);
+            }
+            if dest.len() == self.files.len() {
+                return Ok(dest);
+            }
+        }
+        anyhow::bail!("Too many existing copies")
+    }
+}
+fn same_file(a: &Path, b: &Path) -> Result<bool> {
+    Ok(b.is_file() && a.metadata()?.len() == b.metadata()?.len() && hash(a)? == hash(b)?)
+}
+
 impl Import {
-    fn collect(&self) -> Result<Vec<PathBuf>> {
+    fn collect(&self) -> Result<Vec<SourceGroup>> {
         ensure!(
             self.source.is_absolute() && self.source.is_dir(),
             "Source volume is unavailable"
         );
         let mut pending = vec![self.source.canonicalize()?];
-        let mut list = Vec::new();
+        let mut groups = BTreeMap::<PathBuf, SourceGroup>::new();
         while let Some(dir) = pending.pop() {
             for entry in fs::read_dir(&dir)? {
                 let entry = entry?;
@@ -89,21 +162,47 @@ impl Import {
                 }
                 if ty.is_dir() {
                     pending.push(entry.path());
-                } else if ty.is_file() && super::catalog::format(&entry.path()).is_some() {
-                    list.push(entry.path());
+                } else if ty.is_file() {
+                    let path = entry.path();
+                    let sidecar = path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("nxs"));
+                    if !sidecar && super::catalog::format(&path).is_none() {
+                        continue;
+                    }
+                    let stem = path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .context("Invalid filename")?;
+                    let group = groups
+                        .entry(dir.join(stem.to_ascii_lowercase()))
+                        .or_default();
+                    if sidecar {
+                        group.sidecars.push(path);
+                    } else {
+                        group.files.push(path);
+                    }
                 }
             }
         }
-        list.sort();
-        Ok(list)
+        let mut result = Vec::new();
+        for mut group in groups.into_values().filter(|g| !g.files.is_empty()) {
+            group
+                .files
+                .sort_by_key(|p| (super::catalog::format(p) != Some("JPEG"), p.clone()));
+            result.push(group);
+        }
+        Ok(result)
     }
     pub fn summary(&self) -> Result<Value> {
         let list = self.collect()?;
         let mut bytes = 0;
-        for file in &list {
+        let mut count = 0;
+        for file in list.iter().flat_map(|g| &g.files) {
             bytes += file.metadata()?.len();
+            count += 1;
         }
-        Ok(json!({"files":list.len(),"bytes":bytes}))
+        Ok(json!({"files":count,"bytes":bytes}))
     }
 }
 
@@ -124,104 +223,80 @@ impl Catalog {
                 backup.is_dir()
                     && !backup.starts_with(&self.root)
                     && !backup.starts_with(&src)
-                    && !self.root.starts_with(backup),
+                    && !self.root.starts_with(backup)
+                    && !src.starts_with(backup),
                 "Choose an independent backup destination"
             );
         }
-        let files = plan.collect()?;
+        let groups = plan.collect()?;
+        let total = groups.iter().map(|g| g.files.len()).sum::<usize>();
         let mut entries = vec![];
         let mut imported = vec![];
-        for (index, input) in files.iter().enumerate() {
-            if !progress(index, files.len()) {
+        for (index, group) in groups.iter().enumerate() {
+            if !progress(entries.len(), total) {
                 break;
             }
-            let result = (|| -> Result<Option<String>> {
-                let metadata = super::catalog::metadata(input)?;
-                let date = metadata["shot_at"]
-                    .as_str()
-                    .and_then(|s| s.get(..10))
-                    .unwrap_or("undated")
-                    .replace(':', "-");
-                let camera = metadata["camera"]
-                    .as_str()
-                    .unwrap_or("unknown")
-                    .replace(['/', '\\', ':'], "-");
-                let stem = input
-                    .file_stem()
-                    .and_then(|v| v.to_str())
-                    .context("Invalid source filename")?;
-                let filename = nx_contract::render_name(
-                    if plan.template.is_empty() {
-                        "{stem}"
-                    } else {
-                        &plan.template
-                    },
-                    stem,
-                    &date,
-                    index as u64 + 1,
-                )?;
-                component(&filename)?;
-                let folder = nx_contract::render_subdir(&plan.folder, &date, &camera)?;
-                let extension = input
-                    .extension()
-                    .and_then(|f| f.to_str())
-                    .context("Missing extension")?;
-                let leaf = format!("{filename}.{extension}");
-                let name = if folder.is_empty() {
-                    leaf
-                } else {
-                    format!("{folder}/{leaf}")
-                };
-                let dest = relative(&self.root, &name)?;
-                if dest.is_file()
-                    && dest.metadata()?.len() == input.metadata()?.len()
-                    && hash(input)? == hash(&dest)?
-                {
-                    return Ok(None);
-                }
-                let dest = available(&dest)?;
-                let side = nx_library::shared_sidecar(input)?;
-                let relative_path = dest
-                    .strip_prefix(&self.root)?
-                    .to_str()
-                    .context("Invalid destination")?
-                    .replace(std::path::MAIN_SEPARATOR, "/");
-                let mut targets = vec![];
-                if let Some(b) = &backup {
-                    targets.push(relative(b, &relative_path)?)
-                }
-                targets.push(dest);
-                for dest in &targets {
-                    fs::create_dir_all(dest.parent().unwrap())?;
-                    if dest.exists() {
-                        ensure!(
-                            hash(input)? == hash(dest)?,
-                            "Backup already contains a different file"
-                        )
-                    } else {
-                        verified_copy(input, dest)?;
+            let destinations = match group.destinations(&self.root, plan, index + 1) {
+                Ok(d) => d,
+                Err(e) => {
+                    for _ in &group.files {
+                        entries.push(json!({"state":"failed","error":e.to_string()}));
                     }
-                    if side.is_file() {
-                        let out = dest.with_extension("nxs");
-                        if !out.try_exists()? {
-                            verified_copy(&side, &out)?;
+                    continue;
+                }
+            };
+            for (input, dest) in group.files.iter().zip(destinations) {
+                let result = (|| -> Result<Option<String>> {
+                    let relative_path = dest
+                        .strip_prefix(&self.root)?
+                        .to_str()
+                        .context("Invalid destination")?
+                        .replace(std::path::MAIN_SEPARATOR, "/");
+                    let exists = dest.try_exists()?;
+                    let mut targets = vec![];
+                    if let Some(b) = &backup {
+                        targets.push(relative(b, &relative_path)?);
+                    }
+                    if !exists {
+                        targets.push(dest);
+                    }
+                    for target in targets {
+                        fs::create_dir_all(target.parent().unwrap())?;
+                        let out = target.with_extension("nxs");
+                        ensure!(!out.is_symlink(), "Unexpected sidecar link");
+                        if let Some(side) = group.sidecars.first() {
+                            if !out.try_exists()? {
+                                let data = super::bounded(side, 256 << 10)?;
+                                let doc = nx_core::sidecar_value(&data)?;
+                                nx_core::guard_document(&doc)?;
+                                nx_core::decode_sidecar(doc)?;
+                                verified_copy(side, &out)?;
+                            } else {
+                                ensure!(same_file(side, &out)?, "Sidecar conflict");
+                            }
+                        }
+                        if target.try_exists()? {
+                            ensure!(
+                                same_file(input, &target)?,
+                                "Backup already contains a different file"
+                            );
                         } else {
-                            ensure!(hash(&side)? == hash(&out)?, "Sidecar conflict")
+                            verified_copy(input, &target)?;
                         }
                     }
-                }
-                Ok(Some(relative_path))
-            })();
-            entries.push(match result {
-                Ok(Some(path)) => {
-                    imported.push(path.clone());
-                    json!({"path":path,"state":"imported"})
-                }
-                Ok(None) => json!({"index":index,"state":"duplicate"}),
-                Err(e) => json!({"index":index,"state":"failed","error":e.to_string()}),
-            });
+                    Ok((!exists).then_some(relative_path))
+                })();
+                entries.push(match result {
+                    Ok(Some(path)) => {
+                        imported.push(path.clone());
+                        json!({"path":path,"state":"imported"})
+                    }
+                    Ok(None) => json!({"index":index,"state":"duplicate"}),
+                    Err(e) => json!({"index":index,"state":"failed","error":e.to_string()}),
+                });
+            }
         }
-        let report = json!({"files":entries,"imported":imported.len(),"total":files.len()});
+        let report = json!({"files":entries,"imported":imported.len(),"total":total});
         install(
             &self.root.join(".znsh/import-report.json"),
             &serde_json::to_vec_pretty(&report)?,

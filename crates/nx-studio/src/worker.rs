@@ -122,11 +122,13 @@ impl Worker {
                     let mut patch = serde_json::from_str::<Value>(&preset.to_json()?)?;
                     let obj = patch.as_object_mut().unwrap();
                     obj.retain(|k, _| k == "styleId" || k == "adjust");
-                    session.edit(paths, &patch, "edit")?;
+                    session.edit(paths, &patch, "preset")?;
                 }
             }
             "estimate" => {
+                ensure!(!paths.is_empty(), "Select files to estimate");
                 let mut sum = 0;
+                let mut first = 0;
                 for (i, path) in paths.iter().enumerate() {
                     ensure!(check("Estimating", i, paths.len()), "Cancelled");
                     let (_, doc) = session.asset(path)?;
@@ -136,9 +138,13 @@ impl Worker {
                         &doc,
                         &request.output,
                     )?;
-                    sum += rendered.encode(&request.output)?.len();
+                    let len = rendered.encode(&request.output)?.len();
+                    if i == 0 {
+                        first = len;
+                    }
+                    sum += len;
                 }
-                message = format!("Estimated output: {sum} bytes");
+                message = format!("First image {first} bytes · Total {sum} bytes");
             }
             "retry" | "skip" | "export" => {
                 if request.action == "export" {

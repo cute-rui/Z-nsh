@@ -45,7 +45,8 @@ pub fn write_sidecar(path: &Path, document: &[u8]) -> Result<(), SidecarError> {
     }
     let value = crate::sidecar_value(document)?;
     let data = crate::sidecar_bytes(&value)?;
-    if let Ok(current) = fs::read(path) {
+    if path.try_exists().map_err(SidecarError::Io)? {
+        let current = read_bounded(path)?;
         if crate::sidecar_value(&current)?["schema"]
             .as_u64()
             .is_some_and(|v| v > 2)
@@ -70,13 +71,22 @@ pub fn write_sidecar(path: &Path, document: &[u8]) -> Result<(), SidecarError> {
     Ok(())
 }
 
-pub fn read_sidecar(path: &Path) -> Result<Sidecar, SidecarError> {
-    if fs::metadata(path).map_err(SidecarError::Io)?.len() > MAX_SIDECAR_BYTES as u64 {
+fn read_bounded(path: &Path) -> Result<Vec<u8>, SidecarError> {
+    use std::io::Read;
+    let mut data = Vec::new();
+    fs::File::open(path)
+        .map_err(SidecarError::Io)?
+        .take(MAX_SIDECAR_BYTES as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(SidecarError::Io)?;
+    if data.len() > MAX_SIDECAR_BYTES {
         return Err(SidecarError::TooLarge);
     }
-    decode_value(crate::sidecar_value(
-        &fs::read(path).map_err(SidecarError::Io)?,
-    )?)
+    Ok(data)
+}
+
+pub fn read_sidecar(path: &Path) -> Result<Sidecar, SidecarError> {
+    decode_value(crate::sidecar_value(&read_bounded(path)?)?)
 }
 
 pub fn guard(value: &Value) -> Result<(), SidecarError> {

@@ -19,18 +19,42 @@ pub fn sidecar_value(bytes: &[u8]) -> Result<Value, SidecarError> {
         return serde_json::from_slice(bytes).map_err(|_| SidecarError::Contract(Error::Json));
     }
     let xml = std::str::from_utf8(bytes).map_err(|_| bad())?;
-    let tree = roxmltree::Document::parse(xml).map_err(|_| bad())?;
-    let desc = tree
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: false,
+        nodes_limit: 8192,
+        ..Default::default()
+    };
+    let tree = roxmltree::Document::parse_with_options(xml, options).map_err(|_| bad())?;
+    if tree
         .descendants()
-        .find(|n| n.has_tag_name((RDF, "Description")))
-        .ok_or_else(bad)?;
+        .any(|node| node.ancestors().nth(32).is_some())
+    {
+        return Err(bad());
+    }
+    let mut descriptions = tree
+        .descendants()
+        .filter(|n| n.has_tag_name((RDF, "Description")));
+    let desc = descriptions.next().ok_or_else(bad)?;
+    // Multiple RDF subjects cannot be flattened into a single edit without loss.
+    if descriptions.next().is_some() {
+        return Err(bad());
+    }
     let mut out = Map::new();
     for attr in desc.attributes() {
         let k = match (attr.namespace(), attr.name()) {
             (Some(NX), key) => key,
             (Some(PS), "Headline") => "headline",
-            (Some(RDF), "about") => continue,
-            _ => return Err(bad()),
+            (Some(RDF), "about") if attr.value().is_empty() => continue,
+            (ns, local) => {
+                let expanded = format!("{{{}}}{local}", ns.unwrap_or_default());
+                if out
+                    .insert(expanded, Value::String(attr.value().into()))
+                    .is_some()
+                {
+                    return Err(bad());
+                }
+                continue;
+            }
         };
         if k == "extra" {
             let other: Map<String, Value> =
@@ -82,6 +106,13 @@ pub fn sidecar_value(bytes: &[u8]) -> Result<Value, SidecarError> {
     Ok(Value::Object(out))
 }
 
+fn xml_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_alphabetic() || c == '_')
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -103,6 +134,7 @@ pub fn sidecar_bytes(doc: &Value) -> Result<Vec<u8>, SidecarError> {
     let mut properties = String::new();
     let mut elements = String::new();
     let mut extra = Map::new();
+    let mut namespace_id = 0;
     for (k, v) in doc.as_object().ok_or_else(bad)? {
         let key = match k.as_str() {
             "schema" | "rating" | "label" | "editor" | "styleId" | "crop" | "adjust"
@@ -129,6 +161,24 @@ pub fn sidecar_bytes(doc: &Value) -> Result<Vec<u8>, SidecarError> {
                 elements.push_str(&format!("</rdf:{container}></dc:{tag}>"));
                 continue;
             }
+            _ if k.starts_with('{') && k.contains('}') => {
+                let (uri, local) = k[1..].rsplit_once('}').ok_or_else(bad)?;
+                // Never interpolate user-supplied markup as an XML name.
+                if !xml_name(local) || local == "xmlns" {
+                    return Err(bad());
+                }
+                match uri {
+                    "" => local.to_owned(),
+                    "http://www.w3.org/XML/1998/namespace" => format!("xml:{local}"),
+                    RDF => format!("rdf:{local}"),
+                    _ => {
+                        namespace_id += 1;
+                        properties.push_str(&format!(" xmlns:p{namespace_id}=\"{}\"", escape(uri)));
+                        format!("p{namespace_id}:{local}")
+                    }
+                }
+            }
+            _ if xml_name(k) && k != "extra" => format!("nx:{k}"),
             _ => {
                 extra.insert(k.clone(), v.clone());
                 continue;
@@ -169,4 +219,26 @@ fn typed_label_and_rdf_fields_round_trip() {
         doc["label"] = invalid;
         assert!(sidecar_bytes(&doc).is_err());
     }
+}
+
+#[test]
+fn foreign_attributes_survive_editing_and_parser_limits_apply() {
+    let raw = format!(
+        r#"<r:Description xmlns:r="{RDF}" xmlns:n="{NX}" xmlns:v="urn:other" v:index="a&amp;b" n:vendor="abc" n:editor="Test" n:schema="2"/>"#
+    );
+    let mut doc = sidecar_value(raw.as_bytes()).unwrap();
+    doc["rating"] = Value::from(4);
+    let bytes = sidecar_bytes(&doc).unwrap();
+    let xml = roxmltree::Document::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    let subject = xml
+        .descendants()
+        .find(|n| n.has_tag_name((RDF, "Description")))
+        .unwrap();
+    assert_eq!(subject.attribute(("urn:other", "index")), Some("a&b"));
+    assert_eq!(subject.attribute((NX, "vendor")), Some("abc"));
+    let wrapped = |n| format!("{}{}{}", "<x>".repeat(n), raw, "</x>".repeat(n));
+    assert!(sidecar_value(wrapped(30).as_bytes()).is_ok());
+    assert!(sidecar_value(wrapped(31).as_bytes()).is_err());
+    assert!(sidecar_value(format!("<!DOCTYPE x [<!ENTITY a 'x'>]>{raw}").as_bytes()).is_err());
+    assert!(sidecar_value(format!("<x>{raw}{raw}</x>").as_bytes()).is_err());
 }
