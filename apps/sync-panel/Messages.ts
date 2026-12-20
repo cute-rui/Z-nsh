@@ -4,6 +4,17 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Work email":["工作邮箱", "勤務先メールアドレス"],
+  "Work phone":["工作电话", "勤務先の電話番号"],
+  "Website":["网站", "ウェブサイト"],
+  "Mailing address":["通讯地址", "送付先住所"],
+  "Contact city":["联系城市", "連絡先の市区町村"],
+  "Contact region":["联系省区", "連絡先の都道府県"],
+  "Postal code":["邮政编码", "郵便番号"],
+  "Contact country":["联系国家或地区", "連絡先の国・地域"],
+  "Creator contact details":["作者联系方式", "作成者の連絡先"],
+  "These details travel with the sidecar and any template copied from it.":["这些联系方式会随边车文件和从中复制的模板一起保存。", "連絡先はサイドカーとそこからコピーしたテンプレートに含まれます。"],
+  "The encrypted catalog exceeds the Git sync limit. Use a separate library for new files.":["加密目录已超出 Git 同步上限。请为新文件另建资料库。", "暗号化されたカタログが Git 同期の上限を超えました。新しいファイルには別のライブラリを使用してください。"],
   "Downloaded":["已下载", "ダウンロード済み"],
   "Files removed from the cloud while this device was offline are in Local trash.":["本机离线期间已从云端清理的文件已移到本机回收站。", "オフライン中にクラウドから削除されたファイルを端末のごみ箱に移動しました。"],
   "Previously removed from cloud storage. Restoring may sync this file again.":["此文件已从云端清理。恢复后可能会再次同步。", "このファイルはクラウドから削除されました。復元すると再び同期される場合があります。"],

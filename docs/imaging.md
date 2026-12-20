@@ -167,7 +167,9 @@ Desktop import uses the primary image, decodes recognized color tags and compres
 
 Catalog schema 5 refreshes EXIF capture, metering, lens and rendering values on the next scan. Missing vendor tags remain absent. In **Info** choose a custom field order or return to the grouped defaults. Saving preferences stores that order with the other portable library settings.
 
-The shared XMP writer follows the [IPTC photo metadata specification](https://www.iptc.org/std/photometadata/specification/IPTC-PhotoMetadata) for title, headline, keywords, description, creator, rights, contact email, sublocation, city, province, country, event and scene codes. Supply six-digit scene codes separated by commas. The editor stores these as a single extension string and emits one RDF bag entry per code. Extra contact fields and multiple description subjects are rejected to prevent losing unsupported data on save. Check the selected metadata before including XMP in exported photographs.
+The shared XMP writer follows the [IPTC photo metadata specification](https://www.iptc.org/std/photometadata/specification/IPTC-PhotoMetadata) for title, headline, keywords, description, creator, rights, creator contact details, sublocation, city, province, country, event and scene codes. Supply six-digit scene codes separated by commas. The editor stores these as a single extension string and emits one RDF bag entry per code. Unknown or duplicate contact fields and multiple description subjects are rejected to prevent losing unsupported data on save.
+
+On either device, open **Creator contact details** to edit a work email, phone, website or mailing address. The editor stores all eight [XMP ContactInfo fields](https://developer.adobe.com/xmp/docs/xmp-namespaces/xmp-data-types/contact-info/) together. The creator's city, region and country are separate from the shooting location. Clearing GPS leaves contact data in place. Check the selected metadata before copying a template or including XMP in exported photographs.
 
 ## Linear RAW feasibility study
 

@@ -486,8 +486,8 @@ impl Catalog {
         }
         tx.execute("INSERT INTO relation(a_id,b_id,kind) SELECT a.id,b.id,'raw-jpeg' FROM file a JOIN file b ON a.folder_id=b.folder_id AND a.stem=b.stem WHERE a.format='RAW' AND b.format='JPEG' AND (?1 IS NULL OR a.folder_id=?1)",[folder])?;
         tx.execute("UPDATE file SET rating=json_extract(document,'$.rating'), label=json_extract(document,'$.label'), protected=coalesce(json_extract(document,'$.protect'),0),
-            iptc=(json_type(document,'$.headline') IS NOT NULL OR json_type(document,'$.subject') IS NOT NULL OR json_type(document,'$.caption') IS NOT NULL OR json_type(document,'$.rights') IS NOT NULL OR json_type(document,'$.author') IS NOT NULL)
-            WHERE ?1 IS NULL OR folder_id=?1", [folder])?;
+            iptc=EXISTS(SELECT 1 FROM json_each(file.document) AS field WHERE field.key IN (SELECT value FROM json_each(?2)))
+            WHERE ?1 IS NULL OR folder_id=?1", params![folder,serde_json::to_string(&nx_core::iptc_keys().collect::<Vec<_>>())?])?;
         tx.execute(include_str!("stack.sql"), [folder])?;
         Ok(())
     }
@@ -948,9 +948,7 @@ impl Catalog {
         modified: Option<i64>,
     ) -> Result<()> {
         let document: Value = serde_json::from_str(doc)?;
-        let iptc = ["headline", "caption", "author", "rights", "subject"]
-            .iter()
-            .any(|k| document.get(*k).is_some());
+        let iptc = nx_core::iptc_keys().any(|key| document.get(key).is_some());
         tx.execute("UPDATE file SET document=?1,sidecar_mtime=coalesce(?2,sidecar_mtime),rating=json_extract(?1,'$.rating'),label=json_extract(?1,'$.label'),protected=coalesce(json_extract(?1,'$.protect'),0),iptc=?3 WHERE sidecar=?4",params![doc,modified,iptc,side])?;
         Ok(())
     }

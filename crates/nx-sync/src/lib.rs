@@ -48,6 +48,7 @@ pub enum Error {
     HostKey,
     InvalidDocument,
     TooLarge,
+    CatalogLimit,
 }
 
 impl std::fmt::Display for Error {
@@ -67,8 +68,11 @@ impl From<serde_json::Error> for Error {
     }
 }
 impl From<rust_git::Error> for Error {
-    fn from(_: rust_git::Error) -> Self {
-        Self::Integrity
+    fn from(error: rust_git::Error) -> Self {
+        match error {
+            rust_git::Error::TooLarge(_) => Self::CatalogLimit,
+            _ => Self::Integrity,
+        }
     }
 }
 impl From<ureq::Error> for Error {

@@ -153,30 +153,14 @@ fn template_name(name: &str) -> Result<String> {
     );
     Ok(format!("presets/metadata-{name}.json"))
 }
-const FIELDS: &[&str] = &[
-    "title",
-    "sublocation",
-    "city",
-    "province",
-    "country",
-    "contactEmail",
-    "event",
-    "sceneCodes",
-    "author",
-    "rights",
-    "subject",
-    "caption",
-    "headline",
-    "gps",
-    "captureTime",
-    "rating",
-    "label",
-    "protect",
-];
+fn metadata_field(key: &str) -> bool {
+    matches!(key, "gps" | "captureTime" | "rating" | "label" | "protect")
+        || nx_core::iptc_keys().any(|k| k == key)
+}
 fn template(data: &Value) -> Result<()> {
     let patch = data.as_object().context("Expected metadata fields")?;
     ensure!(
-        !patch.is_empty() && patch.keys().all(|k| FIELDS.contains(&k.as_str())),
+        !patch.is_empty() && patch.keys().all(|k| metadata_field(k)),
         "Select supported metadata fields"
     );
     nx_core::guard_document(data)?;
@@ -246,7 +230,7 @@ impl Catalog {
         let mut fields = vec![];
         for key in columns.split(',').map(str::trim) {
             ensure!(
-                FIELDS.contains(&key)
+                metadata_field(key)
                     || [
                         "path", "format", "camera", "lens", "shot_at", "iso", "aperture",
                         "exposure", "focal", "width", "height"

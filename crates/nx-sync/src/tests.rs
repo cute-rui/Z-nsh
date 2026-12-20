@@ -686,7 +686,68 @@ fn git_and_both_media_providers() -> Result<()> {
         }
         media.remove(&object)?;
         assert!(!dir.join(object).exists());
+        large_object_boundary(&media, &dir, provider)?;
     }
+    Ok(())
+}
+
+// Exercise the actual HTTP clients and providers at offsets that would
+// wrap a 32-bit counter. Sparse local files keep runner disk use bounded.
+// The remote receives every byte, including a distinct marker in each part.
+fn large_object_boundary(media: &RemoteMedia, dir: &Path, provider: &str) -> Result<()> {
+    use std::io::{Seek, SeekFrom};
+    const OFFSET: u64 = (1u64 << 32) + 37;
+    const SIZE: u64 = OFFSET + (1 << 20) + 123;
+    let root = tempfile::tempdir()?;
+    let object = crate::id();
+    let source = root.path().join("video.mov");
+    let checkpoint = root.path().join("upload");
+    let partial = root.path().join("download");
+    let start = std::time::Instant::now();
+    for (path, length) in [(&source, SIZE), (&partial, OFFSET)] {
+        let mut output = fs::File::create(path)?;
+        output.set_len(length)?;
+        for offset in (0..length).step_by(16 << 20) {
+            output.seek(SeekFrom::Start(offset))?;
+            output.write_all(&offset.to_be_bytes())?;
+        }
+        if length == SIZE {
+            output.seek(SeekFrom::Start(OFFSET))?;
+            output.write_all(b"first byte beyond checkpoint")?;
+            output.seek(SeekFrom::End(-8))?;
+            output.write_all(&SIZE.to_be_bytes())?;
+        }
+    }
+    media.put(&object, &source, &checkpoint)?;
+    assert!(!checkpoint.exists());
+    let remote = dir.join(&object);
+    let compare = |path: &Path| -> Result<()> {
+        assert_eq!(path.metadata()?.len(), SIZE);
+        assert!(Command::new("cmp")
+            .arg(&source)
+            .arg(path)
+            .status()?
+            .success());
+        Ok(())
+    };
+    compare(&remote)?;
+    // Confirm Range was honored. A full restart would also produce the
+    // correct bytes, so require the sparse prefix to remain sparse.
+    #[cfg(target_os = "linux")]
+    let blocks = {
+        use std::os::unix::fs::MetadataExt;
+        partial.metadata()?.blocks()
+    };
+    media.get(&object, &partial, SIZE)?;
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert!(partial.metadata()?.blocks() < blocks + (64 << 20) / 512);
+    }
+    compare(&partial)?;
+    media.remove(&object)?;
+    assert!(!remote.try_exists()?);
+    eprintln!("{provider} uploaded {SIZE} bytes and resumed from {OFFSET} in {:?}. Byte comparisons passed.", start.elapsed());
     Ok(())
 }
 

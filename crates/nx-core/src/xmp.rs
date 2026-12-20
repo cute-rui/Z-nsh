@@ -9,6 +9,80 @@ const DC: &str = "http://purl.org/dc/elements/1.1/";
 const IPTC: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
 const EXT: &str = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/";
 const PS: &str = "http://ns.adobe.com/photoshop/1.0/";
+// IPTC Core ContactInfo describes the creator. It is independent of
+// the photograph's location and the camera's embedded GPS coordinates.
+pub const CONTACT_FIELDS: &[(&str, &str)] = &[
+    ("contactEmail", "CiEmailWork"),
+    ("contactPhone", "CiTelWork"),
+    ("contactWeb", "CiUrlWork"),
+    ("contactAddress", "CiAdrExtadr"),
+    ("contactCity", "CiAdrCity"),
+    ("contactRegion", "CiAdrRegion"),
+    ("contactPostalCode", "CiAdrPcode"),
+    ("contactCountry", "CiAdrCtry"),
+];
+
+pub fn iptc_keys() -> impl Iterator<Item = &'static str> {
+    [
+        "title",
+        "headline",
+        "caption",
+        "author",
+        "rights",
+        "subject",
+        "sublocation",
+        "city",
+        "province",
+        "country",
+        "event",
+        "sceneCodes",
+    ]
+    .into_iter()
+    .chain(CONTACT_FIELDS.iter().map(|&(field, _)| field))
+}
+
+fn read_contact(
+    node: roxmltree::Node<'_, '_>,
+    out: &mut Map<String, Value>,
+) -> Result<(), SidecarError> {
+    let before = out.len();
+    let mut add = |ns: Option<&str>, tag: &str, text: &str| -> Result<(), SidecarError> {
+        let &(key, _) = CONTACT_FIELDS
+            .iter()
+            .find(|&&(_, name)| ns == Some(IPTC) && name == tag)
+            .ok_or_else(bad)?;
+        if out.insert(key.into(), Value::String(text.into())).is_some() {
+            return Err(bad());
+        }
+        Ok(())
+    };
+    for attr in node.attributes() {
+        if attr.namespace() == Some(RDF) && attr.name() == "parseType" && attr.value() == "Resource"
+        {
+            continue;
+        }
+        add(attr.namespace(), attr.name(), attr.value())?;
+    }
+    for field in node.children().filter(|n| n.is_element()) {
+        if field.attributes().len() != 0 || field.children().any(|child| child.is_element()) {
+            return Err(bad());
+        }
+        let text = field
+            .children()
+            .filter_map(|n| n.is_text().then(|| n.text().unwrap_or_default()))
+            .collect::<String>();
+        add(field.tag_name().namespace(), field.tag_name().name(), &text)?;
+    }
+    if out.len() == before
+        || node
+            .children()
+            .any(|n| n.is_text() && !n.text().unwrap_or_default().trim().is_empty())
+    {
+        return Err(bad());
+    }
+    Ok(())
+}
+
 fn bad() -> SidecarError {
     SidecarError::Contract(Error::Shape)
 }
@@ -82,28 +156,15 @@ pub fn sidecar_value(bytes: &[u8]) -> Result<Value, SidecarError> {
             return Err(bad());
         }
     }
+    let mut saw_contact = false;
     for node in desc.children().filter(|n| n.is_element()) {
         let (key, list) = match (node.tag_name().namespace(), node.tag_name().name()) {
             (Some(IPTC), "CreatorContactInfo") => {
-                let mut fields = node.children().filter(|n| n.is_element());
-                let email = fields.next().ok_or_else(bad)?;
-                if fields.next().is_some()
-                    || !email.has_tag_name((IPTC, "CiEmailWork"))
-                    || email.children().any(|child| child.is_element())
-                    || node.attributes().any(|a| {
-                        a.namespace() != Some(RDF)
-                            || a.name() != "parseType"
-                            || a.value() != "Resource"
-                    })
-                    || out
-                        .insert(
-                            "contactEmail".into(),
-                            Value::String(email.text().unwrap_or_default().into()),
-                        )
-                        .is_some()
-                {
+                if saw_contact {
                     return Err(bad());
                 }
+                read_contact(node, &mut out)?;
+                saw_contact = true;
                 continue;
             }
             (Some(IPTC), "Scene") => ("sceneCodes", true),
@@ -175,6 +236,16 @@ pub fn sidecar_bytes(doc: &Value) -> Result<Vec<u8>, SidecarError> {
     let mut elements = String::new();
     let mut extra = Map::new();
     let mut namespace_id = 0;
+    let mut contacts = String::new();
+    for &(field, tag) in CONTACT_FIELDS {
+        if let Some(value) = doc.get(field) {
+            let text = escape(value.as_str().ok_or_else(bad)?);
+            contacts.push_str(&format!("<Iptc4xmpCore:{tag}>{text}</Iptc4xmpCore:{tag}>"));
+        }
+    }
+    if !contacts.is_empty() {
+        elements.push_str(&format!(r#"<Iptc4xmpCore:CreatorContactInfo rdf:parseType="Resource">{contacts}</Iptc4xmpCore:CreatorContactInfo>"#));
+    }
     for (k, v) in doc.as_object().ok_or_else(bad)? {
         let key = match k.as_str() {
             "schema" | "rating" | "label" | "editor" | "styleId" | "crop" | "adjust"
@@ -184,11 +255,7 @@ pub fn sidecar_bytes(doc: &Value) -> Result<Vec<u8>, SidecarError> {
             "city" => "photoshop:City".into(),
             "province" => "photoshop:State".into(),
             "country" => "photoshop:Country".into(),
-            "contactEmail" => {
-                let email = escape(v.as_str().ok_or_else(bad)?);
-                elements.push_str(&format!(r#"<Iptc4xmpCore:CreatorContactInfo rdf:parseType="Resource"><Iptc4xmpCore:CiEmailWork>{email}</Iptc4xmpCore:CiEmailWork></Iptc4xmpCore:CreatorContactInfo>"#));
-                continue;
-            }
+            _ if CONTACT_FIELDS.iter().any(|&(field, _)| k == field) => continue,
             "sceneCodes" => {
                 elements.push_str("<Iptc4xmpCore:Scene><rdf:Bag>");
                 for code in v.as_str().ok_or_else(bad)?.split(',') {
@@ -310,7 +377,9 @@ fn foreign_attributes_survive_editing_and_parser_limits_apply() {
 fn agency_fixture() -> Value {
     serde_json::json!({"schema":2,"editor":"Z/2","title":"News & Sport","headline":"Final",
         "sublocation":"Bay 3","country":"Japan","city":"Tokyo","province":"Tokyo",
-        "contactEmail":"desk@example.org","event":"Summer games","sceneCodes":"010100,010200"})
+        "contactEmail":"desk@example.org","contactPhone":"+81 000 0000","contactWeb":"https://example.org/",
+        "contactAddress":"Desk & Co.\nStudio 2","contactCity":"Osaka","contactCountry":"Japan",
+        "contactRegion":"Osaka prefecture","contactPostalCode":"000-0000","event":"Summer games","sceneCodes":"010100,010200"})
 }
 
 #[test]
@@ -320,11 +389,14 @@ fn extended_fields_stay_independent_after_a_round_trip() {
     assert_eq!(sidecar_value(&bytes).unwrap(), doc);
     doc["sceneCodes"] = serde_json::json!("short");
     assert!(sidecar_bytes(&doc).is_err());
-    let unsupported = String::from_utf8(bytes).unwrap().replace(
+    let xml = String::from_utf8(bytes).unwrap();
+    assert_eq!(xml.matches("<Iptc4xmpCore:CreatorContactInfo ").count(), 1);
+    let duplicate = xml.replace(
         "</Iptc4xmpCore:CreatorContactInfo>",
         "<Iptc4xmpCore:CiTelWork>555</Iptc4xmpCore:CiTelWork></Iptc4xmpCore:CreatorContactInfo>",
     );
-    assert!(sidecar_value(unsupported.as_bytes()).is_err());
+    assert!(sidecar_value(duplicate.as_bytes()).is_err());
+    assert!(sidecar_value(xml.replace("CiTelWork", "Unknown").as_bytes()).is_err());
 }
 
 #[test]
@@ -348,5 +420,7 @@ fn read_iptc_with_exiftool() {
     assert_eq!(x["Location"], "Bay 3");
     assert_eq!(x["Event"], "Summer games");
     assert_eq!(x["Scene"], serde_json::json!(["010100", "010200"]));
-    assert_eq!(x["CreatorContactInfo"]["CiEmailWork"], "desk@example.org");
+    for &(key, tag) in CONTACT_FIELDS {
+        assert_eq!(x["CreatorContactInfo"][tag], agency_fixture()[key], "{tag}");
+    }
 }

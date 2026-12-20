@@ -1,4 +1,4 @@
-import { exifGroups, exifCaption, exifField, degrees } from "sync-panel";
+import { MetadataFields, metadataKeys, exifGroups, exifCaption, exifField, degrees } from "sync-panel";
 import { ThemePanel, icon, cloudSource } from "sync-panel";
 import { Application } from "nsh/desktop";
 import { palette, focusRing, highContrast, toggleContrast, byteSize, distance } from "sync-panel";
@@ -1166,19 +1166,14 @@ function Companion() {
             </View>
             {field("presetName", "Adjustment set name")}
             <Button text="Apply preset" press={() => local("applyPreset", {name: get("presetName")})} />
-            {["headline","caption","rights","author","subject","title","contactEmail","sublocation","city","province","country","event","sceneCodes"].map(k => <View style={{gap: 6}}>
-              {field("meta." + k, k + "  ·  " + (original()?.edits[k] || ""))}
-              <Button text={"Save " + k} press={() => {
-                const s = get("meta." + k);
-                if (s) local("edit", {patch: {[k]: k==="sceneCodes"?s.replace(/\s/g,""): k==="subject" ? s.split(",").map((v: string) => v.trim()) : s}});
-              }} />
-            </View>)}
+            <MetadataFields selection={JSON.stringify([page().root,paths()])} edits={original()?.edits||{}}
+              save={patch=>local("edit",{patch})}/>
             <Text style={title()}>{t("Metadata templates")}</Text>
             {field("metadataName","Template name")}
             <View style={row}>
               <Button text="Save template" press={() => {
                 const patch:Data={};
-                for (const key of ["title","headline","caption","author","rights","subject","contactEmail","sublocation","city","province","country","event","sceneCodes","gps","captureTime"]) {
+                for (const key of metadataKeys) {
                   const value=original()?.edits[key];
                   if (value != null) patch[key]=value;
                 }

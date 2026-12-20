@@ -1,4 +1,4 @@
-import { exifGroups as groups, exifCaption, exifField, degrees } from "sync-panel";
+import { MetadataFields, metadataKeys, exifGroups as groups, exifCaption, exifField, degrees } from "sync-panel";
 import { timecode, scrub } from "./VideoTime";
 import { ThemePanel, icon } from "sync-panel";
 import { cameraSession } from "./CameraImport";
@@ -1415,23 +1415,13 @@ function Studio() {
             </View>
             {copiedPlace()?<Text style={small()}>{t("Paste location")+" · "+degrees(copiedPlace())}</Text>:null}
             <Text style={small()}>{t("Original EXIF stays unchanged. Copies omit EXIF after location edits.")}</Text>
-            {["title","headline","caption","author","rights","subject","contactEmail","sublocation","city","province","country","event","sceneCodes","gps","captureTime"].map(k =>
-              <View style={{gap: 4}}>
-                <Field label={k === "subject" ? "Keywords · comma-separated" : k==="sceneCodes"?"Scene codes · six digits, comma-separated":k==="gps"?"Latitude,longitude · µ°":k}
-                  value={fields()["info." + k] ?? (k === "subject" ? (edits()[k] || []).join(", ") : edits()[k] || "")}
-                  change={v => change("info." + k, v)} />
-                <Button literal text={t("Save")+" "+t(k)} press={() => {
-                  const s = fields()["info." + k];
-                  if (s !== undefined) edit({[k]: !s ? null : k==="sceneCodes"?s.replace(/\s/g,""): k==="subject" ? s.split(",").map((v: string) => v.trim()).filter(Boolean) : s});
-                }} />
-              </View>
-            )}
+            <MetadataFields selection={JSON.stringify([page().root,selected()])} edits={edits()} capture save={edit}/>
             <Text style={title()}>{t("Metadata templates")}</Text>
             {field("metadataName","Template name")}
             {field("metadataFields","Fields as JSON · null clears a field")}
             <Button text="Copy current fields" press={() => {
               const values: Fields = {};
-              for (const k of ["title","author","rights","subject","caption","headline","contactEmail","sublocation","city","province","country","event","sceneCodes","gps","captureTime"]) if (edits()[k] !== undefined) values[k] = edits()[k];
+              for (const k of metadataKeys) if (edits()[k] !== undefined) values[k] = edits()[k];
               change("metadataFields",JSON.stringify(values));
             }} />
             <View style={row}>

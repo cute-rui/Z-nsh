@@ -128,13 +128,15 @@ fn portable_preferences_and_templates_reopen_and_table_export_quotes_metadata() 
     prefs.panel.pop();
     prefs.monitor = "/private/monitor.icc".into();
     assert!(library.save_preferences(&prefs, None).is_err());
+    let contacts = json!({"contactCity":"Osaka","contactWeb":"https://example.org/","contactPhone":"+81 000 0000"});
+    library.save_metadata("Contact", &contacts)?;
     let patch = json!({"author":"=disallowed","rights":"A, \"B\"","caption":null});
     assert!(library
         .save_metadata("Leak", &json!({"access_token":"fake"}))
         .is_err());
     library.save_metadata("Byline", &patch)?;
     drop(library);
-    let library = Catalog::open(root)?;
+    let mut library = Catalog::open(root)?;
     let loaded = library.preferences()?;
     assert_eq!(loaded.language, "日本語");
     assert!(loaded.color_thumbnails && loaded.relative);
@@ -146,6 +148,23 @@ fn portable_preferences_and_templates_reopen_and_table_export_quotes_metadata() 
     assert_eq!(Preferences::from_path(&backup)?.language, loaded.language);
     let applied = library.metadata_template("Byline")?;
     let paths = ["sea.jpg".to_string()];
+    let contact = library.metadata_template("Contact")?;
+    assert_eq!(contact, contacts);
+    let with_iptc = Filter {
+        iptc: Some(true),
+        ..Default::default()
+    };
+    assert_eq!(library.page(&with_iptc)?["total"], 0);
+    library.edit(&paths, &contact, "edit")?;
+    assert_eq!(library.page(&with_iptc)?["total"], 1);
+    library.scan(|_| true)?;
+    assert_eq!(library.page(&with_iptc)?["total"], 1);
+    library.edit(
+        &paths,
+        &json!({"contactCity":null,"contactPhone":null,"contactWeb":null}),
+        "edit",
+    )?;
+    assert_eq!(library.page(&with_iptc)?["total"], 0);
     library.edit(&paths, &json!({"caption":"obsolete"}), "edit")?;
     library.edit(&paths, &applied, "edit")?;
     let csv = root.join("assets.csv");

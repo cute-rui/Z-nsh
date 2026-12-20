@@ -547,6 +547,22 @@ impl LibrarySync {
         Ok((vault, records))
     }
 
+    // Keep hashing a large source or downloaded part interruptible.
+    // Publication and local commit still complete as one operation.
+    fn transfer_digest(&self, path: &Path) -> Result<String> {
+        use std::io::Read;
+        let mut file = File::open(path)?;
+        let mut hash = Sha256::new();
+        let mut buffer = vec![0u8; 256 << 10];
+        loop {
+            self.control.running()?;
+            let n = file.read(&mut buffer)?;
+            if n == 0 {
+                return Ok(format!("{:x}", hash.finalize()));
+            }
+            hash.update(&buffer[..n]);
+        }
+    }
     // Persist every allocated object ID before the first network write.
     // Group small files but cap each batch's hashing work for large videos.
     fn stage(&mut self, paths: &[String], report: &mut Report) -> Result<usize> {
@@ -565,7 +581,7 @@ impl LibrarySync {
                 Some((size, time, sha)) if *size == len && *time == stamp => sha.clone(),
                 _ => {
                     bytes = bytes.saturating_add(len);
-                    let sha = digest(&source)?;
+                    let sha = self.transfer_digest(&source)?;
                     self.state
                         .cached
                         .insert(path.clone(), (len, stamp, sha.clone()));
@@ -655,7 +671,7 @@ impl LibrarySync {
                                     let verify = self.work.join(format!("{}.verify", asset.object));
                                     guard_link(&verify)?;
                                     backend.get(&asset.object, &verify, asset.size)?;
-                                    if digest(&verify)? != asset.sha {
+                                    if self.transfer_digest(&verify)? != asset.sha {
                                         return Err(Error::Integrity);
                                     }
                                     fs::remove_file(verify)?;
@@ -674,7 +690,7 @@ impl LibrarySync {
                                 }
                                 result => result?,
                             }
-                            if digest(&p)? != asset.sha {
+                            if self.transfer_digest(&p)? != asset.sha {
                                 return Err(Error::Conflict);
                             }
                             item.media = Some(asset);
@@ -984,7 +1000,7 @@ impl LibrarySync {
         let asset = self.asset(path)?;
         let p = self.path(path)?;
         if p.exists() {
-            return if digest(&p)? == asset.sha {
+            return if self.transfer_digest(&p)? == asset.sha {
                 Ok(())
             } else {
                 Err(Error::Conflict)
@@ -1000,7 +1016,7 @@ impl LibrarySync {
                 return Err(Error::InvalidPath);
             }
             if info.len() >= asset.size {
-                if info.len() == asset.size && digest(&part)? == asset.sha {
+                if info.len() == asset.size && self.transfer_digest(&part)? == asset.sha {
                     true
                 } else {
                     fs::remove_file(&part)?;
@@ -1015,7 +1031,7 @@ impl LibrarySync {
         if !ready {
             media.get(&asset.object, &part, asset.size)?;
             guard_link(&part)?;
-            if part.metadata()?.len() != asset.size || digest(&part)? != asset.sha {
+            if part.metadata()?.len() != asset.size || self.transfer_digest(&part)? != asset.sha {
                 fs::remove_file(part)?;
                 return Err(Error::Integrity);
             }
@@ -1045,12 +1061,12 @@ impl LibrarySync {
         let check = self.work.join(format!("{}.verify", asset.object));
         guard_link(&check)?;
         media.get(&asset.object, &check, asset.size)?;
-        let valid = digest(&check)? == asset.sha;
+        let valid = self.transfer_digest(&check)? == asset.sha;
         fs::remove_file(check)?;
         if !valid {
             return Err(Error::Integrity);
         }
-        if digest(&p)? != asset.sha {
+        if self.transfer_digest(&p)? != asset.sha {
             return Err(Error::Conflict);
         }
         if self.state.requested.remove(path).is_some() {

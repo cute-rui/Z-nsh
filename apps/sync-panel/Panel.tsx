@@ -46,6 +46,7 @@ const messages: Record<string, string> = {
   NotFound: "Item unavailable. Sync and check the selected path.",
   InvalidDocument: "Check the edit, label or JSON document.",
   InvalidConfig: "Check the HTTPS endpoint and required fields.",
+  CatalogLimit: "The encrypted catalog exceeds the Git sync limit. Use a separate library for new files.",
   Quota: "Remote storage is full.", RateLimit: "Service is busy. Retry later.",
   LocalIo: "Check folder permissions and free space.", TooLarge: "File exceeds the size limit.",
 };
@@ -76,6 +77,57 @@ function Field(props: { label: string, value: string, set: (value: string) => vo
         style={{ color: palette().text, backgroundColor: palette().inset, borderRadius: 7, minHeight:48, padding: 10, fontSize: 15 }} />
     </View>
   );
+}
+
+const descriptionKeys = ["title","headline","caption","author","rights","subject","sublocation","city","province","country","event","sceneCodes"];
+const contactLabels:Record<string,string> = {
+  contactEmail:"Work email", contactPhone:"Work phone", contactWeb:"Website",
+  contactAddress:"Mailing address", contactCity:"Contact city", contactRegion:"Contact region",
+  contactPostalCode:"Postal code", contactCountry:"Contact country"
+};
+const contactKeys = Object.keys(contactLabels);
+const captureKeys = ["gps","captureTime"];
+export const metadataKeys = [...descriptionKeys,...contactKeys,...captureKeys];
+const metadataLabels:Record<string,string> = {
+  ...contactLabels, subject:"Keywords · comma-separated", sceneCodes:"Scene codes · six digits, comma-separated",
+  gps:"Latitude,longitude · µ°",captureTime:"Capture time"
+};
+
+export function MetadataFields(props:{
+  selection:string, edits:Record<string,any>, capture?:boolean,
+  save:(patch:Record<string,any>)=>void
+}) {
+  const showContact = signal(false);
+  const drafts=signal<Record<string,{selection:string,original:string,text:string}>>({});
+  function original(key:string){
+    const value=props.edits[key];
+    return Array.isArray(value)?value.join(", "):String(value??"");
+  }
+  function draft(key:string){
+    const item=drafts()[key];
+    if(item?.selection===props.selection && item.original===original(key))return item.text;
+    return undefined;
+  }
+  function save(key:string){
+    const text=draft(key);
+    if(text===undefined)return;
+    const value=key==="sceneCodes"?text.replace(/\s/g,""):key==="subject"?text.split(",").map(v=>v.trim()).filter(Boolean):text;
+    props.save({[key]:value.length?value:null});
+  }
+  const render=(key:string)=><View style={{gap:5}}>
+    <Field label={metadataLabels[key]||key} value={draft(key)??original(key)}
+      set={text=>drafts.set({...drafts(),[key]:{selection:props.selection,original:original(key),text}})}/>
+    <Action text={t("Save")+" "+t(metadataLabels[key]||key)} press={()=>save(key)}/>
+  </View>;
+  return <View style={{gap:10}}>
+    {descriptionKeys.map(render)}
+    {props.capture?captureKeys.map(render):null}
+    <Action text="Creator contact details" active={showContact()} press={()=>showContact.set(!showContact())}/>
+    {showContact()?<View style={{gap:9}}>
+      <Text style={note()}>{t("These details travel with the sidecar and any template copied from it.")}</Text>
+      {contactKeys.map(render)}
+    </View>:null}
+  </View>;
 }
 
 type SessionCounts={known:number,crashes:number,anrs:number,missing:number};
