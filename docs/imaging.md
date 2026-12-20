@@ -96,3 +96,9 @@ The renderer processes sharpening and noise reduction in overlapping strips. Adj
 Disconnect PTP, connect a USB video source, then request camera permission in Remote. Only external cameras enumerated by [Android's camera provider](https://source.android.com/docs/core/camera/external-usb-cameras) are eligible. Phones without this provider need a separate USB implementation. HD and Full HD are upper bounds. The preview uses [the most recent available image](https://developer.android.com/reference/android/media/ImageReader#acquireLatestImage()), converts the YUV planes to a JPEG and shares the display pipeline with PTP. Preview tools and saving a still work independently of camera controls. No focus or recording command goes to a capture card. Stop preview before changing sources.
 
 CI covers chroma layout, frame validation, asynchronous preview, histogram and stop. Measure orientation, unplug behavior, frame loss, delay, power and thermal limits with each intended capture card and phone.
+
+## Renaming groups
+
+Select photos and open Batch rename in either library. Combine literal text with `{date}`, `{camera}`, `{seq}` and `{stem}`. A sequence number identifies the entire group. A missing date or camera becomes `undated` or `unknown`. Review the paths, including linked media, WAV and NXS files, before confirmation. Manual album membership and undo history follow the new names. The operation requires a volume supporting hard links. All new names are reserved before the old names are removed. Interruption during cleanup may leave duplicates. Refresh before retrying.
+
+The local action does not remove existing remote copies. Synced folders may receive a copy with the previous name. Review remote items before explicitly sending old entries to sync trash.

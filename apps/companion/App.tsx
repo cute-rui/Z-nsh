@@ -59,6 +59,7 @@ function Companion() {
   const sample=signal({token:"",src:""});
   const stampToken=()=>JSON.stringify([page().root,page().revision,paths()[0],credit()]);
   function requestStamp(){local("creditPreview",{output:{credit:credit()},token:stampToken()});}
+  const namePlan=signal<{token:string,digest:string,changes:[string,string][],albums:number}|null>(null);
   const trash=signal<{path:string,id:string,bytes:number,removed:number}[]>([]);
   const page = signal<Data>({files: [], total: 0, offset: 0, albums: []});
   const controls = signal<Data>({port: String(platform.port), interval: "2", count: "1", reserve: "512"});
@@ -318,8 +319,10 @@ function Companion() {
         }
       }
       if(event.creditPreview) sample.set({token:event.token,src:event.creditPreview});
+      if (event.names) namePlan.set({...event.names,token:event.token});
       if (event.trashRoot===page().root && event.localTrash) trash.set(event.localTrash);
       if (event.page) {
+        namePlan.set(null);
         if (event.page.root!==page().root) {trash.set([]);credit.set(null);sample.set({token:"",src:""});}
         page.set(event.page); thumbnails.set({});
         paths.set(paths().filter(s => page().files.some((f: Data) => f.path === s)));
@@ -744,7 +747,7 @@ function Companion() {
               </View>}
             </View>:null}
             {field("query", "Search names and metadata")}
-            {page().root?<LocalTrash root={page().root} revision={page().revision} paths={paths()} protected={!!original()?.edits.protect} items={trash()} send={local}/>:null}
+            {page().root?<LocalTrash plan={namePlan()} root={page().root} revision={page().revision} paths={paths()} protected={!!original()?.edits.protect} items={trash()} send={local}/>:null}
             <View style={row}>
               <Button text="Search" press={() => local("list")} />
               <Button text="All files" active={!album()} press={() => {album.set(""); set("query", ""); local("list");}} />

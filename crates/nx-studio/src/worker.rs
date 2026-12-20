@@ -111,6 +111,16 @@ impl Worker {
                 session.scan(|n| check("Indexing", n, 0))?;
                 message = "Voice memo saved".into();
             }
+            "reviewNames" | "applyNames" => {
+                ensure!(session.root == request.root, "Choose the original library");
+                if request.action == "reviewNames" {
+                    let review = session.review_names(paths, &request.pattern)?;
+                    self.send(json!({"names":review,"token":request.token}));
+                    return Ok(());
+                }
+                let count = session.apply_names(paths, &request.pattern, &request.token)?;
+                message = format!("Updated {count} filenames");
+            }
             "localTrash" | "restoreLocal" | "trashLocal" => {
                 ensure!(
                     session.root == request.root,

@@ -80,6 +80,7 @@ function Studio() {
   const sample=signal({token:"",src:""});
   const stampToken=()=>JSON.stringify([page().root,page().revision,selected()[0],credit()]);
   function requestStamp(){submit("creditPreview",{output:{credit:credit()},token:stampToken()});}
+  const namePlan=signal<{token:string,digest:string,changes:[string,string][],albums:number}|null>(null);
   const trash=signal<{path:string,id:string,bytes:number,removed:number}[]>([]);
   const page = signal<Page>({root: "", folders: [], albums: [], files: [], total: 0, offset: 0, cache: 0});
   const selected = signal<string[]>([]);
@@ -405,8 +406,10 @@ function Studio() {
       if (event.metadata) metadata.set(event.metadata);
       if(event.locations && event.token===String(placeRequest))places.set(event.locations);
       if(event.creditPreview) sample.set({token:event.token,src:event.creditPreview});
+      if (event.names) namePlan.set({...event.names,token:event.token});
       if (event.trashRoot===page().root && event.localTrash) trash.set(event.localTrash);
       if (event.page) {
+        namePlan.set(null);
         if (event.page.root!==page().root) {places.set(null);copiedPlace.set("");trash.set([]);credit.set(null);sample.set({token:"",src:""});}
         if (event.page.root!==page().root) preparation.set({active:false,summary:""});
         page.set(event.page);
@@ -831,7 +834,7 @@ function Studio() {
               <Button text="No label" press={() => edit({label: null})} />
               <Button text={edits().protect ? "Unprotect" : "Protect"} active={!!edits().protect} press={() => edit({protect: !edits().protect})} />
             </View>
-            {page().root?<LocalTrash root={page().root} revision={page().revision} paths={selected()} protected={!!edits().protect} items={trash()} send={submit}/>:null}
+            {page().root?<LocalTrash plan={namePlan()} root={page().root} revision={page().revision} paths={selected()} protected={!!edits().protect} items={trash()} send={submit}/>:null}
             {renderable() ? <View style={{gap: 10}}>
               <Button text="Auto contrast and white balance" press={() => apply("auto")} />
               <Choices values={["Light", "Detail", "Geometry", "White balance", "Masks", "Color", "Presets", "Advanced"]} value={section()} choose={s => {mark.set("");section.set(s);if(s==="Color")readMixer();}} />

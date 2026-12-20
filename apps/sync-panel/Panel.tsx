@@ -592,6 +592,7 @@ export function Updates(props:{bridge:Bridge,model?:string,firmware?:string}) {
 
 // These commands only reach the local catalog, even in a connected library.
 export function LocalTrash(props:{
+  plan:{token:string,digest:string,changes:[string,string][],albums:number}|null,
   root:string, revision?:number, paths:string[], protected:boolean,
   items:{path:string,id:string,bytes:number,removed:number}[],
   send:(action:string,options:Record<string,any>)=>void
@@ -600,15 +601,45 @@ export function LocalTrash(props:{
   const review=signal("");
   const page=signal(0);
   const token=()=>JSON.stringify([props.root,props.revision,props.paths]);
+  const pattern=signal("Trip-{date}-{seq}");
+  const rename=signal(false);
+  const start=signal(0);
+  const key=()=>JSON.stringify([token(),pattern()]);
+  const preview=()=>props.plan?.token===key()?props.plan:null;
   return <View style={{gap:8}}>
     <View style={row}>
       <Action text="Local trash" active={open()} press={()=>{
         open.set(!open());page.set(0);review.set("");
         if(open())props.send("localTrash",{root:props.root});
       }} />
+      {props.paths.length&&!props.protected?<Action text="Batch rename" active={rename()} press={()=>{
+        rename.set(!rename());review.set("");start.set(0);
+      }}/>:null}
       {props.paths.length===1&&!props.protected&&review()!==token()?
         <Action danger text="Move to local trash" press={()=>review.set(token())}/>:null}
     </View>
+    {rename()&&props.paths.length>0&&!props.protected?<View style={{gap:7}}>
+      <Field label="Name template" value={pattern()} set={value=>{pattern.set(value);start.set(0);}}/>
+      <Text style={note()}>{"{date} · {camera} · {seq} · {stem}"}</Text>
+      <Text style={note()}>{t("Files with the same stem move together. Cloud copies keep their old names and may download again.")}</Text>
+      {preview()?<View style={{gap:6}}>
+        <Text style={note()}>{preview()!.changes.length+" · "+t("Files")+"   "+preview()!.albums+" · "+t("Albums")}</Text>
+        {preview()!.changes.slice(start(),start()+10).map(change=><Text style={note()}>{change[0]+" → "+change[1]}</Text>)}
+        <View style={row}>
+          {start()>0?<Action text="Previous" press={()=>start.set(start()-10)}/>:null}
+          {start()+10<preview()!.changes.length?<Action text="Next" press={()=>start.set(start()+10)}/>:null}
+          <Action text="Confirm rename" active press={()=>{
+            const current=preview();if(!current)return;
+            props.send("applyNames",{root:props.root,pattern:pattern(),token:current.digest});
+            rename.set(false);
+          }}/>
+        </View>
+      </View>:null}
+      <View style={row}>
+        <Action text="Review names" press={()=>{start.set(0);props.send("reviewNames",{root:props.root,pattern:pattern(),token:key()});}}/>
+        <Action text="Cancel" press={()=>rename.set(false)}/>
+      </View>
+    </View>:null}
     {review()===token()&&props.paths.length===1&&!props.protected?<View style={{gap:7}}>
       <Text style={note()}>{props.paths[0]}</Text>
       <Text style={note()}>{t("Move this original on this device only. Shared edits and cloud files stay in place. Offline folders may download it again.")}</Text>

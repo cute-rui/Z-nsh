@@ -337,3 +337,56 @@ fn linked_voice_notes_survive_restart_trash_and_restore() -> Result<()> {
     assert_eq!(fs::read(root.join("Beach.wav"))?, wav);
     Ok(())
 }
+
+#[test]
+fn rename_moves_one_complete_group_and_preserves_manual_membership_and_undo() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    fs::create_dir(root.join("Trip"))?;
+    image::RgbImage::new(16, 12).save(root.join("Trip/Port.jpg"))?;
+    fs::write(root.join("Trip/port.NEF"), b"raw")?;
+    fs::write(root.join("Trip/PORT.wav"), b"audio")?;
+    fs::write(root.join("Trip/CARD-1.txt"), b"keep")?;
+    let mut catalog = Catalog::open(root)?;
+    catalog.scan(|_| true)?;
+    let selected = vec!["Trip/Port.jpg".to_owned()];
+    let pair = vec!["Trip/port.NEF".to_owned(), "Trip/Port.jpg".to_owned()];
+    catalog.edit(&selected, &json!({"rating":5,"label":9}), "edit")?;
+    catalog.album("Favorites", &pair, None)?;
+    let pattern = "Card-{seq}";
+    let preview = catalog.review_names(&selected, pattern)?;
+    assert_eq!(preview["changes"].as_array().unwrap().len(), 4);
+    assert_eq!(preview["albums"], 1);
+    let token = preview["digest"].as_str().unwrap();
+    fs::write(root.join("Trip/Card-1_2.txt"), b"race")?;
+    assert!(catalog.apply_names(&selected, pattern, token).is_err());
+    assert!(root.join("Trip/Port.jpg").exists());
+    fs::remove_file(root.join("Trip/Card-1_2.txt"))?;
+    fs::write(root.join("Trip/Port.png"), b"new")?;
+    assert!(catalog.apply_names(&selected, pattern, token).is_err());
+    fs::remove_file(root.join("Trip/Port.png"))?;
+    assert_eq!(catalog.apply_names(&selected, pattern, token)?, 4);
+    assert_eq!(fs::read(root.join("Trip/Card-1_2.NEF"))?, b"raw");
+    assert_eq!(fs::read(root.join("Trip/Card-1_2.wav"))?, b"audio");
+    assert_eq!(fs::read(root.join("Trip/CARD-1.txt"))?, b"keep");
+    assert!(!root.join("Trip/Port.nxs").exists());
+    let side = root.join("Trip/Card-1_2.nxs");
+    assert_eq!(nx_core::sidecar_value(&fs::read(&side)?)?["label"], 9);
+    let filter = Filter {
+        album: "Favorites".into(),
+        children: true,
+        ..Default::default()
+    };
+    assert_eq!(catalog.page(&filter)?["total"], 2);
+    let changed = vec!["Trip/Card-1_2.NEF".to_owned()];
+    catalog.edit(&changed, &Value::Null, "undo")?;
+    assert_ne!(nx_core::sidecar_value(&fs::read(&side)?)?["label"], 9);
+    for invalid in ["../other", "{unexpected}", "CON", "a:b", "/volume"] {
+        assert!(catalog.review_names(&changed, invalid).is_err());
+    }
+    catalog.edit(&changed, &json!({"protect":true}), "edit")?;
+    assert!(catalog
+        .review_names(&changed, "{camera}-{date}-{stem}")
+        .is_err());
+    Ok(())
+}
