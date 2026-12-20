@@ -98,6 +98,62 @@ jobs:
           export AR_aarch64_linux_android="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
           cargo build --locked --target aarch64-linux-android --manifest-path apps/companion/ext/companion-camera/Cargo.toml
 
+  android-smoke:
+    name: Install and launch companion on Android 15
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 32
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - name: Install the matching NSH runtime and Android component
+        run: |
+          cd "$RUNNER_TEMP"
+          for name in linux-x86_64 android; do
+            curl -fLSs --retry 3 -O "https://github.com/longbridge/nsh/releases/download/v0.8.1/nsh-$name.tar.gz"
+          done
+          echo "3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076  nsh-linux-x86_64.tar.gz" | sha256sum -c -
+          echo "4e748c4188e55037eba8c2e5c640af8b51366ce352e9e7b2979099df2ecf58b5  nsh-android.tar.gz" | sha256sum -c -
+          tar -xzf nsh-linux-x86_64.tar.gz
+          tar -xzf nsh-android.tar.gz
+          echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - name: Package the application and inspect its manifest
+        working-directory: apps/companion
+        run: |
+          python3 android/prepare.py
+          nsh package App.tsx --target android --abi x86_64
+          cp .nsh/out/*.apk "$RUNNER_TEMP/companion.apk"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$RUNNER_TEMP/companion.apk" > "$RUNNER_TEMP/manifest.xml"
+          grep 'org.znsh.radio.Transfers' "$RUNNER_TEMP/manifest.xml"
+          grep 'org.znsh.radio.RequestAccess' "$RUNNER_TEMP/manifest.xml"
+          grep 'FOREGROUND_SERVICE_DATA_SYNC' "$RUNNER_TEMP/manifest.xml"
+      - name: Enable hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          script: bash apps/companion/android/smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-launch
+          path: |
+            android-home.png
+            android-crash.txt
+          if-no-files-found: ignore
+
   package-workstation-windows:
     name: package workstation windows
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
