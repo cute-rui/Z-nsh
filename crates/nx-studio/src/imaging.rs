@@ -86,6 +86,16 @@ pub struct Rendered {
     xmp: Option<Vec<u8>>,
 }
 impl Rendered {
+    pub(crate) fn write_stack(&self, file: &mut fs::File) -> Result<()> {
+        let mut encoder = TiffEncoder::new(file)?;
+        let mut image =
+            encoder.new_image::<colortype::RGB16>(self.pixels.width(), self.pixels.height())?;
+        if let Some(icc) = &self.icc {
+            image.encoder().write_tag(Tag::IccProfile, icc.as_slice())?;
+        }
+        image.write_data(self.pixels.as_raw())?;
+        Ok(())
+    }
     pub fn rgb8(&self) -> image::RgbImage {
         image::RgbImage::from_fn(self.pixels.width(), self.pixels.height(), |x, y| {
             Rgb(self.pixels[(x, y)]

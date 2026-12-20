@@ -12,6 +12,7 @@ mod memo;
 mod detail;
 mod optics;
 mod eyes;
+mod fusion;
 mod develop;
 pub use develop::register_still_decoder;
 

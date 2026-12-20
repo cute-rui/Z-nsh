@@ -388,6 +388,25 @@ impl Worker {
                 self.send(json!({"message":"Program launched"}));
                 return Ok(());
             }
+            "combine" => {
+                ensure!(session.root == request.root, "Choose the original library");
+                let mut last = None;
+                let rejected = session.combine(
+                    paths,
+                    name,
+                    request.patch["doubled"] == true,
+                    request.patch["ordered"] == true,
+                    |i, n| {
+                        if last == Some(i) {
+                            return !cancel.load(Ordering::Acquire);
+                        }
+                        last = Some(i);
+                        check("Aligning exposures", i, n)
+                    },
+                )?;
+                message = format!("Saved {name} · {rejected} motion samples excluded");
+                session.scan(|n| check("Indexing", n, 0))?;
+            }
             "detectEyes" => {
                 ensure!(paths.len() == 1, "Choose one portrait");
                 let eyes = session.detect_eyes(selected()?)?;

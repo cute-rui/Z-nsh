@@ -108,3 +108,9 @@ The local action does not remove existing remote copies. Synced folders may rece
 Geometry uses horizontal and vertical perspective with an automatic inset. Fisheye correction appears when the EXIF lens model identifies a fisheye. Its projection assumes an equidistant lens. Use Detail for edge-local purple fringe suppression, a black-level estimate for veiling flare and bounded detail recovery for mild diffraction. These general corrections require visual review.
 
 Under Light, HS lifts shadows according to pixel brightness. HQ also interpolates a low-resolution map of the surrounding light. The camera's Active D-Lighting response remains uncalibrated. Noise mode B attenuates smoothing at lower contrast than A. The camera setting uses an intermediate radius pending model-specific references.
+
+## Pixel shift
+
+Select exposures in capture order and open Tools → Pixel shift. The first developed frame provides the reference. Use auto alignment for small translations within seven pixels. For a known half-pixel sequence, select Half-pixel grid. Two shots use origin and diagonal. Four use origin, right, down and diagonal. Eight repeat that cycle. One produces an independent developed TIFF.
+
+All frames must have identical developed dimensions. Choose a new library-relative TIFF name. The output is sRGB RGB16. At native resolution, aligned samples are averaged. At double dimensions, measured subpixel samples fill the grid. Missing or inconsistent samples fall back to the reference. The 100 MP output limit permits up to 25 MP per input at double size. Check moving edges, repeating patterns and shifts that include camera rotation. This works on developed RGB values and does not unpack proprietary multi-shot RAW containers.

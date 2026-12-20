@@ -252,6 +252,8 @@ function Studio() {
   const time = signal(0);
   const duration = signal(0);
   const playing = signal(false);
+  const gridOrder=signal(false);
+  const doubleSize=signal(false);
   const transition=signal("Standard");
   const music=signal("Silent");
   const score=soundtrack(()=>failure.set(t("Unable to play this soundtrack")));
@@ -685,6 +687,19 @@ function Studio() {
               }} />)}
           </View> : null}
           {left() === "Tools" ? <View style={{gap:9}}>
+            <Text style={title()}>{t("Pixel shift")}</Text>
+            <Text style={small()}>{t("Select 1, 2, 4 or 8 matching exposures. The first photo is the motion reference.")}</Text>
+            {selected().slice(0,8).map((file,i)=><Text style={small()}>{(i+1)+"  ·  "+file}</Text>)}
+            <View style={row}>
+              <Button text="Auto alignment" active={!gridOrder()} press={()=>gridOrder.set(false)}/>
+              <Button text="Half-pixel grid" active={gridOrder()} press={()=>gridOrder.set(true)}/>
+              <Button text="2× dimensions" active={doubleSize()} press={()=>doubleSize.set(!doubleSize())}/>
+            </View>
+            {gridOrder()?<Text style={small()}>{t("Grid order · origin, right, down, diagonal. Two frames use origin and diagonal.")}</Text>:null}
+            {doubleSize()?<Text style={small()}>{t("2× output requires 2–8 frames up to 25 MP each.")}</Text>:null}
+            {field("combined","New TIFF path in library")}
+            <Button text="Combine to RGB16 TIFF" active press={()=>submit("combine",{name:lookup("combined"),root:page().root,
+              patch:{ordered:gridOrder(),doubled:doubleSize()}})}/>
             <Text style={title()}>{t("External programs")}</Text>
             <Choices values={["Photo editor","Video editor","Print tool","Transfer","Tethering","Camera setup","Picture Control"]}
               value={tool()} choose={role => {
