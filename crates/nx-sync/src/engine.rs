@@ -6,6 +6,35 @@ pub(crate) fn relative(path: &str) -> Result<()> {
             || s.ends_with([' ', '.'])
             || s.contains([':', '\\'])
             || s.chars().any(char::is_control)
+            || matches!(
+                s.split('.')
+                    .next()
+                    .unwrap_or_default()
+                    .to_ascii_uppercase()
+                    .as_str(),
+                "CON"
+                    | "PRN"
+                    | "AUX"
+                    | "NUL"
+                    | "COM1"
+                    | "COM2"
+                    | "COM3"
+                    | "COM4"
+                    | "COM5"
+                    | "COM6"
+                    | "COM7"
+                    | "COM8"
+                    | "COM9"
+                    | "LPT1"
+                    | "LPT2"
+                    | "LPT3"
+                    | "LPT4"
+                    | "LPT5"
+                    | "LPT6"
+                    | "LPT7"
+                    | "LPT8"
+                    | "LPT9"
+            )
     }) {
         return Err(Error::InvalidPath);
     }
@@ -161,9 +190,14 @@ fn validate(path: &str, value: &Value) -> Result<()> {
         if size > 256 << 10 {
             return Err(Error::TooLarge);
         }
-        nx_core::decode_sidecar(value.clone()).map_err(|_| Error::InvalidDocument)?;
+        nx_core::sidecar_bytes(value).map_err(|_| Error::InvalidDocument)?;
     } else if path.to_ascii_lowercase().ends_with(".nxa") {
-        nx_contract::Nxa::from_json(&value.to_string()).map_err(|_| Error::InvalidDocument)?;
+        if nx_contract::Nxa::from_json(&value.to_string())
+            .map_err(|_| Error::InvalidDocument)?
+            .is_read_only()
+        {
+            return Err(Error::InvalidDocument);
+        }
     }
     Ok(())
 }
@@ -510,6 +544,11 @@ impl LibrarySync {
                 }
                 _ => continue,
             }
+            if item.deleted.is_some() && self.state.base.get(&path) == Some(&item) {
+                // An offline or excluded folder can still have the original.
+                // Only an explicit restore revives an unchanged tombstone.
+                continue;
+            }
             item.deleted = None;
             if self.state.pending.contains_key(&path) && self.state.base.get(&path) != Some(&item) {
                 return Err(Error::Conflict);
@@ -546,6 +585,12 @@ impl LibrarySync {
             }
             let current = local.as_ref().ok_or(Error::LocalIo)?;
             let merged = reconcile(&self.state.base, current, &remote)?;
+            let mut names = BTreeSet::new();
+            for path in merged.keys() {
+                if !names.insert(path.to_lowercase()) {
+                    return Err(Error::Conflict);
+                }
+            }
             if merged != remote || fresh {
                 for (name, item) in &merged {
                     item.validate()?;
@@ -641,6 +686,7 @@ impl LibrarySync {
                     report.conflicts.push(path.clone());
                 }
                 if item.media.is_some() && !self.path(path)?.exists() {
+                    fs::create_dir_all(self.path(path)?.parent().ok_or(Error::InvalidPath)?)?;
                     if self.mode(path) == Policy::Offline && media.is_some() {
                         self.download(path, media.ok_or(Error::NeedsMedia)?)?;
                         report.downloaded += 1;
@@ -745,6 +791,27 @@ fn matches_disk(path: &Path, item: Option<&Record>) -> Result<bool> {
 }
 
 impl LibrarySync {
+    pub fn keep_conflict(&mut self, path: &str) -> Result<()> {
+        let mut record = self.state.base.get(path).cloned().ok_or(Error::NotFound)?;
+        if record.deleted.is_some() || record.conflict.take().is_none() {
+            return Err(Error::Conflict);
+        }
+        self.state.pending.insert(path.to_owned(), record);
+        self.save()
+    }
+    pub fn save_document(&self, path: &str, text: &str) -> Result<()> {
+        if kind(path) != Some(Kind::Document) || path.to_ascii_lowercase().ends_with(".nxs") {
+            return Err(Error::InvalidPath);
+        }
+        let value: Value = serde_json::from_str(text)?;
+        validate(path, &value)?;
+        let p = self.path(path)?;
+        fs::create_dir_all(p.parent().ok_or(Error::InvalidPath)?)?;
+        if p.exists() {
+            validate(path, &read_document(&p)?)?;
+        }
+        atomic(&p, &serde_json::to_vec(&value)?)
+    }
     pub fn policies(&self) -> &BTreeMap<String, Policy> {
         &self.state.folders
     }

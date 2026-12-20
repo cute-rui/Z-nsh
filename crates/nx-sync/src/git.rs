@@ -47,6 +47,11 @@ impl GitStore {
             checkout: None,
         })
     }
+    pub(crate) fn matches(&self, other: &Self) -> bool {
+        self.base == other.base
+            && self.branch == other.branch
+            && self.auth.as_str() == other.auth.as_str()
+    }
     fn advertise(&self, service: &str) -> Result<Remote> {
         let url = format!("{}/info/refs?service=git-{service}-pack", self.base);
         let response = self
@@ -144,9 +149,14 @@ fn commit(checkout: &Checkout, files: &Files) -> Result<Oid> {
 
 impl ConfigStore for GitStore {
     fn pull(&mut self) -> Result<Option<Files>> {
-        self.checkout = None;
         let remote = self.advertise("upload")?;
         let head = remote.get(&self.branch);
+        if let (Some(tip), Some(cached)) = (head, self.checkout.as_ref()) {
+            if cached.head == Some(tip) {
+                return Ok(Some(read_tree(&cached.store, tip)?));
+            }
+        }
+        self.checkout = None;
         let store = MemoryStore::new(remote.advertisement.format);
         let mut shallow = Vec::new();
         let files = if let Some(tip) = head {

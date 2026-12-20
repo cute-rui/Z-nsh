@@ -83,6 +83,7 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
   const item = signal("");
   const adjust = signal("");
   const confirm = signal("");
+  const document = signal("");
   const current = signal<Status>({ state: "Idle" });
   const previous = signal<Status>({ state: "Idle" });
   const command = (action: string, args: Record<string, unknown> = {}): Status =>
@@ -227,6 +228,7 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
                 <Action text="Remove local copy" press={() => onItem("evict")} />
                 <Action text="Move to trash" danger press={() => onItem("trash")} />
                 <Action text="Restore" press={() => onItem("restore")} />
+                {previous().report?.conflicts.includes(item()) ? <Action text="Keep as separate copy" press={() => onItem("keep")} /> : null}
                 <Action text="Purge after 30 days" danger press={() => onItem("purge")} />
               </View>
               {confirm() ? (
@@ -242,6 +244,9 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
               <View style={row}>{[0,1,2,3,4,5,6,7,8,9].map(n => <Action text={String(n)} press={() => onItem("label", n)} />)}</View>
               <Field label="Adjustment set · JSON" value={adjust()} set={adjust.set} />
               <Action text="Apply adjustments" press={() => onItem("adjust")} />
+              <Text style={note}>Albums, presets and settings use relative paths such as albums/trip.json, presets/film.nxa and settings/editor.json. Leave passwords and device paths out.</Text>
+              <Field label="Library document · JSON" value={document()} set={document.set} />
+              <Action text="Save document at selected path" press={() => send("save", {path: item(), text: document()})} />
               {(previous().report?.trash || []).map(path => <Action text={"Trash · " + path} press={() => select(path)} />)}
               {(previous().report?.conflicts || []).map(path => <Action text={"Conflict · " + path} press={() => select(path)} />)}
               {(previous().report?.items || []).filter(path => path.includes(item())).slice(0, 60).map(path =>

@@ -841,8 +841,19 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
         parent,
         mtime: unix_mtime(&meta)?,
     });
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
+    let entries = fs::read_dir(path)?.collect::<io::Result<Vec<_>>>()?;
+    let mut sidecars = HashMap::new();
+    for entry in &entries {
+        let path = entry.path();
+        if is_nxs(&path) && entry.file_type()?.is_file() {
+            let key = file_stem_key(&entry.file_name().to_string_lossy())
+                .ok_or(ErrorKind::InvalidData)?;
+            if sidecars.insert(key, path).is_some() {
+                return Err(ErrorKind::InvalidData.into());
+            }
+        }
+    }
+    for entry in entries {
         let file_type = entry.file_type()?;
         if file_type.is_symlink() || entry.file_name() == ".znsh" {
             continue;
@@ -854,7 +865,12 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
             let meta = entry.metadata()?;
             let format = format_of(&child);
             let fields = if editable(&format) {
-                jpeg_fields(&child)?
+                match file_stem_key(&entry.file_name().to_string_lossy())
+                    .and_then(|k| sidecars.get(&k))
+                {
+                    Some(sidecar) => jpeg_fields(sidecar)?,
+                    None => JpegFields::default(),
+                }
             } else {
                 JpegFields::default()
             };
@@ -1041,7 +1057,7 @@ struct JpegFields {
 }
 
 fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
-    match read_sidecar(&shared_sidecar(path)?) {
+    match read_sidecar(path) {
         Ok(document) => {
             let gps = document
                 .gps()

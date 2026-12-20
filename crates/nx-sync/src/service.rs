@@ -128,7 +128,12 @@ fn decode_image(data: &str) -> Result<Value> {
     }
     Err(Error::WrongKey)
 }
-fn run(app: &str, request: Request, status: &Status) -> Result<Value> {
+fn run(
+    app: &str,
+    request: Request,
+    status: &Status,
+    cache: &mut Option<GitStore>,
+) -> Result<Value> {
     let setup = matches!(request.action.as_str(), "create" | "connect");
     let mut profile = if setup {
         request.profile.ok_or(Error::InvalidConfig)?
@@ -140,18 +145,23 @@ fn run(app: &str, request: Request, status: &Status) -> Result<Value> {
         profile.store(app)?;
     }
     if profile.paused {
+        *cache = None;
         return Err(Error::Paused);
     }
     if !profile.root.is_absolute() {
         return Err(Error::InvalidPath);
     }
     let key = Recovery::import(&profile.credentials.recovery)?;
-    let mut git = GitStore::new(
+    let connection = GitStore::new(
         &profile.git,
         &profile.branch,
         &profile.user,
         &profile.credentials.git_token,
     )?;
+    if cache.as_ref().is_none_or(|git| !git.matches(&connection)) {
+        *cache = Some(connection)
+    }
+    let git = cache.as_mut().ok_or(Error::InvalidConfig)?;
     let backend = profile.backend()?;
     let wifi_wait = app == "companion" && !request.wifi && backend.is_some();
     let media = backend
@@ -191,6 +201,8 @@ fn run(app: &str, request: Request, status: &Status) -> Result<Value> {
         "trash" => library.trash(path)?,
         "restore" => library.restore(path)?,
         "purge" => library.purge(path)?,
+        "save" => library.save_document(path, &request.text)?,
+        "keep" => library.keep_conflict(path)?,
         "rating" | "label" | "adjust" => {
             let file = library.edit_target(path)?;
             match request.action.as_str() {
@@ -203,7 +215,7 @@ fn run(app: &str, request: Request, status: &Status) -> Result<Value> {
         _ => return Err(Error::InvalidConfig),
     }
     *status.lock().unwrap() = json!({"state":"Syncing","root":profile.root});
-    let report = library.sync(&mut git, media, create)?;
+    let report = library.sync(git, media, create)?;
     Ok(
         json!({"state":if wifi_wait{"WaitingForWifi"}else{"Synced"},"root":profile.root,"media":profile.media,
         "git":profile.git,"report":report,"folders":library.policies(),"time":crate::now()}),
@@ -223,10 +235,11 @@ impl SyncService {
         let status = Arc::new(Mutex::new(json!({"state":"Idle"})));
         let shared = status.clone();
         std::thread::spawn(move || {
+            let mut cache = None;
             while let Ok(request) = rx.recv() {
                 *shared.lock().unwrap() = json!({"state":"Connecting"});
-                let result =
-                    run(app, request, &shared).unwrap_or_else(|e| json!({"state":e.to_string()}));
+                let result = run(app, request, &shared, &mut cache)
+                    .unwrap_or_else(|e| json!({"state":e.to_string()}));
                 *shared.lock().unwrap() = result;
             }
         });

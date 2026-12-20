@@ -282,3 +282,142 @@ fn git_transport_round_trips_and_rejects_stale_heads() -> Result<()> {
     assert_eq!(a.pull()?, Some(files));
     Ok(())
 }
+
+/// Step through real HTTP requests on loopback. Large part bodies are drained
+/// directly into a sink, keeping memory use independent of original size.
+fn serve(
+    steps: Vec<(&'static str, u16, &'static str, &'static str)>,
+) -> Result<(String, std::thread::JoinHandle<()>)> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let thread = std::thread::spawn(move || {
+        for (expected, status, header, body) in steps {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            let mut len = 0;
+            let mut headers = String::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some(size) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = size.trim().parse::<u64>().unwrap();
+                }
+                headers.push_str(&line.to_lowercase());
+            }
+            assert!(request.starts_with(expected));
+            if request.contains("/bucket/") {
+                assert!(request.contains("X-Amz-Signature="));
+                assert!(!request.contains("test-secret"));
+            } else {
+                assert!(headers.contains("authorization: basic "));
+                if expected == "MOVE " {
+                    assert!(headers.contains("overwrite: f"));
+                    assert!(headers.contains("destination: http://127.0.0.1:"));
+                }
+            }
+            if status == 206 {
+                assert!(headers.contains("range: bytes=2-"))
+            }
+            let mut payload = reader.take(len);
+            if len <= 2048 {
+                let mut bytes = Vec::new();
+                payload.read_to_end(&mut bytes).unwrap();
+                if expected.starts_with("PUT ") && !request.contains("partNumber=") {
+                    assert_eq!(bytes, b"media")
+                }
+            } else {
+                assert_eq!(
+                    std::io::copy(&mut payload, &mut std::io::sink()).unwrap(),
+                    len
+                );
+            }
+            write!(stream,"HTTP/1.1 {status} Reply\r\nConnection: close\r\nContent-Length: {}\r\n{header}\r\n{body}",body.len()).unwrap();
+        }
+    });
+    Ok((url, thread))
+}
+
+#[test]
+fn signed_s3_and_staged_dav_keep_original_bytes_and_resume_ranges() -> Result<()> {
+    for dav in [true, false] {
+        let mut steps = if dav {
+            vec![
+                ("PROPFIND /dav", 207, "", ""),
+                ("MKCOL /dav/photos", 405, "", ""),
+                ("MKCOL /dav/photos/znsh", 201, "", ""),
+                ("PUT /dav/photos/znsh/", 201, "", ""),
+                ("MOVE ", 201, "", ""),
+            ]
+        } else {
+            vec![("PUT /bucket/photos/znsh/", 200, "", "")]
+        };
+        steps.extend([
+            ("GET ", 206, "Content-Range: bytes 2-4/5\r\n", "dia"),
+            ("DELETE ", 204, "", ""),
+        ]);
+        let (url, server) = serve(steps)?;
+        let remote = if dav {
+            RemoteMedia::webdav(&format!("{url}/dav"), "photos", "account", "test-secret")?
+        } else {
+            RemoteMedia::s3(
+                &url,
+                "bucket",
+                "region",
+                true,
+                "photos",
+                "account",
+                "test-secret",
+            )?
+        };
+        let tmp = tempfile::tempdir()?;
+        let src = tmp.path().join("photo.jpg");
+        fs::write(&src, b"media")?;
+        let object = id();
+        remote.put(&object, &src, &tmp.path().join("resume"))?;
+        let part = tmp.path().join("partial");
+        fs::write(&part, b"me")?;
+        remote.get(&object, &part, 5)?;
+        assert_eq!(fs::read(&part)?, b"media");
+        remote.remove(&object)?;
+        server.join().unwrap();
+    }
+    Ok(())
+}
+
+#[test]
+fn multipart_upload_retries_only_missing_parts() -> Result<()> {
+    let (url, server) = serve(vec![
+        (
+            "POST ",
+            200,
+            "",
+            r#"<InitiateMultipartUploadResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><UploadId>abc</UploadId></InitiateMultipartUploadResult>"#,
+        ),
+        ("PUT ", 200, "ETag: \"one\"\r\n", ""),
+        ("PUT ", 503, "", ""),
+        ("PUT ", 200, "ETag: \"two\"\r\n", ""),
+        (
+            "POST ",
+            200,
+            "",
+            r#"<CompleteMultipartUploadResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><ETag>completed</ETag></CompleteMultipartUploadResult>"#,
+        ),
+    ])?;
+    let remote = RemoteMedia::s3(&url, "bucket", "region", true, "", "account", "test-secret")?;
+    let tmp = tempfile::tempdir()?;
+    let src = tmp.path().join("video.mov");
+    fs::File::create(&src)?.set_len((16 << 20) + 1)?;
+    let checkpoint = tmp.path().join("checkpoint");
+    let object = id();
+    assert_eq!(remote.put(&object, &src, &checkpoint), Err(Error::Network));
+    assert!(checkpoint.is_file());
+    remote.put(&object, &src, &checkpoint)?;
+    assert!(!checkpoint.exists());
+    server.join().unwrap();
+    Ok(())
+}
