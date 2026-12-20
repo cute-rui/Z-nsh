@@ -39,6 +39,10 @@ jobs:
         run: |
           c++ -std=c++17 -O2 tools/linear/nxlinear.cpp -o "$RUNNER_TEMP/nxlinear" $(pkg-config --cflags --libs libraw libtiff-4)
           NX_CI_BAYER_CHART="$RUNNER_TEMP/chart.dng" NX_LINEAR="$RUNNER_TEMP/nxlinear" cargo test --locked -p nx-studio --test calibration linear_bayer_holdout -- --ignored --nocapture
+      - name: Check Android Bayer color, sampling and malformed input
+        run: |
+          javac -d "$RUNNER_TEMP/dng-classes" apps/companion/android/{src/BayerDng,tests/BayerCheck}.java
+          java -cp "$RUNNER_TEMP/dng-classes" org.znsh.radio.BayerCheck "$RUNNER_TEMP/chart.dng"
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request'
         with:

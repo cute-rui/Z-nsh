@@ -78,6 +78,36 @@ final class StillDecoder {
         finally { raw.recycle(); }
     }
 
+    private static Bitmap read(File file, int edge, int[] original) throws IOException {
+        try {
+            Bitmap result = Build.VERSION.SDK_INT >= 28
+                ? Modern.read(file, edge, original) : sampled(file, edge, original);
+            if (result == null) throw new IOException("No pixels");
+            return result;
+        } catch (IOException | RuntimeException e) {
+            if (!file.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".dng")) throw e;
+        }
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            BayerDng source = new BayerDng(input);
+            int[] size = target(source.width, source.height, edge, original);
+            boolean transpose = source.orientation >= 5;
+            if (transpose) {
+                original[0] = source.height;
+                original[1] = source.width;
+            }
+            Bitmap bitmap = Bitmap.createBitmap(transpose ? size[1] : size[0],
+                transpose ? size[0] : size[1], Bitmap.Config.ARGB_8888);
+            try {
+                source.render(size[0], size[1], (x, y, w, h, pixels) ->
+                    bitmap.setPixels(pixels, 0, w, x, y, w, h));
+                return bitmap;
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                bitmap.recycle();
+                throw e;
+            }
+        }
+    }
+
     static String decode(Context context, JSONObject request) {
         File temp=null;
         Bitmap bitmap=null;
@@ -85,7 +115,7 @@ final class StillDecoder {
             int edge=request.getInt("edge");
             File source=new File(request.getString("file"));
             int[] original=new int[2];
-            bitmap=Build.VERSION.SDK_INT>=28?Modern.read(source,edge,original):sampled(source,edge,original);
+            bitmap=read(source,edge,original);
             temp=File.createTempFile("znsh-decoded-", ".png", context.getCacheDir());
             try (FileOutputStream output=new FileOutputStream(temp)) {
                 if (!bitmap.compress(Bitmap.CompressFormat.PNG,100,output)) throw new IOException();
