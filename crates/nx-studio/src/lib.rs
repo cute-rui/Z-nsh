@@ -64,6 +64,7 @@ pub mod jobs;
 mod sequence;
 mod worker;
 mod previews;
+mod trash;
 pub use worker::Studio;
 
 pub mod presentation;

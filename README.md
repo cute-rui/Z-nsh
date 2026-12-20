@@ -42,6 +42,12 @@ The **Location** section in the library requests a single reading. Review the co
 
 The PR workflow assembles the radio library with `apps/companion/android/prepare.py` before packaging. It uses JDK 17 and Android SDK platform 35 or newer. The generated AAR is excluded from version control.
 
+## Protect and restore files
+
+In **Library** on Android or **Edit** on desktop, select one original and choose **Move to local trash**. Confirm its path. Protection applies to both members of a shared pair. The other original and shared sidecar remain in place. **Local trash** restores the verified file to its original path when free. A local move keeps the bytes in the library and does not send a remote deletion. Offline media policies may download another copy. Use **Cloud sync → Move to trash** to propagate a recoverable deletion across devices.
+
+**Card** shows protection and deletion controls only when the connected camera reports support. Select one file. Check the displayed name before confirming permanent deletion. A lost response requires a manual card refresh.
+
 ## Deliver originals
 
 In either library select files, then open **Tasks → Upload originals**. Review the host and file list before starting. This is a separate delivery queue. It sends the original bytes with any embedded EXIF and GPS over the current network. A presigned PUT can replace the object named by the URL. Use a fresh URL for each object. Enter the exact signed content type if applicable.

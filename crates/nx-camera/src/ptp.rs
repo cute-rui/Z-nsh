@@ -286,6 +286,52 @@ impl<T: Transport> Camera<T> {
         self.require(0x1008)?;
         Photo::parse(id, &self.transport.operation(0x1008, &[id], None, 8192)?)
     }
+    /// Never accept a wildcard handle or a folder for a card write. Handles
+    /// can be reused when the user changes cards or reconnects the camera.
+    fn verify_card_file(&mut self, expected: &Photo) -> Result<()> {
+        ensure!(
+            !matches!(expected.handle, 0 | u32::MAX)
+                && expected.format != 0x3001
+                && expected.bytes > 0
+                && !expected.name.is_empty(),
+            "Select a single camera file"
+        );
+        ensure!(
+            self.photo(expected.handle)? == *expected,
+            "Camera file changed. Refresh the card."
+        );
+        Ok(())
+    }
+    pub fn protect_file(&mut self, expected: &Photo, on: bool) -> Result<()> {
+        self.require(0x1012)?;
+        self.verify_card_file(expected)?;
+        if expected.protected == on {
+            return Ok(());
+        }
+        self.transport
+            .operation(0x1012, &[expected.handle, u32::from(on)], None, 0)?;
+        let mut changed = expected.clone();
+        changed.protected = on;
+        ensure!(
+            self.photo(expected.handle)? == changed,
+            "Could not verify file protection. Refresh the card."
+        );
+        Ok(())
+    }
+    /// A lost reply has an unknown outcome. Never retry a deletion.
+    pub fn delete_file(&mut self, expected: &Photo) -> Result<()> {
+        self.require(0x100b)?;
+        self.require(0x1007)?;
+        ensure!(!expected.protected, "Unprotect this file first");
+        self.verify_card_file(expected)?;
+        self.transport
+            .operation(0x100b, &[expected.handle, 0], None, 0)?;
+        ensure!(
+            !self.handles()?.contains(&expected.handle),
+            "Deletion not verified. Refresh the card."
+        );
+        Ok(())
+    }
     pub fn thumbnail(&mut self, id: u32) -> Result<Vec<u8>> {
         self.require(0x100a)?;
         let bytes = self.transport.operation(0x100a, &[id], None, 2 << 20)?;

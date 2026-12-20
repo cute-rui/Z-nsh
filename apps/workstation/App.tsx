@@ -1,6 +1,6 @@
 import { DevelopCanvas, automatic, temperatures } from "./Develop";
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
-import { Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
+import { LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CloudSync, Workstation } from "workstation-render";
 import { cleanup, Image, mount, openUrl, Scroll, signal, Storage, Text, Video, View, type VideoRef } from "nsh";
 import { Input } from "nsh/base";
@@ -74,6 +74,7 @@ function Histogram(props: { data: number[][] }) {
 }
 
 function Studio() {
+  const trash=signal<{path:string,id:string,bytes:number,removed:number}[]>([]);
   const page = signal<Page>({root: "", folders: [], albums: [], files: [], total: 0, offset: 0, cache: 0});
   const selected = signal<string[]>([]);
   const scope = signal("Selection");
@@ -331,7 +332,9 @@ function Studio() {
       if (event.jobs) jobs.set(event.jobs);
       if (event.preferences) preferences(event.preferences);
       if (event.metadata) metadata.set(event.metadata);
+      if (event.trashRoot===page().root && event.localTrash) trash.set(event.localTrash);
       if (event.page) {
+        if (event.page.root!==page().root) trash.set([]);
         if (event.page.root!==page().root) preparation.set({active:false,summary:""});
         page.set(event.page);
         thumbnail.set({});
@@ -686,6 +689,7 @@ function Studio() {
               <Button text="No label" press={() => edit({label: null})} />
               <Button text={edits().protect ? "Unprotect" : "Protect"} active={!!edits().protect} press={() => edit({protect: !edits().protect})} />
             </View>
+            {page().root?<LocalTrash root={page().root} revision={page().revision} paths={selected()} protected={!!edits().protect} items={trash()} send={submit}/>:null}
             {renderable() ? <View style={{gap: 10}}>
               <Button text="Auto contrast and white balance" press={() => apply("auto")} />
               <Choices values={["Light", "Detail", "Geometry", "White balance", "Masks", "Color", "Presets", "Advanced"]} value={section()} choose={s => {mark.set("");section.set(s);if(s==="Color")readMixer();}} />

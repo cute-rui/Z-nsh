@@ -91,6 +91,33 @@ impl Worker {
                 let count = session.scan(|n| check("Indexing", n, 0))?;
                 message = format!("Indexed {count} files");
             }
+            "localTrash" | "restoreLocal" | "trashLocal" => {
+                ensure!(
+                    session.root == request.root,
+                    "Open the original library to manage its trash"
+                );
+                match request.action.as_str() {
+                    "trashLocal" => {
+                        ensure!(
+                            paths.len() == 1 && selected()? == name,
+                            "Confirm one selected file"
+                        );
+                        session.move_to_trash(name)?;
+                        message = "Moved to local trash".into();
+                    }
+                    "restoreLocal" => {
+                        session.restore_local(name)?;
+                        message = "Restored original".into();
+                    }
+                    _ => (),
+                }
+                let event = json!({"trashRoot":session.root,"localTrash":session.local_trash()?});
+                let _ = events.send(event.to_string());
+                if request.action == "localTrash" {
+                    return Ok(());
+                }
+                session.scan(|n| check("Indexing", n, 0))?;
+            }
             "watch" => {
                 if session
                     .watch_folder(&filter.folder, |n| check("Indexing", n, 0))?

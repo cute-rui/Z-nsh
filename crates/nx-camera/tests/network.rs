@@ -18,7 +18,9 @@ fn string(data: &mut Vec<u8>, text: &str) {
 fn capabilities() -> Vec<u8> {
     let mut d = vec![0; 11];
     for list in [
-        &[0x1007u16, 0x1008, 0x100e, 0x1014, 0x1016, 0x101b, 0x9803][..],
+        &[
+            0x1007u16, 0x1008, 0x100b, 0x1012, 0x100e, 0x1014, 0x1016, 0x101b, 0x9803,
+        ][..],
         &[],
         &[0x500f],
         &[],
@@ -113,6 +115,8 @@ fn ptp_ip_binds_events_and_verifies_property_readback_over_two_sockets() -> Resu
 #[derive(Default)]
 struct Card {
     offsets: Vec<u32>,
+    protected: bool,
+    deleted: bool,
 }
 impl Transport for &mut Card {
     fn operation(
@@ -125,8 +129,27 @@ impl Transport for &mut Card {
         Ok(match op {
             0x1002 => vec![],
             0x1001 => capabilities(),
+            0x1007 => {
+                if self.deleted {
+                    vec![0; 4]
+                } else {
+                    vec![1, 0, 0, 0, 13, 0, 0, 0]
+                }
+            }
+            0x1012 => {
+                assert_eq!(params[0], 13);
+                self.protected = params[1] == 1;
+                vec![]
+            }
+            0x100b => {
+                assert_eq!(params, &[13, 0]);
+                assert!(!self.protected && !self.deleted);
+                self.deleted = true;
+                vec![]
+            }
             0x1008 => {
                 let mut d = vec![0; 52];
+                d[6] = u8::from(self.protected);
                 d[8] = 9;
                 string(&mut d, "image.jpg");
                 string(&mut d, "20261215T123456");
@@ -208,5 +231,29 @@ fn download_rules_require_known_matching_properties_and_valid_dates() -> Result<
     assert!(rule.validate().is_err());
     rule.from = "2024-02-29".into();
     rule.validate()?;
+    Ok(())
+}
+
+#[test]
+fn camera_card_mutations_reject_wildcards_reuse_and_protection() -> Result<()> {
+    let mut card = Card::default();
+    let mut camera = Camera::open(&mut card)?;
+    let file = camera.photo(13)?;
+    for id in [0, u32::MAX] {
+        let mut wildcard = file.clone();
+        wildcard.handle = id;
+        assert!(camera.delete_file(&wildcard).is_err());
+        assert!(camera.protect_file(&wildcard, true).is_err());
+    }
+    let mut stale = file.clone();
+    stale.name = "previous.jpg".into();
+    assert!(camera.delete_file(&stale).is_err());
+    camera.protect_file(&file, true)?;
+    assert!(camera.delete_file(&file).is_err());
+    let protected = camera.photo(13)?;
+    assert!(camera.delete_file(&protected).is_err());
+    camera.protect_file(&protected, false)?;
+    camera.delete_file(&file)?;
+    assert!(card.deleted);
     Ok(())
 }

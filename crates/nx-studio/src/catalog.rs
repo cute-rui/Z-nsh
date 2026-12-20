@@ -44,7 +44,7 @@ pub struct Catalog {
     pub(crate) db: Connection,
     cache: PathBuf,
 }
-fn stamp(path: &Path) -> Result<i64> {
+pub(crate) fn stamp(path: &Path) -> Result<i64> {
     Ok(path
         .metadata()?
         .modified()?
@@ -142,7 +142,7 @@ pub(crate) fn metadata(path: &Path) -> Result<Value> {
     Ok(record)
 }
 
-fn subdir(parent: &Path, name: &str) -> Result<PathBuf> {
+pub(crate) fn subdir(parent: &Path, name: &str) -> Result<PathBuf> {
     let path = parent.join(name);
     ensure!(
         !path.is_symlink(),

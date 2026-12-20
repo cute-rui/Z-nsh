@@ -231,3 +231,55 @@ fn phone_location_roundtrips_on_both_sides_of_a_pair_without_rewriting_originals
     assert_eq!(fs::read(raw)?, b"source");
     Ok(())
 }
+
+#[test]
+fn local_trash_preserves_shared_edits_and_never_overwrites_a_new_original() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let original = root.join("port.NEF");
+    fs::write(&original, b"raw photo")?;
+    fs::write(root.join("Port.jpg"), b"jpeg")?;
+    let mut catalog = Catalog::open(root)?;
+    catalog.scan(|_| true)?;
+    let paths = ["Port.jpg".into()];
+    catalog.edit(
+        &paths,
+        &json!({"protect":true,"rating":5,"label":0}),
+        "edit",
+    )?;
+    assert!(catalog.move_to_trash("port.NEF").is_err());
+    assert!(original.exists());
+    catalog.edit(&paths, &json!({"protect":false}), "edit")?;
+    let before = fs::read(root.join("Port.nxs"))?;
+    catalog.move_to_trash("port.NEF")?;
+    assert!(!original.exists());
+    drop(catalog);
+    let mut catalog = Catalog::open(root)?;
+    assert_eq!(catalog.scan(|_| true)?, 1);
+    assert_eq!(
+        catalog.page(&Filter::default())?["files"][0]["edits"]["rating"],
+        5
+    );
+    let items = catalog.local_trash()?;
+    let id = items[0]["id"].as_str().unwrap();
+    assert!(catalog.restore_local("../other").is_err());
+    fs::write(&original, b"new")?;
+    assert!(catalog.restore_local(id).is_err());
+    assert_eq!(fs::read(&original)?, b"new");
+    fs::remove_file(&original)?;
+    let parked = root.join(".znsh/local-trash").join(id).join("original");
+    fs::write(&parked, b"bad photo")?;
+    assert!(catalog.restore_local(id).is_err());
+    assert!(!original.exists());
+    fs::write(&parked, b"raw photo")?;
+    catalog.restore_local(id)?;
+    assert_eq!(fs::read(&original)?, b"raw photo");
+    assert_eq!(catalog.local_trash()?, json!([]));
+    assert_eq!(catalog.scan(|_| true)?, 2);
+    assert_eq!(
+        catalog.page(&Filter::default())?["files"][0]["linked"],
+        true
+    );
+    assert_eq!(fs::read(root.join("Port.nxs"))?, before);
+    Ok(())
+}

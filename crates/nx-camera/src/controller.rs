@@ -113,6 +113,7 @@ struct Worker<P: Platform> {
     cancelling: Arc<AtomicBool>,
     frame: Arc<Mutex<Option<String>>>,
     photos: Vec<Photo>,
+    card_revision: u64,
     settings: BTreeMap<u16, i64>,
 }
 impl<P: Platform> Worker<P> {
@@ -217,6 +218,7 @@ impl<P: Platform> Worker<P> {
                 target.serial.is_empty().then_some(&endpoint)
             ))?)
         );
+        self.photos.clear();
         self.queue = load(&self.dir.join(format!("{id}.queue")))?;
         self.queue.rule.validate()?;
         self.device = id.clone();
@@ -287,7 +289,10 @@ impl<P: Platform> Worker<P> {
                 photos.push(photo);
             }
         }
-        self.send(json!({"files":photos,"total":total,"offset":offset}));
+        self.card_revision += 1;
+        self.send(
+            json!({"files":photos,"total":total,"offset":offset,"cardRevision":self.card_revision}),
+        );
         self.photos = photos.clone();
         for photo in photos {
             if self.stop.load(Ordering::Acquire) {
@@ -651,6 +656,44 @@ impl<P: Platform> Worker<P> {
                 self.status("Camera preset verified");
             }
             "browse" => self.browse(number("offset")?.try_into()?)?,
+            "deleteFile" | "protectFile" => {
+                let expected: Photo = serde_json::from_value(r["photo"].clone())?;
+                ensure!(
+                    id == self.device
+                        && number("revision")? == self.card_revision
+                        && self.photos.contains(&expected),
+                    "Refresh this camera card and choose a single file"
+                );
+                ensure!(
+                    !self.movie_ack
+                        && self.timer.is_none()
+                        && !self
+                            .queue
+                            .pending
+                            .iter()
+                            .chain(self.queue.failed.iter())
+                            .any(|p| p.handle == expected.handle),
+                    "Finish capture and downloads for this file first"
+                );
+                let delete = text("action") == "deleteFile";
+                ensure!(
+                    !delete || r["confirmed"] == true,
+                    "Confirm permanent deletion first"
+                );
+                // Consume the reviewed list before sending a command, including
+                // when a write succeeds but its acknowledgement is lost.
+                self.photos.clear();
+                self.send(json!({"files":[],"cardRevision":0,"total":0}));
+                if delete {
+                    self.link()?.delete_file(&expected)?;
+                    self.candidates.retain(|id| *id != expected.handle);
+                    self.status("Camera file deleted");
+                } else {
+                    self.link()?.protect_file(&expected, !expected.protected)?;
+                    self.status("Camera file protection verified");
+                }
+                self.browse(0)?;
+            }
             "rule" => {
                 self.link()?;
                 let rule: Rule = serde_json::from_value(r["rule"].clone())?;
@@ -958,6 +1001,7 @@ impl Controller {
             stop: stop.clone(),
             cancelling: cancelling.clone(),
             photos: vec![],
+            card_revision: 0,
             settings: BTreeMap::new(),
         };
         std::thread::spawn(move || loop {

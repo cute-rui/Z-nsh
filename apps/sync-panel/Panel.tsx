@@ -564,3 +564,49 @@ export function Updates(props:{bridge:Bridge,model?:string,firmware?:string}) {
     </View>}
   </View>;
 }
+
+// These commands only reach the local catalog, even in a connected library.
+export function LocalTrash(props:{
+  root:string, revision?:number, paths:string[], protected:boolean,
+  items:{path:string,id:string,bytes:number,removed:number}[],
+  send:(action:string,options:Record<string,any>)=>void
+}) {
+  const open=signal(false);
+  const review=signal("");
+  const page=signal(0);
+  const token=()=>JSON.stringify([props.root,props.revision,props.paths]);
+  return <View style={{gap:8}}>
+    <View style={row}>
+      <Action text="Local trash" active={open()} press={()=>{
+        open.set(!open());page.set(0);review.set("");
+        if(open())props.send("localTrash",{root:props.root});
+      }} />
+      {props.paths.length===1&&!props.protected&&review()!==token()?
+        <Action danger text="Move to local trash" press={()=>review.set(token())}/>:null}
+    </View>
+    {review()===token()&&props.paths.length===1&&!props.protected?<View style={{gap:7}}>
+      <Text style={note}>{props.paths[0]}</Text>
+      <Text style={note}>{t("Move this original on this device only. Shared edits and cloud files stay in place. Offline folders may download it again.")}</Text>
+      <View style={row}>
+        <Action danger text="Confirm move" press={()=>{
+          if(review()!==token())return;
+          props.send("trashLocal",{root:props.root,name:props.paths[0]});
+          review.set("");open.set(true);page.set(0);
+        }}/>
+        <Action text="Cancel" press={()=>review.set("")}/>
+      </View>
+    </View>:null}
+    {open()?<View style={{gap:6}}>
+      <Text style={note}>{t("Local trash")+" · "+props.items.length}</Text>
+      {props.items.slice(page(),page()+12).map(item=><View style={{gap:4}}>
+        <Text style={note}>{item.path+" · "+(item.bytes/1048576).toFixed(1)+" MiB"}</Text>
+        <Text style={note}>{new Date(item.removed*1000).toISOString()}</Text>
+        <Action text="Restore" press={()=>{props.send("restoreLocal",{root:props.root,name:item.id});page.set(0);}}/>
+      </View>)}
+      <View style={row}>
+        {page()>0?<Action text="Previous" press={()=>page.set(page()-12)} />:null}
+        {props.items.length>page()+12?<Action text="Next" press={()=>page.set(page()+12)} />:null}
+      </View>
+    </View>:null}
+  </View>;
+}

@@ -1,6 +1,6 @@
 import { PhotoDialog, type PhotoFrame } from "./PhotoDialog";
 import process from "process";
-import { Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
+import { LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CameraLink, CloudSync, Gallery } from "companion-camera";
 import { cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, type ScrollRef, signal, Storage, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -51,6 +51,7 @@ function Companion() {
   let tap = [0,0];
   let acknowledged = 0;
   const state = signal<Data>({status: "Disconnected", cameras: {}, controls: [], files: [], presets: []});
+  const trash=signal<{path:string,id:string,bytes:number,removed:number}[]>([]);
   const page = signal<Data>({files: [], total: 0, offset: 0, albums: []});
   const controls = signal<Data>({port: String(platform.port), interval: "2", count: "1", reserve: "512"});
   const auto = signal<Data>({});
@@ -80,6 +81,13 @@ function Companion() {
     radio("locate",{fixId});
   }
   const handles = signal<number[]>([]);
+  const cardFile=()=>handles().length===1?state().files.find((f:Data)=>f.handle===handles()[0]):null;
+  const fileReview=()=>JSON.stringify([state().id,state().cardRevision,cardFile()]);
+  function cardWrite(remove:boolean) {
+    if (!cardFile() || (remove && (confirm()!==fileReview()||cardFile().protected))) return;
+    doCamera(remove?"deleteFile":"protectFile",{photo:cardFile(),id:state().id,revision:state().cardRevision,confirmed:remove});
+    confirm.set("");handles.set([]);remote.set({});
+  }
   const viewer = signal<PhotoFrame[]>([]);
   const enlarged = signal(false);
   function movePhoto(step:number) {
@@ -140,6 +148,7 @@ function Companion() {
       if (!raw) break;
       const event = JSON.parse(raw);
       if (event.error) {error.set(event.error); progress.set("");}
+      if (event.connected===false || event.files) {confirm.set("");handles.set([]);remote.set({});}
       if (event.rule) {
         rule.set(event.rule);
         if (event.reserve || event.rule.enabled) set("reserve", String(event.reserve));
@@ -210,11 +219,14 @@ function Companion() {
       if (event.jobs) exports.set(event.jobs);
       if (event.message) localMessage.set(event.message);
       if (event.preferences) language.set(event.preferences.language);
+      if (event.trashRoot===page().root && event.localTrash) trash.set(event.localTrash);
       if (event.page) {
+        if (event.page.root!==page().root) trash.set([]);
         page.set(event.page); thumbnails.set({});
         paths.set(paths().filter(s => page().files.some((f: Data) => f.path === s)));
       }
       if (event.viewer) viewer.set(event.viewer);
+      if (event.revision===page().revision && event.cacheBytes!=null) page.set({...page(),cache:event.cacheBytes});
       if (event.thumbnail && event.revision===page().revision) thumbnails.set({...thumbnails(), [event.path]: event.thumbnail});
       if (event.error) error.set(event.error);
     }
@@ -470,7 +482,19 @@ function Companion() {
             }} />
           </View>
           <View style={row}>
-            {state().files.map((f: Data) => <View role="button" onPress={() => handles.set(toggle(handles(), f.handle))} style={{
+            {cardFile()?<View style={{gap:7}}>
+              <Text style={note}>{cardFile().name}</Text>
+              {state().info.operations.includes(0x1012)?<Button text={cardFile().protected?"Unprotect":"Protect"} press={()=>cardWrite(false)}/>:null}
+              {!cardFile().protected&&state().info.operations.includes(0x100b)?
+                confirm()===fileReview()?<View style={{gap:7}}>
+                  <Text style={{color:"#932e12"}}>{t("Permanently delete this file from the camera card? This cannot be undone.")}</Text>
+                  <Button text="Delete permanently" press={()=>cardWrite(true)}/>
+                  <Button text="Cancel" press={()=>confirm.set("")}/>
+                </View>:<Button text="Delete from camera" press={()=>confirm.set(fileReview())}/>:null}
+            </View>:null}
+          </View>
+          <View style={row}>
+            {state().files.map((f: Data) => <View role="button" onPress={() => {confirm.set("");handles.set(toggle(handles(), f.handle));}} style={{
               padding: 7, gap: 5, width: 146, borderRadius: 8, backgroundColor: handles().includes(f.handle) ? "#bde7d9" : "#eef3f0"}}>
               {remote()[f.handle] ? <Image src={remote()[f.handle]} style={{width: 132, height: 105, objectFit: "contain"}} /> : null}
               <Text style={note}>{f.name}</Text>
@@ -520,6 +544,7 @@ function Companion() {
           <View style={card}>
             <Text style={title}>{"Local library  ·  " + page().total}</Text>
             {field("query", "Search names and metadata")}
+            {page().root?<LocalTrash root={page().root} revision={page().revision} paths={paths()} protected={!!original()?.edits.protect} items={trash()} send={local}/>:null}
             <View style={row}>
               <Button text="Search" press={() => local("list")} />
               <Button text="All files" active={!album()} press={() => {album.set(""); set("query", ""); local("list");}} />
@@ -556,6 +581,7 @@ function Companion() {
             <View style={row}>
               <Button text="View / Compare" active press={() => view(false)} />
               <Button text="Deselect" press={() => {paths.set([]); viewer.set([]);}} />
+              <Button text={original()?.edits.protect?"Unprotect":"Protect"} press={()=>local("edit",{patch:{protect:!original()?.edits.protect}})} />
               <Button text="Undo" press={() => local("undo")} />
               <Button text="Redo" press={() => local("redo")} />
             </View>
