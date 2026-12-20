@@ -359,14 +359,25 @@ impl Catalog {
         pattern: &str,
         options: &Output,
     ) -> Result<Vec<i64>> {
+        self.queue_outputs(paths, folder, pattern, options, |_| Ok(()))
+    }
+    pub(crate) fn queue_outputs(
+        &self,
+        paths: &[String],
+        folder: &Path,
+        pattern: &str,
+        options: &Output,
+        compose: impl Fn(&mut Export) -> Result<()>,
+    ) -> Result<Vec<i64>> {
         let mut ids = vec![];
         let tx = self.db.unchecked_transaction()?;
         for (i, path) in paths.iter().enumerate() {
-            let job = self.output_job(path, folder, pattern, i as u64 + 1, options)?;
-            tx.execute(
+            let mut job = self.output_job(path, folder, pattern, i as u64 + 1, options)?;
+            compose(&mut job)?;
+            tx.prepare_cached(
                 "INSERT INTO task(kind,state,progress,request) VALUES('export','queued',0,?)",
-                [serde_json::to_string(&job)?],
-            )?;
+            )?
+            .execute([serde_json::to_string(&job)?])?;
             ids.push(tx.last_insert_rowid());
         }
         tx.commit()?;

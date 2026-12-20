@@ -183,6 +183,9 @@ function Studio() {
   }
   const mode = signal("rgb");
   const proof = signal("Off");
+  const recipes = signal<string[]>([]);
+  const recipe = signal<Fields|null>(null);
+  const allMatches = signal(false);
   const output = signal<Fields>({space: "Source", format: "jpeg", quality: 4, size: "original", keep_icc: true});
   const media = signal("");
   let player!: VideoRef;
@@ -330,6 +333,8 @@ function Studio() {
           summary:event.done+" / "+event.total+"   ·   "+event.elapsed+" s"+(rate?"   ·   "+rate+" / min":"")});
       }
       if (event.jobs) jobs.set(event.jobs);
+      if (event.recipes) {recipes.set(event.recipes);recipe.set(null);}
+      if (event.recipe) recipe.set(event.recipe);
       if (event.preferences) preferences(event.preferences);
       if (event.metadata) metadata.set(event.metadata);
       if (event.trashRoot===page().root && event.localTrash) trash.set(event.localTrash);
@@ -361,7 +366,7 @@ function Studio() {
   cleanup(() => clearInterval(timer));
   function open() {
     if (!root().trim()) { failure.set("Enter an absolute folder path"); return; }
-    watch.set(false); scope.set("Selection"); reviewed.set(null);
+    watch.set(false); scope.set("Selection"); reviewed.set(null); recipes.set([]); recipe.set(null); allMatches.set(false);
     filters.set({...baseFilter}); history.set([""]); position.set(0);
     selected.set([]); stopViewing(); thumbnail.set({});
     submit("open", {root: root().trim()});
@@ -424,6 +429,12 @@ function Studio() {
   }
   function exportImages(action: string) {
     submit(action, {name: lookup("exportName"), target: lookup("destination"), output: {...output(), length: Number(lookup("length"))}});
+  }
+  function batchRecipe(action:string) {
+    submit(action,{name:lookup("recipe").trim(),pattern:lookup("exportName"),target:lookup("destination"),
+      scope:allMatches()?"Matching":"Selection",token:recipe()?.token||"",output:{...output(),length:Number(lookup("length"))}});
+    recipe.set(null);
+    if(action==="runRecipe")right.set("Tasks");
   }
   function move(n: number) {
     scope.set("Selection");
@@ -862,6 +873,30 @@ function Studio() {
             <Text style={small}>{t("Existing files are kept. XMP may include GPS coordinates and author details.")}</Text>
             <Button text="Estimate size" press={() => exportImages("estimate")} />
             <Button text="Export selection" active press={() => { exportImages("export"); right.set("Tasks"); }} />
+            <Text style={title}>{t("Batch recipes")}</Text>
+            <Text style={small}>{t("Save the adjustments of one selected photo with the export settings and filename template. Running a recipe changes only the exported copies.")}</Text>
+            {field("recipe","Recipe name")}
+            <View style={row}>
+              <Button text="Save new recipe" press={()=>batchRecipe("saveRecipe")} />
+              <Button text="List recipes" press={()=>submit("recipes")} />
+              {recipes().map(name=><Button literal text={name} active={lookup("recipe")===name} press={()=>{
+                fields.set({...fields(),recipe:name});recipe.set(null);
+              }}/>)}
+            </View>
+            <Choices values={["Selection","All matching files"]} value={allMatches()?"All matching files":"Selection"}
+              choose={v=>{allMatches.set(v==="All matching files");recipe.set(null);}}/>
+            <Button text="Review batch" press={()=>batchRecipe("reviewRecipe")} />
+            {recipe()&&recipe()!.name===lookup("recipe").trim()&&recipe()!.target===lookup("destination")?<View style={{gap:7}}>
+              <Text style={title}>{recipe()!.name+" · "+recipe()!.files+" · "+recipe()!.output.format}</Text>
+              <Text style={small}>{recipe()!.first+" … "+recipe()!.last}</Text>
+              <Text style={small}>{recipe()!.target+" · "+recipe()!.template}</Text>
+              <Text style={small}>{[recipe()!.style,...recipe()!.adjustments].filter(Boolean).join(", ")}</Text>
+              <Text style={small}>{recipe()!.output.size+" · "+recipe()!.output.length+" · "+recipe()!.output.space+" · Q"+recipe()!.output.quality}</Text>
+              {recipe()!.output.keep_exif||recipe()!.output.keep_xmp?<Text style={{color:"#963c21"}}>
+                {t("Metadata may include GPS and author details.")+" "+(recipe()!.output.keep_exif?"EXIF ":"")+(recipe()!.output.keep_xmp?"XMP":"")}
+              </Text>:null}
+              <Button active text="Run reviewed batch" press={()=>batchRecipe("runRecipe")}/>
+            </View>:null}
           </View> : null}
           {right() === "Show" ? <View style={{gap: 9}}>
             <Text style={title}>{t("Slideshow")}</Text>

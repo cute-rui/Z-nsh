@@ -517,7 +517,11 @@ impl Catalog {
         self.load_albums()
     }
 
-    pub fn page(&self, filter: &Filter) -> Result<Value> {
+    fn with_selection<T>(
+        &self,
+        filter: &Filter,
+        query: impl FnOnce(&str, &str, &[&dyn rusqlite::ToSql]) -> Result<T>,
+    ) -> Result<T> {
         let mut f = filter.clone();
         let mut members = None::<String>;
         if !filter.album.is_empty() {
@@ -578,15 +582,35 @@ impl Catalog {
             f.until,
             members
         ];
+        query(conditions, &format!("{order} {direction},f.path"), args)
+    }
+
+    pub(crate) fn matching_paths(&self, filter: &Filter) -> Result<Vec<String>> {
+        self.with_selection(filter, |conditions, order, args| {
+            let sql = format!("SELECT f.path{conditions} ORDER BY {order} LIMIT 10001");
+            let mut statement = self.db.prepare(&sql)?;
+            let paths = statement
+                .query_map(args, |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            ensure!(
+                paths.len() <= 10000,
+                "Narrow the search to 10,000 files or fewer"
+            );
+            Ok(paths)
+        })
+    }
+
+    pub fn page(&self, filter: &Filter) -> Result<Value> {
+        self.with_selection(filter,|conditions,order,args|{
         let total = self
             .db
             .query_row(&format!("SELECT count(*){conditions}"), args, |r| {
                 r.get::<_, usize>(0)
             })?;
-        let offset = f.offset.min(total.saturating_sub(1) / 48 * 48);
+        let offset = filter.offset.min(total.saturating_sub(1) / 48 * 48);
         let sql=format!("SELECT f.path,f.name,f.size,f.format,f.document,f.exif,f.problem,EXISTS(SELECT 1 FROM relation WHERE kind='raw-jpeg' AND (a_id=f.id OR b_id=f.id)),
             (SELECT members FROM stack WHERE sidecar=f.sidecar),EXISTS(SELECT 1 FROM stack WHERE sidecar=f.sidecar AND cover=f.sidecar)
-            {conditions} ORDER BY {order} {direction},f.path LIMIT 48 OFFSET {offset}");
+            {conditions} ORDER BY {order} LIMIT 48 OFFSET {offset}");
         let mut statement = self.db.prepare(&sql)?;
         let mut cursor = statement.query(args)?;
         let mut files = Vec::new();
@@ -613,6 +637,7 @@ impl Catalog {
         Ok(
             json!({"root":self.root,"raw":crate::develop::available(),"files":files,"total":total,"offset":offset,"folders":folders,"albums":albums,"cache":self.usage()?}),
         )
+        })
     }
 
     pub(crate) fn asset(&self, path: &str) -> Result<(String, Value)> {

@@ -27,6 +27,8 @@ struct Request {
     filter: Filter,
     paths: Vec<String>,
     scope: String,
+    pattern: String,
+    token: String,
     name: String,
     patch: Value,
     output: Output,
@@ -338,11 +340,36 @@ impl Worker {
                 self.exports.cancel(&session.root);
                 return Ok(());
             }
-            "retry" | "skip" | "export" | "resumeExport" => {
+            "recipes" | "saveRecipe" => {
+                if request.action == "saveRecipe" {
+                    ensure!(
+                        paths.len() == 1,
+                        "Select one photo as the adjustment source"
+                    );
+                    session.save_recipe(name, selected()?, request.pattern, request.output)?;
+                    message = "Saved export recipe".into();
+                }
+                let list = session.recipes()?;
+                self.send(json!({"recipes":list,"message":message}));
+                return Ok(());
+            }
+            "reviewRecipe" => {
+                let matching = (request.scope == "Matching").then_some(filter);
+                let batch = session.review_recipe(name, &request.target, paths, matching)?;
+                self.send(json!({"recipe":batch.summary}));
+                return Ok(());
+            }
+            "retry" | "skip" | "export" | "resumeExport" | "runRecipe" => {
                 let ids = match request.action.as_str() {
                     "export" => {
                         ensure!(!paths.is_empty(), "Select files to export");
                         session.create_jobs(paths, &request.target, name, &request.output)?
+                    }
+                    "runRecipe" => {
+                        let matching = (request.scope == "Matching").then_some(filter);
+                        let batch =
+                            session.review_recipe(name, &request.target, paths, matching)?;
+                        session.queue_recipe(batch, &request.target, &request.token)?
                     }
                     "resumeExport" => vec![request.id],
                     "retry" => {
