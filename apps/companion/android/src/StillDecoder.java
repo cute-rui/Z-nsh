@@ -16,9 +16,17 @@ final class StillDecoder {
         long budget=edge>0 ? Math.min(12000000L, Runtime.getRuntime().maxMemory()/12)
                 : Math.min(32000000L, Runtime.getRuntime().maxMemory()/8);
         if (edge>0) {
-            double scale=Math.min(1.0,Math.min((double)edge/Math.max(w,h),Math.sqrt((double)budget/(w*(double)h))));
-            w=Math.max(1,(int)Math.floor(w*scale));
-            h=Math.max(1,(int)Math.floor(h*scale));
+            int longest=Math.max(w,h);
+            int target=Math.min(edge,longest);
+            // Keep the requested long edge exact. A floating-point floor
+            // could turn an exact 3072-pixel target into 3071 pixels.
+            w=Math.max(1,(int)Math.round((double)w*target/longest));
+            h=Math.max(1,(int)Math.round((double)h*target/longest));
+            if ((long)w*h>budget) {
+                double shrink=Math.sqrt((double)budget/(w*(double)h));
+                w=Math.max(1,(int)Math.floor(w*shrink));
+                h=Math.max(1,(int)Math.floor(h*shrink));
+            }
         }
         if ((long)w*h>budget) throw new IllegalArgumentException();
         return new int[]{w,h};

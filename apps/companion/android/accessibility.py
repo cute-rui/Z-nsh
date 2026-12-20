@@ -191,6 +191,16 @@ try:
         assert 0 <= left < right <= width and 0 <= top < bottom <= height, name
     with open("android-large-dark.png","wb") as screen:
         subprocess.run(["adb","exec-out","screencap","-p"],stdout=screen,check=True)
+    # A 320 dp device used to clip the last word with large text.
+    heading=button("Camera companion")
+    status=button("Disconnected")
+    density=int(re.findall(r"density: (\d+)",subprocess.check_output(
+        ["adb","shell","wm","density"],text=True))[-1])
+    assert 0<=heading[0]<heading[2]<=width,heading
+    assert heading[1]<heading[3]<=status[1]<status[3]<=button("Cameras")[1],(heading,status)
+    if width*160<=320*density:
+        assert (heading[3]-heading[1])*160>=58*density,("Large heading needs two lines",heading)
+    print("Large text heading and status bounds",heading,status)
     tap("Privacy")
     wait_for("Data and privacy · v1")
     tap("Back")

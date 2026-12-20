@@ -541,9 +541,9 @@ function Companion() {
   }
   function header(){
     return <View style={{gap:9}}>
-    <View style={{...row, justifyContent: "space-between"}}>
-      <Text style={title()}>{state().info?.model || t("Camera companion")}</Text>
-      <Text style={note()}>{progress() || t(state().status)}</Text>
+    <View style={fontScale()>1.25?{width:"100%",gap:5}:{...row,justifyContent:"space-between"}}>
+      <Text style={{...title(),maxWidth:"100%"}}>{state().info?.model || t("Camera companion")}</Text>
+      <Text style={{...note(),maxWidth:"100%"}}>{progress() || t(state().status)}</Text>
     </View>
     <View style={row}>
       {["Cameras", "Nearby", "Remote", "Card", "Library", "Cloud", "Tasks", "Settings"].map(s =>

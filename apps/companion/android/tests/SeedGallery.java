@@ -229,7 +229,9 @@ public final class SeedGallery extends Instrumentation {
                     bounds.inJustDecodeBounds=true;
                     android.graphics.BitmapFactory.decodeFile(preview.getPath(),bounds);
                     int w=bounds.outWidth;
-                    if(w<=0 || w>edge || bounds.outHeight!=w)throw new IOException("Unexpected sampled size");
+                    long budget=Math.min(12000000L,Runtime.getRuntime().maxMemory()/12);
+                    if(w<=0 || w>edge || bounds.outHeight!=w || ((long)edge*edge<=budget && w!=edge))
+                        throw new IOException("Unexpected sampled size");
                     result.putInt("edge"+edge,w);
                 }finally{if(!preview.delete())throw new IOException("Cannot retire preview");}
             }
