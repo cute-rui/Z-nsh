@@ -141,7 +141,7 @@ public:
     }
 };
 }
-extern "C" __declspec(dllexport) HRESULT __stdcall DllGetClassObject(
+STDAPI DllGetClassObject(
     REFCLSID clsid, REFIID id, void** result) {
     if (clsid != providerId) return CLASS_E_CLASSNOTAVAILABLE;
     auto* factory = new(std::nothrow) Factory;
@@ -150,7 +150,7 @@ extern "C" __declspec(dllexport) HRESULT __stdcall DllGetClassObject(
     factory->Release();
     return status;
 }
-extern "C" __declspec(dllexport) HRESULT __stdcall DllCanUnloadNow() {
+STDAPI DllCanUnloadNow() {
     return references == 0 ? S_OK : S_FALSE;
 }
 #else
