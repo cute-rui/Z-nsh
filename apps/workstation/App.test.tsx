@@ -90,6 +90,7 @@ test("inspect and clear a private diagnostic snapshot without connecting", async
 test("delivery targets are opt-in and distinguish resumable from single-object upload", async () => {
   const app=await open("./App.tsx",{height:1080,width:1240,platform:"linux"});
   await app.press("text:Tasks");
+  expect(app.texts()).toContain("Library tasks");
   expect(app.texts()).toContain("Upload originals");
   await app.press("text:Upload originals");
   expect(app.texts()).toContain("Presigned PUT");

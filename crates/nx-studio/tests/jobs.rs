@@ -261,6 +261,16 @@ fn library_commands_and_exports_use_independent_connections() -> Result<()> {
         image::image_dimensions(out.path().join("test.tif"))?,
         (160, 80)
     );
+    loop {
+        let jobs: Value = serde_json::from_str(&worker.command("libraryTasks"))?;
+        if jobs[0]["state"] == "done" {
+            assert_eq!(jobs[0]["name"], "Rotate");
+            assert_eq!(jobs[0]["done"], 1);
+            break;
+        }
+        ensure!(Instant::now() < deadline, "Missing task status");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     Ok(())
 }
 

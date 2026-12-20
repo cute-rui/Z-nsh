@@ -18,6 +18,8 @@ Matching content is skipped. A different file at the same path receives a suffix
 
 **Edit → Curves** offers up to 16 movable points on each of the composite, red, green and blue curves. Use the input and output controls for single-step changes. Save the result under **Presets**. **Info** groups EXIF by camera, optics, exposure, rendering and location. Choose visible fields, arrange them and save the settings for this library.
 
+**Tasks → Library tasks** shows the waiting and active catalog operations, plus the twelve most recent results for this session. Remove an operation before it starts. Catalog mutations run in order, alongside the independent export, preview and upload workers. Changes already in the sidecar journal and export jobs survive restart. Requests still waiting in the in-memory queue do not. Elapsed time and rates count processed items, including unchanged selections.
+
 **Export → Batch recipes** saves adjustments and style from one photo with the filename template and output options. Choose selected photos or all matching files across pages, up to 10,000 at a time. Review the count, destination, metadata and first and last filenames before starting. The recipe replaces the adjustment and style settings on the exported copies. Each photo keeps its own orientation, crop and metadata. Recipes sync as presets. The destination directory stays on this device.
 
 **Print** previews the first page and saves a PDF for the system print dialog. **Show** presents photos on the current page. **Video** uses system playback support. Frame and clip export require a trusted, locally installed FFmpeg executable. A stream copy may start at an earlier keyframe.

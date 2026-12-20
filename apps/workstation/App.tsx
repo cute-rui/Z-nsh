@@ -166,6 +166,25 @@ function Studio() {
   const thumbnail = signal<Record<string, string>>({});
   const batch=signal<{root:string,active:boolean,summary:string}>({root:'',active:false,summary:''});
   const jobs = signal<Job[]>([]);
+  const libraryJobs=signal<Fields[]>([]);
+  let lastJobs="",nextJobs=0;
+  function readJobs(){
+    nextJobs=Date.now()+350;
+    const raw=backend.command("libraryTasks");
+    if(!raw||raw===lastJobs)return;
+    lastJobs=raw;
+    libraryJobs.set(JSON.parse(raw));
+  }
+  function changeJobs(command:string){
+    const issue=backend.command(command);
+    if(issue)failure.set(t(issue));
+    readJobs();
+  }
+  function taskStats(job:Fields){
+    const n=job.total?job.done+" / "+job.total:String(job.done);
+    const rate=job.ms>=1000&&job.done?" · "+(job.done*1000/job.ms).toFixed(1)+" "+t("items/s"):"";
+    return t(job.state)+" · "+n+(job.ms?" · "+(job.ms/1000).toFixed(1)+" s":"")+rate;
+  }
   const volumes = signal<string[]|null>(null);
   const collision = signal("Rename");
   const postImport = signal("Stay here");
@@ -479,6 +498,7 @@ function Studio() {
   cleanup(camera.release);
   function poll() {
     camera.poll();
+    if(right()==="Tasks"&&Date.now()>=nextJobs)readJobs();
     for (let i = 0; i < 8; i++) {
       const raw = backend.command("poll");
       if (!raw) break;
@@ -1455,6 +1475,15 @@ function Studio() {
             }} /> : null}
           </View> : null}
           {right() === "Tasks" ? <View style={{gap: 10}}>
+            <Text style={title()}>{t("Library tasks")}</Text>
+            {libraryJobs().length?<View style={{gap:6}}>
+              {libraryJobs().map(job=><View style={{padding:8,backgroundColor:palette().background,gap:4}}>
+                <Text style={title()}>{"#"+job.id+" · "+t(job.name)}</Text>
+                <Text style={{...small(),color:job.state==="failed"?palette().danger:palette().muted}}>{taskStats(job)}</Text>
+                {job.state==="queued"?<Button literal text={t("Remove from queue")+" · #"+job.id} press={()=>changeJobs("removeQueued:"+job.id)}/>:null}
+              </View>)}
+              <Button text="Clear finished tasks" press={()=>changeJobs("clearLibraryTasks")}/>
+            </View>:<Text style={small()}>{t("No library tasks")}</Text>}
           {incoming().length?<View style={{gap:7}}>
             <Button text="Review upload" active={uploadOffset()>=0} press={()=>uploadOffset.set(uploadOffset()>=0?-1:0)}/>
             {uploadOffset()>=0?<View style={row}>

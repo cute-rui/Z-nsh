@@ -742,11 +742,27 @@ impl Catalog {
 
     /// Each sidecar is staged once, even if both members of a RAW pair are selected.
     pub fn edit(&self, paths: &[String], patch: &Value, action: &str) -> Result<usize> {
-        self.apply_changes(paths, patch, action, action == "edit" && self.deferred()?)
+        self.edit_reporting(paths, patch, action, |_, _| true)
+    }
+
+    pub(crate) fn edit_reporting(
+        &self,
+        paths: &[String],
+        patch: &Value,
+        action: &str,
+        progress: impl Fn(usize, usize) -> bool,
+    ) -> Result<usize> {
+        self.apply_changes(
+            paths,
+            patch,
+            action,
+            action == "edit" && self.deferred()?,
+            progress,
+        )
     }
 
     pub(crate) fn edit_immediate(&self, paths: &[String], patch: &Value) -> Result<usize> {
-        self.apply_changes(paths, patch, "edit", false)
+        self.apply_changes(paths, patch, "edit", false, |_, _| true)
     }
 
     fn apply_changes(
@@ -755,13 +771,15 @@ impl Catalog {
         patch: &Value,
         action: &str,
         batch: bool,
+        progress: impl Fn(usize, usize) -> bool,
     ) -> Result<usize> {
         ensure!(!paths.is_empty(), "Select a file");
         if !batch {
             self.recover()?;
         }
         let mut changes = BTreeMap::new();
-        for path in paths {
+        for (i, path) in paths.iter().enumerate() {
+            ensure!(progress(i, paths.len()), "Cancelled");
             let (side, before) = self.asset(path)?;
             if changes.contains_key(&side) {
                 continue;
@@ -819,6 +837,8 @@ impl Catalog {
             nx_core::sidecar_bytes(&after)?;
             changes.insert(side, (before.to_string(), after.to_string(), history_id));
         }
+        // Do not interrupt the journal between commit and recovery.
+        ensure!(progress(paths.len(), paths.len()), "Cancelled");
         let tx = self.db.unchecked_transaction()?;
         for (side, (before, after, id)) in &changes {
             if batch {

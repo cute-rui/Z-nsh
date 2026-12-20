@@ -19,9 +19,15 @@ use std::{
     },
 };
 
+#[path = "activity.rs"]
+mod activity;
+use activity::Activity;
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Request {
+    #[serde(skip)]
+    task: u64,
     action: String,
     root: PathBuf,
     filter: Filter,
@@ -44,6 +50,7 @@ struct Request {
     original: bool,
 }
 struct Worker {
+    activity: Activity,
     previews: crate::previews::Previews,
     exports: crate::background::Exports,
     session: Option<Catalog>,
@@ -102,12 +109,15 @@ impl Worker {
             self.reviewed_tool = Value::Null;
             self.session = Some(catalog);
         }
+        let activity = self.activity.clone();
+        let task = request.task;
         let cancel = self.cancel.clone();
         let events = self.events.clone();
         let check = |message: &str, done: usize, total: usize| {
             if cancel.load(Ordering::Acquire) {
                 return false;
             }
+            activity.progress(task, done, total);
             let _ =
                 events.try_send(json!({"progress":message,"done":done,"total":total}).to_string());
             true
@@ -357,7 +367,15 @@ impl Worker {
             }
             "acknowledgeRecovery" => session.acknowledge_recovery(name)?,
             "edit" | "reset" | "paste" | "undo" | "redo" => {
-                let n = session.edit(&targets()?, &request.patch, &request.action)?;
+                let n = session.edit_reporting(
+                    &targets()?,
+                    &request.patch,
+                    &request.action,
+                    |done, total| {
+                        activity.progress(task, done, total);
+                        !cancel.load(Ordering::Acquire)
+                    },
+                )?;
                 if request.action == "edit" && session.deferred()? {
                     self.due =
                         Some(std::time::Instant::now() + std::time::Duration::from_millis(900));
@@ -492,7 +510,16 @@ impl Worker {
                 return Ok(());
             }
             "table" => {
-                let n = session.export_table(paths, &request.target, name)?;
+                let n = session.export_table_reporting(
+                    paths,
+                    &request.target,
+                    name,
+                    |done, total| {
+                        activity.progress(task, done, total);
+                        !cancel.load(Ordering::Acquire)
+                    },
+                )?;
+                activity.progress(task, n, n);
                 self.send(json!({"message":format!("Exported {n} rows")}));
                 return Ok(());
             }
@@ -808,6 +835,7 @@ impl Worker {
 
 /// Bounded queues provide backpressure when a large catalog is open in a hidden tab.
 pub struct Studio {
+    activity: Activity,
     requests: mpsc::SyncSender<Request>,
     events: mpsc::Receiver<String>,
     cancel: Arc<AtomicBool>,
@@ -819,7 +847,9 @@ impl Studio {
         let cancel = Arc::new(AtomicBool::new(false));
         let previews = crate::previews::Previews::start(tx.clone());
         let exports = crate::background::Exports::start(tx.clone());
+        let activity = Activity::default();
         let mut worker = Worker {
+            activity: activity.clone(),
             exports,
             session: None,
             due: None,
@@ -850,23 +880,47 @@ impl Studio {
             } else {
                 break;
             };
+            let task = request.task;
+            if !worker.activity.start(task) {
+                worker.send(json!({"idle":true}));
+                continue;
+            }
             worker.cancel.store(false, Ordering::Release);
             let op = Operation::start(Area::Library, &request.action);
             let result = worker.execute(request);
             op.finish(result.is_ok());
+            worker
+                .activity
+                .finish(task, result.is_ok(), worker.cancel.load(Ordering::Acquire));
             if let Err(error) = result {
                 worker.send(json!({"error":error.to_string()}));
             }
             worker.send(json!({"idle":true}));
         });
         Self {
+            activity,
             requests,
             events,
             cancel,
         }
     }
     pub fn command(&self, text: &str) -> String {
+        if let Some(id) = text
+            .strip_prefix("removeQueued:")
+            .and_then(|n| n.parse::<u64>().ok())
+        {
+            return if self.activity.remove(id) {
+                String::new()
+            } else {
+                "This task has already started".into()
+            };
+        }
         match text {
+            "libraryTasks" => return self.activity.snapshot(),
+            "clearLibraryTasks" => {
+                self.activity.clear();
+                return String::new();
+            }
             "launch" => {
                 let mut args = std::env::args_os().skip(1);
                 if args.next().as_deref() != Some(std::ffi::OsStr::new("--znsh-open")) {
@@ -888,10 +942,18 @@ impl Studio {
             }
             _ => (),
         }
-        let Ok(request) = serde_json::from_str::<Request>(text) else {
+        let Ok(mut request) = serde_json::from_str::<Request>(text) else {
             return "Invalid command or numeric value".into();
         };
+        let task = self.activity.add(
+            &request.action,
+            &request.placement,
+            &request.patch,
+            request.paths.len(),
+        );
+        request.task = task;
         if self.requests.try_send(request).is_err() {
+            self.activity.remove(task);
             return "Task queue is busy".into();
         }
         String::new()

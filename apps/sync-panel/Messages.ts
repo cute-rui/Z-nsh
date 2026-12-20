@@ -4,6 +4,17 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Library tasks":["图库任务", "ライブラリのタスク"],
+  "No library tasks":["暂无图库任务", "ライブラリのタスクはありません"],
+  "Clear finished tasks":["清除已结束的任务", "終了したタスクを消去"],
+  "Remove from queue":["从队列移除", "キューから削除"],
+  "This task has already started":["该任务已开始", "このタスクは開始済みです"],
+  "items/s":["项/秒", "件/秒"],
+  "Update metadata":["更新元数据", "メタデータを更新"],
+  "Save adjustments":["保存调整", "調整を保存"],
+  "Reset adjustments":["重置调整", "調整をリセット"],
+  "Estimate export":["估算导出大小", "書き出しサイズを推定"],
+  "Rotate":["旋转", "回転"],
   "Cloud":["云端", "クラウド"],
   "Cloud library":["云端图库", "クラウドライブラリ"],
   "Open Cloud sync to connect a library or check the latest sync.":["请打开“云同步”连接图库或查看最近的同步结果。", "「クラウド同期」でライブラリを接続するか、最新の同期結果を確認してください。"],

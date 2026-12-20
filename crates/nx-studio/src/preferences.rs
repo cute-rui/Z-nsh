@@ -234,6 +234,15 @@ impl Catalog {
         Ok(value["fields"].clone())
     }
     pub fn export_table(&self, paths: &[String], dest: &Path, columns: &str) -> Result<usize> {
+        self.export_table_reporting(paths, dest, columns, |_, _| true)
+    }
+    pub(crate) fn export_table_reporting(
+        &self,
+        paths: &[String],
+        dest: &Path,
+        columns: &str,
+        progress: impl Fn(usize, usize) -> bool,
+    ) -> Result<usize> {
         let mut fields = vec![];
         for key in columns.split(',').map(str::trim) {
             ensure!(
@@ -293,9 +302,13 @@ impl Catalog {
                 text.push_str(&values.join(delimiter));
                 text.push_str("\r\n");
                 count += 1;
+                if count % 32 == 0 {
+                    ensure!(progress(count, paths.len()), "Cancelled");
+                }
                 ensure!(text.len() <= 64 << 20, "Select a smaller set of files");
             }
         }
+        ensure!(progress(count, count), "Cancelled");
         new_file(dest, text.as_bytes())?;
         Ok(count)
     }
