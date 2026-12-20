@@ -1,5 +1,5 @@
 import { timecode, scrub } from "./VideoTime";
-import { parsePack } from "sync-panel";
+import { mergePack, parsePack } from "sync-panel";
 import { fitsGpu,cellLayout,limitShift,shiftForScale } from "sync-panel";
 import { dimensions,stroke } from "./Develop";
 import { reveal, gain } from "./Show";
@@ -187,6 +187,18 @@ test("packs localize navigation without changing credentials or confirmation pro
   const candidate={version:1,name:"Indigo",accent:"Indigo",translations:{"中文":{Info:"信息"}}};
   const parsed=parsePack(JSON.stringify(candidate));
   expect(parsed.translations?.["中文"].Info).toBe("信息");
+  const patch=parsePack(JSON.stringify({version:1,name:"Terms",translations:{
+    "中文":{Aperture:"光圈值"},"日本語":{Info:"情報"}
+  }}));
+  const combined=mergePack(parsed,patch);
+  expect(combined.accent).toBe("Indigo");
+  expect(combined.translations?.["中文"].Info).toBe("信息");
+  expect(combined.translations?.["中文"].Aperture).toBe("光圈值");
+  expect(combined.translations?.["日本語"].Info).toBe("情報");
+  expect(parsed.translations?.["中文"].Aperture).toBe(undefined);
+  const override=mergePack(combined,parsePack(JSON.stringify({...candidate,translations:{"中文":{Info:"详情"}}})));
+  expect(override.translations?.["中文"].Info).toBe("详情");
+  expect(override.translations?.["中文"].Aperture).toBe("光圈值");
   for(const patch of [{icons:{Import:"https://example.org/asset.png"}},{translations:{English:{Delete:"Print"}}},
     {name:"\u202ehidden"},{accent:"custom"},{executable:"anything"}]){
     let failed=false;

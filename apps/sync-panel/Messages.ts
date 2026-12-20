@@ -4,6 +4,14 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Different sensor values can become the same sRGB color. A fitted profile cannot recover lost detail or guarantee a pixel match. See the release notes for measured camera errors and separate synthetic results.":["不同的传感器数值可能编码成相同的 sRGB 颜色。拟合档案无法恢复丢失的细节，也无法保证逐像素一致。发布说明会分别列出相机实测误差和合成测试结果。", "異なるセンサー値が同じ sRGB 色になることがあります。作成したプロファイルでは失われた細部を復元できず、画素単位の一致も保証できません。実機の測定誤差と合成テストの結果はリリースノートに分けて掲載します。"],
+  "Profile targets at 65³ are neutral error ≤ 5 LSB, dominant RMSE ≤ 1.5%, median error ≤ 1% and PSNR ≥ 37 dB.":["65³ 档案目标为中性轴误差 ≤ 5 LSB、主导区 RMSE ≤ 1.5%、中位误差 ≤ 1%、PSNR ≥ 37 dB。", "65³ プロファイルの目標値は無彩色の誤差 ≤ 5 LSB、主要領域の RMSE ≤ 1.5%、誤差の中央値 ≤ 1%、PSNR ≥ 37 dB です。"],
+  "Merge changes":["合并更改", "変更を統合"],
+  "Replace pack":["替换资源包", "パックを置き換え"],
+  "Merge keeps existing translations, icons and colors unless this file replaces them.":["合并时，只替换新文件中列出的译文、图标和配色。", "統合すると、このファイルに含まれる翻訳、アイコン、配色だけが置き換わります。"],
+  "Combined pack exceeds 512 KiB. Replace the current pack or choose a smaller update.":["合并后超出 512 KiB。请替换当前资源包或选择更小的更新。", "統合後のサイズが 512 KiB を超えます。現在のパックを置き換えるか、より小さな更新を選んでください。"],
+  "Profile grid for previews and exports":["预览和导出的色彩档案网格", "プレビューと書き出しのプロファイル格子"],
+  "The compact grid uses less memory and can change colors. Use 65³ for calibrated work.":["较小的网格可降低内存占用，颜色可能有变化。标定工作请使用 65³。", "小さな格子ではメモリ使用量が減り、色が変わる場合があります。校正には 65³ を使用してください。"],
   "Save version":["保存版本", "バージョンを保存"],
   "Replace saved version":["替换已存版本", "保存済みバージョンを置き換え"],
   "Restore version":["恢复已存版本", "保存済みバージョンに戻す"],

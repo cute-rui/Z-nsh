@@ -1,5 +1,5 @@
 import { Image, Picker, signal, Text, View } from "nsh";
-import { changeResources, modes, parsePack, resources, themeMode, type Pack } from "./Resources";
+import { changeResources, modes, parsePack, mergePack, resources, themeMode, type Pack } from "./Resources";
 import { palette, focusRing } from "./Appearance";
 import { t } from "./Messages";
 
@@ -27,6 +27,12 @@ export function ThemePanel(){
     draft.set(null);error.set("");
     changeResources(mode,pack).catch(()=>error.set("Could not save display settings"));
   }
+  function update(){
+    const active=resources(), next=draft();
+    if(!active||!next)return;
+    try { save(themeMode(),mergePack(active,next)); }
+    catch { error.set("Combined pack exceeds 512 KiB. Replace the current pack or choose a smaller update."); }
+  }
   const row={flexDirection:"row" as const,gap:6,flexWrap:"wrap" as const};
   return <View style={{gap:7}}>
     <View style={row}>{modes.map(m=><Choose text={m} active={themeMode()===m} press={()=>save(m,resources())}/>)}</View>
@@ -43,8 +49,10 @@ export function ThemePanel(){
       </View>)}
       <View style={row}>{Object.entries(draft()!.icons||{}).map(([label,png])=>
         <Image accessibilityLabel={label} style={{width:24,height:24}} src={"data:image/png;base64,"+png}/>)}</View>
+      {resources()?<Text style={{color:palette().muted}}>{t("Merge keeps existing translations, icons and colors unless this file replaces them.")}</Text>:null}
       <View style={row}>
-        <Choose text="Apply pack" active press={()=>save(themeMode(),draft())}/>
+        {resources()?<Choose text="Merge changes" active press={update}/>:null}
+        <Choose text={resources()?"Replace pack":"Apply pack"} active={!resources()} press={()=>save(themeMode(),draft())}/>
         <Choose text="Cancel" press={()=>draft.set(null)}/>
       </View>
     </View>:null}

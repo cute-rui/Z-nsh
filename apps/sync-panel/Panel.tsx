@@ -1,6 +1,6 @@
 export { exifGroups, exifCaption, exifField, degrees } from "./Exif";
 export { ThemePanel } from "./ThemePanel";
-export { icon, parsePack } from "./Resources";
+export { icon, parsePack, mergePack } from "./Resources";
 import { palette, focusRing, byteSize, dateTime, restoreContrast } from "./Appearance";
 export { palette, focusRing, highContrast, toggleContrast, byteSize, distance } from "./Appearance";
 export { Comparison, fitsGpu, cellLayout, limitShift, shiftForScale } from "./Compare";
