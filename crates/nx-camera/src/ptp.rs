@@ -345,3 +345,18 @@ impl<T: Transport> Camera<T> {
         Ok(after)
     }
 }
+
+impl Transport for Box<dyn Transport + Send> {
+    fn operation(
+        &mut self,
+        op: u16,
+        params: &[u32],
+        outgoing: Option<&[u8]>,
+        max: usize,
+    ) -> Result<Vec<u8>> {
+        (**self).operation(op, params, outgoing, max)
+    }
+    fn poll(&mut self) -> Result<Vec<Event>> {
+        (**self).poll()
+    }
+}

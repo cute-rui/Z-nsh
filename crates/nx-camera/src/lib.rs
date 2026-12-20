@@ -24,6 +24,7 @@ pub use session::{LinkMode, PtpSession, SessionConfig, RECONNECT_LIMIT};
 pub mod ptp;
 pub mod live;
 pub mod ptpip;
+pub mod usb;
 
 pub mod transfer;
 pub mod rules;

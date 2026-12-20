@@ -18,5 +18,6 @@ serde_json = "1"
 anyhow = "1"
 
 [target.'cfg(target_os="android")'.dependencies]
+base64 = "0.22"
 ndk-context = "0.1"
 jni = "0.21"

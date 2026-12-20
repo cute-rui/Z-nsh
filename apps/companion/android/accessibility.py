@@ -48,7 +48,9 @@ def wait_for(name):
 # Exercise the JNI bridge from the packaged application without granting
 # Bluetooth, location, notification or media access.
 tap("Nearby")
-wait_for("Use the current Wi-Fi network")
+wait_for("Refresh USB")
+tap("Refresh USB")
+wait_for("No USB camera found")
 tap("Settings")
 wait_for("Language")
 tap("中文")

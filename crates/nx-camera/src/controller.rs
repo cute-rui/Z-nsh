@@ -24,6 +24,9 @@ use std::{
 };
 
 pub trait Platform: SocketFactory + Send + 'static {
+    fn usb(&self, _device: u32) -> Result<Box<dyn crate::ptp::Transport + Send>> {
+        bail!("USB camera control requires the Android USB host")
+    }
     fn wifi(&self) -> bool {
         false
     }
@@ -53,7 +56,9 @@ fn load<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T> {
 }
 #[derive(Serialize, Deserialize, Clone)]
 struct Target {
-    address: SocketAddr,
+    address: Option<SocketAddr>,
+    #[serde(default)]
+    usb_device: Option<u32>,
     alias: String,
     model: String,
     serial: String,
@@ -87,7 +92,7 @@ struct Worker<P: Platform> {
     registry: Registry,
     device: String,
     target: Option<Target>,
-    link: Option<Camera<PtpIp>>,
+    link: Option<Camera<Box<dyn crate::ptp::Transport + Send>>>,
     queue: Queue,
     timer: Option<Timer>,
     live: bool,
@@ -171,15 +176,25 @@ impl<P: Platform> Worker<P> {
         if let Some(mut link) = self.link.take() {
             let _ = link.close();
         }
-        self.send(json!({"connected":false,"status":"Disconnected"}));
+        self.send(json!({"connected":false,"usb":false,"status":"Disconnected"}));
     }
     fn connect(&mut self, mut target: Target) -> Result<()> {
         let began = Instant::now();
-        let link = Camera::open(PtpIp::connect(
-            &self.platform,
-            target.address,
-            self.registry.guid.context("Choose a library")?,
-        )?)?;
+        let transport: Box<dyn crate::ptp::Transport + Send> =
+            match (target.address, target.usb_device) {
+                (Some(addr), None) => Box::new(PtpIp::connect(
+                    &self.platform,
+                    addr,
+                    self.registry.guid.context("Choose a library")?,
+                )?),
+                (None, Some(device)) => self.platform.usb(device)?,
+                _ => bail!("Select one camera transport"),
+            };
+        let link = Camera::open(transport)?;
+        let endpoint = target
+            .address
+            .map(|addr| addr.to_string())
+            .unwrap_or_else(|| format!("USB {}", target.usb_device.unwrap()));
         ensure!(
             target.model.is_empty()
                 || (target.model == link.info.model && target.serial == link.info.serial),
@@ -197,16 +212,24 @@ impl<P: Platform> Worker<P> {
                 &link.info.make,
                 &target.model,
                 &target.serial,
-                target.serial.is_empty().then_some(target.address)
+                target.serial.is_empty().then_some(&endpoint)
             ))?)
         );
         self.queue = load(&self.dir.join(format!("{id}.queue")))?;
         self.queue.rule.validate()?;
         self.device = id.clone();
-        self.registry.cameras.insert(id.clone(), target.clone());
+        if target.address.is_some()
+            || !self
+                .registry
+                .cameras
+                .get(&id)
+                .is_some_and(|p| p.address.is_some())
+        {
+            self.registry.cameras.insert(id.clone(), target.clone());
+        }
         self.registry()?;
         self.queue()?;
-        self.send(json!({"connected":true,"id":id,"liveControls":link.info.live_controls(),"info":link.info,"status":"Connected","address":target.address,"connect_ms":began.elapsed().as_millis()}));
+        self.send(json!({"connected":true,"id":id,"liveControls":link.info.live_controls(),"info":link.info,"status":"Connected","address":endpoint,"usb":target.usb_device.is_some(),"connect_ms":began.elapsed().as_millis()}));
         self.retry = 0;
         self.target = Some(target);
         self.link = Some(link);
@@ -217,7 +240,7 @@ impl<P: Platform> Worker<P> {
         }
         self.start_rules()
     }
-    fn link(&mut self) -> Result<&mut Camera<PtpIp>> {
+    fn link(&mut self) -> Result<&mut Camera<Box<dyn crate::ptp::Transport + Send>>> {
         self.link.as_mut().context("Connect a camera first")
     }
     fn settings(&mut self) -> Result<()> {
@@ -297,7 +320,8 @@ impl<P: Platform> Worker<P> {
             return Ok(());
         };
         let rule = self.queue.rule.clone();
-        let wifi = self.platform.wifi();
+        let wifi =
+            self.target.as_ref().is_some_and(|t| t.address.is_some()) && self.platform.wifi();
         if !rule.enabled || (rule.wifi_only && !wifi) {
             self.busy_until = Instant::now() + Duration::from_secs(2);
             self.status("Waiting for Wi-Fi");
@@ -403,6 +427,8 @@ impl<P: Platform> Worker<P> {
                 let response = self.platform.radio(r)?;
                 if text("operation") == "updates" {
                     self.send(json!({"updates":response}));
+                } else if matches!(text("operation"), "usbList" | "usbAccess") {
+                    self.send(json!({"usbList":response}));
                 } else {
                     self.send(json!({"radio":response}));
                 }
@@ -417,9 +443,18 @@ impl<P: Platform> Worker<P> {
         }
         match text("action") {
             "connect" => {
-                let t = if id.is_empty() {
+                let t = if r.get("usb").is_some() {
                     Target {
-                        address: SocketAddr::new(
+                        address: None,
+                        usb_device: Some(number("usb")?.try_into()?),
+                        model: String::new(),
+                        serial: String::new(),
+                        alias: text("name").to_owned(),
+                    }
+                } else if id.is_empty() {
+                    Target {
+                        usb_device: None,
+                        address: Some(SocketAddr::new(
                             text("host")
                                 .parse()
                                 .context("Enter the camera IP address")?,
@@ -428,7 +463,7 @@ impl<P: Platform> Worker<P> {
                                 .transpose()?
                                 .unwrap_or(nx_contract::DEFAULT_PTP_PORT.into())
                                 .try_into()?,
-                        ),
+                        )),
                         alias: text("name").to_owned(),
                         model: String::new(),
                         serial: String::new(),
@@ -442,7 +477,9 @@ impl<P: Platform> Worker<P> {
                 };
                 if !text("expectedAddress").is_empty() {
                     ensure!(
-                        !id.is_empty() && t.address.to_string() == text("expectedAddress"),
+                        !id.is_empty()
+                            && t.address
+                                .is_some_and(|v| v.to_string() == text("expectedAddress")),
                         "Check the saved camera address"
                     );
                 }

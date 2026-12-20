@@ -1,6 +1,7 @@
 //! NSH initializes ndk-context with the application context. Load classes
 //! through that application's loader even on a worker attached by Rust.
 use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use jni::{
     JavaVM,
     objects::{JClass, JObject, JString, JValue},
@@ -63,12 +64,71 @@ fn invoke(request: &Value) -> Result<Value> {
     Ok(value)
 }
 
+struct CameraPipe;
+impl CameraPipe {
+    fn transfer(value: &Value) -> Result<Value> {
+        invoke(value).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::ConnectionReset,
+                "USB connection lost. Check the cable and permissions.",
+            )
+            .into()
+        })
+    }
+}
+impl nx_camera::usb::UsbPipe for CameraPipe {
+    fn write(&mut self, data: &[u8]) -> Result<()> {
+        Self::transfer(&json!({"operation":"usbWrite","bytes":STANDARD.encode(data)}))?;
+        Ok(())
+    }
+    fn read(&mut self) -> Result<Vec<u8>> {
+        let data = Self::transfer(&json!({"operation":"usbRead"}))?;
+        Ok(STANDARD.decode(data["bytes"].as_str().context("USB read error")?)?)
+    }
+    fn interrupt(&mut self) -> Result<Option<Vec<u8>>> {
+        let data = Self::transfer(&json!({"operation":"usbEvent"}))?;
+        Ok(data["bytes"]
+            .as_str()
+            .map(|data| STANDARD.decode(data))
+            .transpose()?)
+    }
+}
+impl Drop for CameraPipe {
+    fn drop(&mut self) {
+        let _ = invoke(&json!({"operation":"usbClose"}));
+    }
+}
+
 impl Platform for Wifi {
+    fn usb(&self, device: u32) -> Result<Box<dyn nx_camera::ptp::Transport + Send>> {
+        invoke(&json!({"operation":"usbOpen","device":device}))?;
+        Ok(Box::new(nx_camera::usb::Usb::new(CameraPipe)))
+    }
     fn wifi(&self) -> bool {
         invoke(&json!({"operation":"network"})).is_ok_and(|v| v["wifi"] == true)
     }
     fn radio(&self, request: &Value) -> Result<Value> {
-        ensure!(request["operation"] != "socket", "Internal operation");
+        ensure!(
+            matches!(
+                request["operation"].as_str(),
+                Some(
+                    "status"
+                        | "updates"
+                        | "permissions"
+                        | "join"
+                        | "release"
+                        | "discover"
+                        | "scan"
+                        | "identify"
+                        | "report"
+                        | "usbAccess"
+                        | "usbList"
+                        | "transfer"
+                        | "finished"
+                )
+            ),
+            "Internal operation"
+        );
         invoke(request)
     }
 }

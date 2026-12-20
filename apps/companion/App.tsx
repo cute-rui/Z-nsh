@@ -137,7 +137,7 @@ function Companion() {
         lastNetwork = network;
         if (!network) attempted = "";
         const saved = auto();
-        if (network && attempted !== network && !state().connected && saved.id && saved.root === currentRoot() &&
+        if (network && attempted !== network && !state().connected && !state().usb && saved.id && saved.root === currentRoot() &&
             saved.address === state().cameras[saved.id]?.address) {
           attempted = network;
           doCamera("connect", {id:saved.id, expectedAddress:saved.address});
@@ -264,11 +264,11 @@ function Companion() {
             {!Object.keys(state().cameras).length ? <Text style={note}>{t("No cameras saved")}</Text> : null}
             {Object.keys(state().cameras).map(id => <View style={{gap: 6}}>
               <Text style={title}>{state().cameras[id].alias}</Text>
-              <Text style={note}>{state().cameras[id].model + "  ·  " + state().cameras[id].address}</Text>
+              <Text style={note}>{state().cameras[id].model + "  ·  " + (state().cameras[id].address || "USB")}</Text>
               <View style={row}>
                 <Button text="Reconnect" press={() => connect(id)} />
-                <Button text="Auto-connect on Wi-Fi" active={auto().id === id && auto().root === currentRoot()}
-                  press={() => remember(auto().id === id && auto().root === currentRoot() ? "" : id)} />
+                {state().cameras[id].address ? <Button text="Auto-connect on Wi-Fi" active={auto().id === id && auto().root === currentRoot()}
+                  press={() => remember(auto().id === id && auto().root === currentRoot() ? "" : id)} /> : null}
                 <Button text="Rename" press={() => doCamera("rename", {id, name: get("alias")})} />
                 <Button text={confirm() === id ? "Confirm removal" : "Forget"} press={() => {
                   if (confirm() === id) {if (auto().id===id) remember(""); doCamera("forget", {id}); confirm.set("");} else confirm.set(id);
@@ -277,7 +277,7 @@ function Companion() {
             </View>)}
             {state().connected ? <View style={{gap: 8}}>
               <Text style={note}>{state().info.make + "  ·  Firmware " + state().info.firmware + "  ·  " + state().info.serial}</Text>
-              <Text style={note}>{"PTP/IP  ·  " + state().address + "  ·  Connected in " + state().connect_ms + " ms"}</Text>
+              <Text style={note}>{(state().usb ? "USB PTP  ·  " : "PTP/IP  ·  ") + state().address + "  ·  Connected in " + state().connect_ms + " ms"}</Text>
               <Button text="Disconnect" press={() => {attempted = lastNetwork; doCamera("disconnect");}} />
             </View> : null}
           </View>
@@ -309,6 +309,22 @@ function Companion() {
             {(state().radio?.services || []).map((service: Data) => <Button text={service.name + "  ·  " + service.host} press={() => {
               set("alias", service.name); set("host", service.host); set("port", String(service.port)); switchTab("Cameras");
             }} />)}
+          </View>
+          <View style={card}>
+            <Text style={title}>{t("USB cameras")}</Text>
+            <Text style={note}>{t("Connect a camera in PTP mode. Allow access and refresh before connecting.")}</Text>
+            <Button text="Refresh USB" press={() => radio("usbList")} />
+            {state().usbList?.status ? <Text style={note}>{t(state().usbList.status)}</Text> : null}
+            {state().usbList?.devices?.length===0 ? <Text style={note}>{t("No USB camera found")}</Text> : null}
+            {(state().usbList?.devices || []).map((device:Data) => <View style={{gap:6}}>
+              <Text style={note}>{(device.name || "USB") + " · " + device.vendor + "/" + device.product}</Text>
+              <Button text={device.allowed ? "Connect USB" : "Allow USB access"} active={!!device.allowed} press={() => {
+                if (!device.allowed) { radio("usbAccess",{device:device.device}); return; }
+                attempted=lastNetwork;
+                doCamera("connect",{usb:device.device,name:get("alias")});
+                switchTab("Cameras");
+              }} />
+            </View>)}
           </View>
           <View style={card}>
             <Text style={title}>{t("Camera Wi-Fi")}</Text>
@@ -562,6 +578,7 @@ function Companion() {
           <Text style={title}>{t("Automatic downloads")}</Text>
           {!state().connected ? <Text style={note}>{t("Connect a camera first")}</Text> : <View style={{gap:9}}>
             <Text style={note}>{state().info.model}</Text>
+            {state().usb && rule().wifi_only ? <Text style={note}>{t("To import automatically over USB, turn off Wi-Fi only for this camera.")}</Text> : null}
             <Text style={note}>{t("When enabled, check the entire card and new photos. Files with unavailable ratings cannot pass a minimum rating.")}</Text>
             <View style={row}>
               <Button text="Enabled" active={rule().enabled} press={() => revise({enabled:!rule().enabled})} />

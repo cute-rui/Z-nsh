@@ -5,7 +5,7 @@ test("starts disconnected and provides gallery and transfer controls", async () 
   expect(app.texts()).toContain("Saved cameras");
   expect(app.texts()).toContain("No cameras saved");
   for (const [tab, text] of [
-    ["Nearby", "Scan Bluetooth"], ["Remote", "Connect a camera first"],
+    ["Nearby", "Scan Bluetooth"], ["Nearby","Refresh USB"], ["Remote", "Connect a camera first"],
     ["Card", "Choose camera"], ["Library", "Search names and metadata"],
     ["Tasks", "Camera downloads"], ["Settings", "Storage and transfers"],
   ]) {
