@@ -215,7 +215,7 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
         None
     };
     if let Some(chunk) = exif.as_mut() {
-        image::metadata::Orientation::remove_from_exif_chunk(chunk);
+        let _ = image::metadata::Orientation::remove_from_exif_chunk(chunk);
     }
     let mut original = DynamicImage::from_decoder(decoder)?;
     original.apply_orientation(orientation);

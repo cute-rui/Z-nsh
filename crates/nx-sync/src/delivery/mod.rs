@@ -286,7 +286,7 @@ impl Progress {
             Mode::Sftp | Mode::Ftps => &files::Files,
         };
         plugin.put(&mut target, &mut data, self)?;
-        *self.ctrl.uploaded_sha256.lock().unwrap() = target.sha256;
+        *self.ctrl.uploaded_sha256.lock().unwrap() = target.sha256.clone();
         Ok(())
     }
 }

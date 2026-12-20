@@ -16,6 +16,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+#[cfg(test)]
 use url::Url;
 use zeroize::{Zeroize, Zeroizing};
 
