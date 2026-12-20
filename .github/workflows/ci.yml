@@ -21,6 +21,12 @@ jobs:
       - run: cargo test --workspace --locked --no-fail-fast
         env:
           NX_CALIB_REPORT_DIR: ${{ github.workspace }}/reports/precision/synthetic
+      - name: Round trip 10-bit HLG and PQ through an isolated HEVC codec
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libheif-dev libheif-plugin-x265 libheif-plugin-libde265
+          c++ -std=c++17 -O2 tools/heif/nxheif.cpp -o target/debug/deps/nxheif $(pkg-config --cflags --libs libheif)
+          cargo test --locked -p nx-studio --lib real_heif_codec_round_trip -- --ignored --nocapture
       - name: Verify frame extraction and keyframe clip export
         run: |
           if ! command -v ffmpeg >/dev/null; then
@@ -345,7 +351,7 @@ jobs:
       - name: install GTK and nsh
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libpango1.0-dev libwebkitgtk-6.0-dev xvfb xauth x11-utils imagemagick dbus-x11
+          sudo apt-get install -y libgtk-4-dev libpango1.0-dev libwebkitgtk-6.0-dev xvfb xauth x11-utils imagemagick dbus-x11 libheif-dev libheif-plugin-x265 libheif-plugin-libde265
           python3 .github/scripts/install-nsh.py linux-linker
       - name: package the workstation for Linux
         run: |
@@ -354,12 +360,13 @@ jobs:
           nsh package App.tsx --target linux
           cd "$GITHUB_WORKSPACE"
           cargo build --release --locked --bin nxraw --bin nxexport --bin nxcalib
+          c++ -std=c++17 -O2 tools/heif/nxheif.cpp -o target/release/nxheif $(pkg-config --cflags --libs libheif)
           python3 .github/scripts/desktop-components.py linux workstation-linux-x64
       - name: Verify the Linux archive outside the build directory
         run: |
           tar xzf dist/workstation-linux-x64.tar.gz -C "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/Imaging workstation"
-          for binary in Imagingworkstation nxraw nxexport nxcalib; do
+          for binary in Imagingworkstation nxraw nxexport nxcalib nxheif; do
             test -x "$binary"
             ldd "./$binary" | tee "$RUNNER_TEMP/dependencies"
             ! grep -q "not found" "$RUNNER_TEMP/dependencies" || exit 1

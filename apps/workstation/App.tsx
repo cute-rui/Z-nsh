@@ -15,7 +15,7 @@ type Fields = Record<string, any>;
 type Asset = { path: string, name: string, bytes: number, format: string, location?:{gps?:string,heading?:number}, voice?:{path:string,url:string}, problem?: string, linked: boolean, sequence?: number, cover?: boolean, edits: Fields, exif: Fields };
 type Page = {
   cacheLimit?: number, cacheDirectory?:string, deferred?: boolean, recovered?: string | null,
-  root: string, revision?: number, raw?: boolean, folders: {path: string, favorite: boolean}[], albums: string[],
+  root: string, revision?: number, raw?: boolean, heif?:boolean, folders: {path: string, favorite: boolean}[], albums: string[],
   files: Asset[], total: number, offset: number, cache: number,
 };
 type Frame = { name: string, before?: boolean, frame: { src: string, width: number, height: number, histogram: number[][] } };
@@ -93,7 +93,7 @@ function Studio() {
   let revision = libraryRevision();
   const active = () => page().files.find(a => a.path === selected()[0]);
   const edits = () => active()?.edits || {};
-  const renderable = () => selected().length > 0 && page().files.every(a => !selected().includes(a.path) || editable.includes(a.format) || (page().raw && a.format === "RAW"));
+  const renderable = () => selected().length > 0 && page().files.every(a => !selected().includes(a.path) || editable.includes(a.format) || (page().heif && a.format==="HEIF") || (page().raw && a.format === "RAW"));
   const root = signal("");
   const left = signal("Folders");
   const right = signal("Edit");
@@ -259,6 +259,7 @@ function Studio() {
   const recipes = signal<string[]>([]);
   const recipe = signal<Fields|null>(null);
   const allMatches = signal(false);
+  const isHeif=()=>String(output().format).startsWith("heif-");
   const output = signal<Fields>({space: "Source", format: "jpeg", quality: 4, size: "original", keep_icc: true});
   const media = signal("");
   let player!: VideoRef;
@@ -304,7 +305,7 @@ function Studio() {
     viewId++;projecting.set(false);paired.set(false);endShow(); media.set(""); viewer.set([]);
   }
   function slide() {
-    const photos = page().files.filter(a => editable.includes(a.format) || a.format === "RAW" && page().raw);
+    const photos = page().files.filter(a => editable.includes(a.format) || a.format==="HEIF"&&page().heif || a.format === "RAW" && page().raw);
     if (!photos.length) {endShow(); failure.set("Select one to four images"); return;}
     const i = photos.findIndex(a => a.path === selected()[0]);
     if (i === photos.length - 1 && !sheet().loop) {endShow(); return;}
@@ -1191,18 +1192,22 @@ function Studio() {
           {right() === "Export" ? <View style={{gap: 11}}>
             {field("destination", "Output directory · absolute path")}
             {field("exportName", "Template · {stem}, {date}, {seq}")}
-            <Choices values={["jpeg", "tiff8", "tiff16"]} value={output().format} choose={v => output.set({...output(), format: v})} />
-            {output().format === "jpeg" ? <View style={{gap: 5}}>
-              <Text style={small()}>{t("JPEG quality")}</Text>
+            <Choices values={["jpeg", "tiff8", "tiff16",...(page().heif?["heif-hlg","heif-pq"]:[])]} value={output().format} choose={v => output.set({...output(), format: v})} />
+            {!page().heif && page().root?<Text style={small()}>{t("HEIF needs the nxheif component.")}</Text>:null}
+            {isHeif()?<Text style={small()}>{t("10-bit BT.2020 · up to 50 MP. SDR whites map to HDR reference white. Copies omit EXIF, XMP and ICC.")}</Text>:null}
+            {output().format === "jpeg" || isHeif() ? <View style={{gap: 5}}>
+              <Text style={small()}>{t(isHeif()?"HEIF quality":"JPEG quality")}</Text>
               <Choices values={["1", "2", "3", "4", "5"]} value={String(output().quality)} choose={v => output.set({...output(), quality: Number(v)})} />
             </View> : <Button text="LZW compression" active={output().lzw} press={() => output.set({...output(), lzw: !output().lzw})} />}
-            <Text style={small()}>{t("Convert to")}</Text>
-            <Choices values={["Source", ...spaces]} value={output().space} choose={s => output.set({...output(), space: s})} />
+            {!isHeif()?<View style={{gap:5}}>
+              <Text style={small()}>{t("Convert to")}</Text>
+              <Choices values={["Source", ...spaces]} value={output().space} choose={s => output.set({...output(), space: s})} />
+            </View>:null}
             <Text style={small()}>{t("Resize")}</Text>
             <Choices values={["original", "long", "short", "percent"]} value={output().size} choose={v => output.set({...output(), size: v})} />
             {output().size !== "original" ? field("length", output().size === "percent" ? "Percentage" : "Pixels") : null}
             {[["enlarge", "Allow enlargement"], ["keep_icc", "Embed ICC"], ["keep_xmp", "Include XMP"], ["keep_exif", "JPEG · keep EXIF and GPS"]].map(([key, label]) =>
-              key !== "keep_exif" || output().format === "jpeg" ? <Button text={label} active={!!output()[key]} press={() => output.set({...output(), [key]: !output()[key]})} /> : null)}
+              (isHeif()?key==="enlarge":key !== "keep_exif" || output().format === "jpeg") ? <Button text={label} active={!!output()[key]} press={() => output.set({...output(), [key]: !output()[key]})} /> : null)}
             <Text style={small()}>{t("Original EXIF stays unchanged. Copies omit EXIF after location edits.")}</Text>
             <Text style={small()}>{t("Existing files are kept. XMP may include GPS coordinates and author details.")}</Text>
             <Watermark value={credit()} set={credit.set} request={requestStamp} preview={sample().token===stampToken()?sample().src:""}/>

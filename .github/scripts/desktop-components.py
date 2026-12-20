@@ -16,6 +16,9 @@ if not folder.is_dir():
     raise SystemExit("NSH workstation package missing")
 for binary in ("nxraw", "nxcalib", "nxexport"):
     copy2(root / "target/release" / (binary + suffix), folder)
+if target == "linux":
+    copy2(root / "target/release/nxheif", folder)
+copytree(root / "tools/heif", (bundle / "Contents/Resources" if target == "macos" else folder) / "nxheif-source")
 sources = (bundle / "Contents/Resources" if target == "macos" else folder) / "nxraw-source"
 copytree(root / "crates/nx-raw", sources)
 copy2(root / "Cargo.lock", sources)

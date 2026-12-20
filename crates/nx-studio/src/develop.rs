@@ -80,6 +80,9 @@ pub(crate) fn system_image(path: &Path, edge: u32) -> Result<Option<tempfile::Te
     if !heif && !large {
         return Ok(None);
     }
+    if heif && STILL.get().is_none() {
+        return Ok(Some(crate::heif::decode(path, edge)?));
+    }
     let decode = STILL
         .get()
         .context("System image decoder unavailable. Try a JPEG copy.")?;

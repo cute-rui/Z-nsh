@@ -657,7 +657,7 @@ impl Catalog {
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(
-            json!({"root":self.root,"deferred":self.deferred()?,"recovered":self.recovery_notice()?,"raw":crate::develop::available(),"files":files,"total":total,"offset":offset,"folders":folders,"albums":albums,"cache":self.usage()?,"cacheLimit":self.cache_budget()? >> 20,"cacheDirectory":self.cache}),
+            json!({"root":self.root,"deferred":self.deferred()?,"recovered":self.recovery_notice()?,"heif":crate::heif::available(),"raw":crate::develop::available(),"files":files,"total":total,"offset":offset,"folders":folders,"albums":albums,"cache":self.usage()?,"cacheLimit":self.cache_budget()? >> 20,"cacheDirectory":self.cache}),
         )
         })
     }

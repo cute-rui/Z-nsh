@@ -11,6 +11,7 @@ mod locations;
 mod memo;
 mod detail;
 mod optics;
+mod heif;
 mod picture;
 mod eyes;
 mod fusion;

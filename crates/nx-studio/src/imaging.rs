@@ -74,6 +74,7 @@ impl Output {
     pub fn extension(&self) -> Result<&'static str> {
         match self.format.as_str() {
             "jpeg" => Ok("jpg"),
+            "heif-hlg" | "heif-pq" => Ok("heic"),
             "tiff8" | "tiff16" => Ok("tif"),
             _ => anyhow::bail!("Unsupported output format"),
         }
@@ -114,6 +115,9 @@ impl Rendered {
         let mut output = Cursor::new(Vec::new());
         let (w, h) = self.pixels.dimensions();
         match settings.format.as_str() {
+            "heif-hlg" | "heif-pq" => {
+                return crate::heif::encode(&self.pixels, &settings.format, settings.quality)
+            }
             "jpeg" => {
                 ensure!(
                     (1..=5).contains(&settings.quality),
@@ -308,14 +312,20 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
     if let Some(mark) = &settings.credit {
         mark.draw(root, &mut pixels)?;
     }
-    let icc = crate::color::output(
-        root,
-        &mut pixels,
-        source,
-        &settings.space,
-        &settings.proof,
-        settings.relative,
-    )?;
+    // HEIF conversion starts at the working-space boundary. It embeds
+    // explicit 10-bit NCLX primaries and transfer, without the source ICC.
+    let icc = if matches!(settings.format.as_str(), "heif-hlg" | "heif-pq") {
+        None
+    } else {
+        crate::color::output(
+            root,
+            &mut pixels,
+            source,
+            &settings.space,
+            &settings.proof,
+            settings.relative,
+        )?
+    };
     let icc = icc.filter(|_| settings.keep_icc);
     Ok(Rendered {
         pixels,
@@ -391,7 +401,7 @@ pub(crate) fn decode(v: f64) -> f64 {
         ((v + 0.055) / 1.055).powf(2.4)
     }
 }
-fn encode(v: f64) -> f64 {
+pub(crate) fn encode(v: f64) -> f64 {
     if v <= 0.0031308 {
         12.92 * v
     } else {

@@ -3,6 +3,9 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "HEIF needs the nxheif component.":["HEIF 需要安装 nxheif 组件。", "HEIF には nxheif コンポーネントが必要です。"],
+  "HEIF quality":["HEIF 质量", "HEIF 画質"],
+  "10-bit BT.2020 · up to 50 MP. SDR whites map to HDR reference white. Copies omit EXIF, XMP and ICC.":["10 位 BT.2020，最多 5000 万像素。SDR 白色映射为 HDR 参考白。副本不含 EXIF、XMP 或 ICC。", "10 ビット BT.2020、最大 5000 万画素。SDR の白を HDR 基準白に変換します。EXIF、XMP、ICC は含みません。"],
   "Report destination":["报告接收地址", "レポートの送信先"],
   "An optional restart summary sends only platform, architecture and the last interruption time. The server also sees your network address.":["可选的重启摘要只发送平台、处理器架构和上次异常时间。服务器也能看到你的网络地址。", "再起動時の概要にはプラットフォーム、アーキテクチャ、前回の異常終了時刻だけを含みます。サーバーには接続元のアドレスも伝わります。"],
   "Send interruption summaries on restart":["重启时发送异常摘要", "再起動時に異常終了の概要を送信"],
