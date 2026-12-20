@@ -46,6 +46,7 @@ struct Worker {
     previews: crate::previews::Previews,
     exports: crate::background::Exports,
     session: Option<Catalog>,
+    due: Option<std::time::Instant>,
     reviewed_tool: Value,
     events: mpsc::SyncSender<String>,
     cancel: Arc<AtomicBool>,
@@ -54,7 +55,24 @@ impl Worker {
     fn send(&self, event: Value) {
         let _ = self.events.send(event.to_string());
     }
+    fn flush(&mut self) -> Result<()> {
+        self.due = None;
+        if let Some(session) = &self.session {
+            session.flush_edits()?;
+            if session.recovery_notice()?.is_some() {
+                self.send(json!({"recoveryChanged":true}));
+            }
+        }
+        Ok(())
+    }
+
     fn execute(&mut self, request: Request) -> Result<()> {
+        if self.due.is_some_and(|deadline| {
+            std::time::Instant::now() >= deadline
+                || !matches!(request.action.as_str(), "edit" | "list" | "view")
+        }) {
+            self.flush()?;
+        }
         if request.action == "open" {
             ensure!(
                 request.root.is_absolute(),
@@ -196,7 +214,7 @@ impl Worker {
                 )?;
                 let point = |k: &str| request.patch[k].as_f64().context("Choose a neutral area");
                 let patch = frame.sample_white(point("x")?, point("y")?)?;
-                session.edit(paths, &patch, "edit")?;
+                session.edit_immediate(paths, &patch)?;
                 message = "White balance sampled".into();
             }
             "appendLut" => {
@@ -218,10 +236,9 @@ impl Worker {
                         .unwrap_or_default();
                     ensure!(layers.len() < 16, "Too many LUT layers");
                     layers.push(json!({"path":name,"mode":"rgb","bypass":false}));
-                    session.edit(
+                    session.edit_immediate(
                         std::slice::from_ref(path),
                         &json!({"adjust":{"luts":layers}}),
-                        "edit",
                     )?;
                 }
                 message = "LUT added to edits".to_owned();
@@ -260,7 +277,7 @@ impl Worker {
                     if rank {
                         scores.push((path, frame.sharpness()));
                     } else {
-                        session.edit(std::slice::from_ref(path), &frame.automatic(), "edit")?;
+                        session.edit_immediate(std::slice::from_ref(path), &frame.automatic())?;
                     }
                 }
                 if rank {
@@ -270,9 +287,25 @@ impl Worker {
                 }
                 message = format!("Adjusted {} photos", seen.len());
             }
+            "saveMode" => session.save_mode(
+                request.patch["batch"]
+                    .as_bool()
+                    .context("Choose a save mode")?,
+            )?,
+            "flushEdits" => {
+                session.flush_edits()?;
+                message = "Sidecars saved".into();
+            }
+            "acknowledgeRecovery" => session.acknowledge_recovery(name)?,
             "edit" | "reset" | "paste" | "undo" | "redo" => {
                 let n = session.edit(&targets()?, &request.patch, &request.action)?;
-                message = format!("Saved {n} sidecars");
+                if request.action == "edit" && session.deferred()? {
+                    self.due =
+                        Some(std::time::Instant::now() + std::time::Duration::from_millis(900));
+                    message = format!("Staged {n} sidecars");
+                } else {
+                    message = format!("Saved {n} sidecars");
+                }
             }
             "savePreset" | "applyPreset" => {
                 ensure!(
@@ -660,22 +693,42 @@ impl Studio {
         let mut worker = Worker {
             exports,
             session: None,
+            due: None,
             reviewed_tool: Value::Null,
             events: tx,
             cancel: cancel.clone(),
             previews,
         };
-        std::thread::spawn(move || {
-            while let Ok(request) = rx.recv() {
-                worker.cancel.store(false, Ordering::Release);
-                let op = Operation::start(Area::Library, &request.action);
-                let result = worker.execute(request);
-                op.finish(result.is_ok());
-                if let Err(error) = result {
-                    worker.send(json!({"error":error.to_string()}));
+        std::thread::spawn(move || loop {
+            let request = if let Some(deadline) = worker.due {
+                match rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                {
+                    Ok(request) => request,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        match worker.flush() {
+                            Ok(()) => worker.send(json!({"message":"Sidecars saved"})),
+                            Err(e) => worker.send(json!({"error":e.to_string()})),
+                        }
+                        continue;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        let _ = worker.flush();
+                        break;
+                    }
                 }
-                worker.send(json!({"idle":true}));
+            } else if let Ok(request) = rx.recv() {
+                request
+            } else {
+                break;
+            };
+            worker.cancel.store(false, Ordering::Release);
+            let op = Operation::start(Area::Library, &request.action);
+            let result = worker.execute(request);
+            op.finish(result.is_ok());
+            if let Err(error) = result {
+                worker.send(json!({"error":error.to_string()}));
             }
+            worker.send(json!({"idle":true}));
         });
         Self {
             requests,

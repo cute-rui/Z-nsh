@@ -3,6 +3,12 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Sidecar saving for this library":["本图库的边车保存方式", "このライブラリのサイドカー保存"],
+  "Save each edit":["每次编辑立即保存", "編集ごとに保存"],
+  "Batch edits after a pause":["暂停编辑后合并保存", "編集の一時停止時にまとめて保存"],
+  "Save now":["立即保存", "今すぐ保存"],
+  "External edits kept. Your draft is saved separately.":["外部修改已保留。你的草稿已另存到", "外部の変更を保持し、下書きを別名で保存しました。"],
+  "Dismiss":["知道了", "閉じる"],
   "Proxy · optional":["代理地址 · 可选","プロキシ · 任意"],
   "TLS certificate SHA-256 · optional":["TLS 证书 SHA-256 · 可选","TLS 証明書 SHA-256 · 任意"],
   "Enter the server certificate fingerprint from its owner. Use a comma to add a backup fingerprint.":["填写服务器管理者提供的证书指纹。可用逗号分隔备用指纹。","管理者から入手した証明書のフィンガープリントを入力します。予備の値はカンマで区切ります。"],

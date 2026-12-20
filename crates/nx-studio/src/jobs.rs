@@ -456,7 +456,7 @@ impl Catalog {
         )?;
         self.scan(|_| true)?;
         if !imported.is_empty() && edits.is_object() {
-            self.edit(&imported, &edits, "edit")?;
+            self.edit_immediate(&imported, &edits)?;
         }
         Ok(report)
     }

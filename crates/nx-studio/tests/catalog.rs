@@ -390,3 +390,60 @@ fn rename_moves_one_complete_group_and_preserves_manual_membership_and_undo() ->
         .is_err());
     Ok(())
 }
+
+#[test]
+fn batched_pair_survives_restart_undo_and_external_changes() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let side = root.join("Port.nxs");
+    let first = ["Port.jpg".to_owned()];
+    let other = ["port.NEF".to_owned()];
+    image::RgbImage::new(30, 20).save(root.join(&first[0]))?;
+    fs::write(root.join(&other[0]), b"raw")?;
+    let mut db = Catalog::open(root)?;
+    db.scan(|_| true)?;
+    assert!(!db.deferred()?);
+    db.save_mode(true)?;
+    db.edit(&first, &json!({"rating":3}), "edit")?;
+    db.edit(&other, &json!({"label":0,"adjust":{"exposure":1}}), "edit")?;
+    let page = db.page(&Filter::default())?;
+    assert_eq!(page["total"], 2);
+    for item in page["files"].as_array().unwrap() {
+        assert_eq!(item["edits"]["rating"], 3);
+        assert_eq!(item["edits"]["label"], 0);
+    }
+    assert!(!side.exists());
+    drop(db);
+    let db = Catalog::open(root)?;
+    assert!(db.deferred()?);
+    let disk = || -> Result<Value> { Ok(nx_core::sidecar_value(&fs::read(&side)?)?) };
+    assert_eq!(disk()?["rating"], 3);
+    assert_eq!(disk()?["label"], 0);
+    db.edit(&other, &Value::Null, "undo")?;
+    assert!(disk()?["rating"].is_null());
+    assert!(disk()?["label"].is_null());
+    db.edit(&first, &Value::Null, "redo")?;
+    db.edit(&first, &json!({"rating":2}), "edit")?;
+    db.flush_edits()?;
+    assert_eq!(disk()?["rating"], 2);
+    db.edit(&other, &json!({"rating":5}), "edit")?;
+    nx_core::write_sidecar(&side, br#"{"schema":2,"editor":"Other","rating":4}"#)?;
+    db.flush_edits()?;
+    drop(db);
+    let db = Catalog::open(root)?;
+    let page = db.page(&Filter::default())?;
+    let saved = page["recovered"]
+        .as_str()
+        .unwrap()
+        .split_once(" → ")
+        .unwrap()
+        .1;
+    assert!(saved.starts_with("Recovered-"));
+    assert_eq!(
+        nx_core::sidecar_value(&fs::read(root.join(saved))?)?["rating"],
+        5
+    );
+    assert_eq!(disk()?["rating"], 4);
+    assert_eq!(page["files"][0]["edits"]["rating"], 4);
+    Ok(())
+}

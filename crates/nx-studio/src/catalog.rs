@@ -173,7 +173,7 @@ impl Catalog {
             "Newer library.db. Open this library with an updated workstation."
         );
         db.execute_batch(
-            "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;",
+            "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
         )?;
         if version < 4 {
             if db.query_row(
@@ -204,7 +204,8 @@ impl Catalog {
             tx.commit()?;
         }
         db.execute_batch(
-            "UPDATE event_log SET path=NULL WHERE path IS NOT NULL;
+            "CREATE TABLE IF NOT EXISTS recovered(id INTEGER PRIMARY KEY, path TEXT NOT NULL);
+            UPDATE event_log SET path=NULL WHERE path IS NOT NULL;
             DELETE FROM event_log WHERE id <= (SELECT coalesce(max(id),0)-256 FROM event_log);
             CREATE TRIGGER IF NOT EXISTS trim_event_log AFTER INSERT ON event_log
             BEGIN DELETE FROM event_log WHERE id <= NEW.id-256; END;",
@@ -245,6 +246,7 @@ impl Catalog {
     }
 
     pub fn scan(&mut self, progress: impl FnMut(usize) -> bool) -> Result<usize> {
+        self.recover()?;
         self.index(None, progress)
     }
 
@@ -255,6 +257,7 @@ impl Catalog {
         folder: &str,
         progress: impl FnMut(usize) -> bool,
     ) -> Result<Option<usize>> {
+        self.recover()?;
         let dir = if folder.is_empty() {
             self.root.clone()
         } else {
@@ -651,16 +654,16 @@ impl Catalog {
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(
-            json!({"root":self.root,"raw":crate::develop::available(),"files":files,"total":total,"offset":offset,"folders":folders,"albums":albums,"cache":self.usage()?}),
+            json!({"root":self.root,"deferred":self.deferred()?,"recovered":self.recovery_notice()?,"raw":crate::develop::available(),"files":files,"total":total,"offset":offset,"folders":folders,"albums":albums,"cache":self.usage()?}),
         )
         })
     }
 
     pub(crate) fn asset(&self, path: &str) -> Result<(String, Value)> {
-        let (side, doc, error): (String, String, Option<String>) = self.db.query_row(
-            "SELECT sidecar,document,problem FROM file WHERE path=?",
+        let (side, doc, error,expected): (String, String, Option<String>,Option<String>) = self.db.query_row(
+            "SELECT f.sidecar,f.document,f.problem,p.expected FROM file f LEFT JOIN pending p ON p.sidecar=f.sidecar AND p.action='batch' WHERE f.path=?",
             [path],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?,r.get(3)?)),
         )?;
         if let Some(problem) = error {
             anyhow::bail!(problem)
@@ -669,17 +672,73 @@ impl Catalog {
             relative(&self.root, path)?.is_file(),
             "Original unavailable"
         );
-        let value = serde_json::from_str(&doc)?;
+        let value: Value = serde_json::from_str(&doc)?;
+        let disk = read_doc(&relative(&self.root, &side)?)?;
         ensure!(
-            read_doc(&relative(&self.root, &side)?)? == value,
+            disk == value
+                || expected
+                    .as_deref()
+                    .map(serde_json::from_str::<Value>)
+                    .transpose()?
+                    .as_ref()
+                    == Some(&disk),
             "The sidecar changed. Refresh the library first."
         );
         Ok((side, value))
     }
 
+    pub fn deferred(&self) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT coalesce((SELECT value FROM option WHERE name='batch_save'),0)",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+    pub fn save_mode(&self, batch: bool) -> Result<()> {
+        self.recover()?;
+        self.db.execute(
+            "INSERT OR REPLACE INTO option(name,value) VALUES('batch_save',?)",
+            [batch],
+        )?;
+        Ok(())
+    }
+    pub fn flush_edits(&self) -> Result<()> {
+        self.recover()
+    }
+    pub(crate) fn recovery_notice(&self) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row("SELECT path FROM recovered ORDER BY id LIMIT 1", [], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+    pub(crate) fn acknowledge_recovery(&self, path: &str) -> Result<()> {
+        self.db
+            .execute("DELETE FROM recovered WHERE path=?", [path])?;
+        Ok(())
+    }
+
     /// Each sidecar is staged once, even if both members of a RAW pair are selected.
     pub fn edit(&self, paths: &[String], patch: &Value, action: &str) -> Result<usize> {
+        self.apply_changes(paths, patch, action, action == "edit" && self.deferred()?)
+    }
+
+    pub(crate) fn edit_immediate(&self, paths: &[String], patch: &Value) -> Result<usize> {
+        self.apply_changes(paths, patch, "edit", false)
+    }
+
+    fn apply_changes(
+        &self,
+        paths: &[String],
+        patch: &Value,
+        action: &str,
+        batch: bool,
+    ) -> Result<usize> {
         ensure!(!paths.is_empty(), "Select a file");
+        if !batch {
+            self.recover()?;
+        }
         let mut changes = BTreeMap::new();
         for path in paths {
             let (side, before) = self.asset(path)?;
@@ -741,14 +800,38 @@ impl Catalog {
         }
         let tx = self.db.unchecked_transaction()?;
         for (side, (before, after, id)) in &changes {
-            tx.execute(
-                "INSERT INTO pending(sidecar,expected,target,history_id,action) VALUES(?,?,?,?,?)",
-                params![side, before, after, id, action],
-            )?;
+            if batch {
+                // Keep the original on-disk precondition while the current
+                // preview and the durable journal advance together.
+                let updated=tx.execute("INSERT INTO pending(sidecar,expected,target,action) VALUES(?,?,?,'batch')
+                    ON CONFLICT(sidecar) DO UPDATE SET target=excluded.target WHERE pending.action='batch' AND pending.target=excluded.expected",
+                    params![side,before,after])?;
+                ensure!(updated == 1, "Finish pending edits before continuing");
+                Self::index_document(&tx, side, after, None)?;
+            } else {
+                tx.execute("INSERT INTO pending(sidecar,expected,target,history_id,action) VALUES(?,?,?,?,?)",
+                    params![side,before,after,id,action])?;
+            }
         }
         tx.commit()?;
-        self.recover()?;
+        if !batch {
+            self.recover()?;
+        }
         Ok(changes.len())
+    }
+
+    fn index_document(
+        tx: &rusqlite::Transaction<'_>,
+        side: &str,
+        doc: &str,
+        modified: Option<i64>,
+    ) -> Result<()> {
+        let document: Value = serde_json::from_str(doc)?;
+        let iptc = ["headline", "caption", "author", "rights", "subject"]
+            .iter()
+            .any(|k| document.get(*k).is_some());
+        tx.execute("UPDATE file SET document=?1,sidecar_mtime=coalesce(?2,sidecar_mtime),rating=json_extract(?1,'$.rating'),label=json_extract(?1,'$.label'),protected=coalesce(json_extract(?1,'$.protect'),0),iptc=?3 WHERE sidecar=?4",params![doc,modified,iptc,side])?;
+        Ok(())
     }
 
     fn recover(&self) -> Result<()> {
@@ -773,11 +856,41 @@ impl Catalog {
             let path = relative(&self.root, &side)?;
             let current = read_doc(&path)?;
             let document: Value = serde_json::from_str(&target)?;
+            let expected_value: Value = serde_json::from_str(&expected)?;
+            if current != document && current != expected_value {
+                use std::io::Write;
+                // An external editor or another device won the race. Retain
+                // a newly named copy without overwriting either document.
+                let parent = path.parent().context("Missing recovery directory")?;
+                let mut file = tempfile::Builder::new()
+                    .prefix("Recovered-")
+                    .suffix(".nxs")
+                    .tempfile_in(parent)?;
+                file.write_all(&nx_core::sidecar_bytes(&document)?)?;
+                file.as_file().sync_all()?;
+                let (_, saved) = file.keep()?;
+                let label = saved
+                    .strip_prefix(&self.root)?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                tx.execute(
+                    "INSERT INTO recovered(path) VALUES(?)",
+                    [format!("{side} → {label}")],
+                )?;
+                Self::index_document(
+                    &tx,
+                    &side,
+                    &current.to_string(),
+                    Some(if path.is_file() { stamp(&path)? } else { 0 }),
+                )?;
+                tx.execute("DELETE FROM pending WHERE sidecar=?", [&side])?;
+                continue;
+            }
+            if action == "batch" && document == expected_value {
+                tx.execute("DELETE FROM pending WHERE sidecar=?", [&side])?;
+                continue;
+            }
             if current != document {
-                ensure!(
-                    current == serde_json::from_str::<Value>(&expected)?,
-                    "Recovery stopped because the sidecar changed"
-                );
                 nx_core::write_sidecar(&path, target.as_bytes())?;
             }
             if let Some(id) = id {
@@ -792,10 +905,7 @@ impl Catalog {
                     params![side, expected, target],
                 )?;
             }
-            let iptc = ["headline", "caption", "author", "rights", "subject"]
-                .iter()
-                .any(|k| document.get(*k).is_some());
-            tx.execute("UPDATE file SET document=?1,sidecar_mtime=?2,rating=json_extract(?1,'$.rating'),label=json_extract(?1,'$.label'),protected=coalesce(json_extract(?1,'$.protect'),0),iptc=?3 WHERE sidecar=?4",params![target,stamp(&path)?,iptc,side])?;
+            Self::index_document(&tx, &side, &target, Some(stamp(&path)?))?;
             tx.execute("DELETE FROM pending WHERE sidecar=?", [&side])?;
             tx.execute("INSERT INTO event_log(kind) VALUES(?)", [action])?;
         }

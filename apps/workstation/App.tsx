@@ -14,6 +14,7 @@ const backend = new Workstation();
 type Fields = Record<string, any>;
 type Asset = { path: string, name: string, bytes: number, format: string, location?:{gps?:string,heading?:number}, voice?:{path:string,url:string}, problem?: string, linked: boolean, sequence?: number, cover?: boolean, edits: Fields, exif: Fields };
 type Page = {
+  deferred?: boolean, recovered?: string | null,
   root: string, revision?: number, raw?: boolean, folders: {path: string, favorite: boolean}[], albums: string[],
   files: Asset[], total: number, offset: number, cache: number,
 };
@@ -395,6 +396,7 @@ function Studio() {
       const event = JSON.parse(raw);
       if ((event.exportRoot && event.exportRoot!==page().root) || (event.cacheRoot && event.cacheRoot!==page().root)) continue;
       if (event.revision && event.revision!==page().revision) continue;
+      if (event.recoveryChanged) submit("list");
       if (event.cacheBytes!=null) page.set({...page(),cache:event.cacheBytes});
       if (event.preparing!=null) preparation.set({active:event.preparing,
         summary:event.total!=null?event.done+" / "+event.total+"  ·  "+t("Skipped")+" "+event.skipped:""});
@@ -658,6 +660,12 @@ function Studio() {
           {left() === "Settings" ? <View style={{gap: 9}}>
             <Text style={title()}>{t("Library preferences")}</Text>
             <Button text="High contrast" active={highContrast()} press={toggleContrast}/>
+            {page().root ? <View style={{gap:6}}>
+              <Text style={small()}>{t("Sidecar saving for this library")}</Text>
+              <Button text="Save each edit" active={!page().deferred} press={()=>submit("saveMode",{patch:{batch:false}})}/>
+              <Button text="Batch edits after a pause" active={!!page().deferred} press={()=>submit("saveMode",{patch:{batch:true}})}/>
+              {page().deferred ? <Button text="Save now" press={()=>submit("flushEdits")}/> : null}
+            </View> : null}
             <Updates bridge={cloud}/>
             <Text style={small()}>{t("Language")}</Text>
             <Choices values={["English", "中文", "日本語"]} value={language()} choose={v => language.set(v)} />
@@ -1232,6 +1240,10 @@ function Studio() {
         </View></Scroll>
       </View> : null}
     </View>
+    {page().recovered ? <View style={{...row,padding:10,backgroundColor:palette().surface}}>
+      <Text style={{...small(),flex:1,color:palette().danger}}>{t("External edits kept. Your draft is saved separately.")+" "+page().recovered}</Text>
+      <Button text="Dismiss" press={()=>submit("acknowledgeRecovery",{name:page().recovered})}/>
+    </View> : null}
     <View style={{...row, padding: 10, backgroundColor: palette().surface}}>
       <Text style={{...small(), flex: 1, color: failure() ? palette().danger : palette().text}}>{failure() || progress() || notice()}</Text>
       {pending() > 0 ? <Button text="Cancel" press={() => backend.command("cancel")} /> : null}
