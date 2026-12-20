@@ -50,6 +50,32 @@ fn send(mut stream: impl Write, kind: u32, body: &[u8]) -> Result<()> {
     stream.write_all(body)?;
     Ok(())
 }
+// Scope the shorter deadline to one preview transaction, including fragmented
+// packets. Card downloads and camera settings keep their normal socket timeouts.
+struct ResponseReader<'a> {
+    stream: &'a TcpStream,
+    deadline: Option<Instant>,
+}
+impl Read for ResponseReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(deadline) = self.deadline {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            self.stream.set_read_timeout(Some(remaining))?;
+        }
+        self.stream.read(buf)
+    }
+}
+impl Drop for ResponseReader<'_> {
+    fn drop(&mut self) {
+        if self.deadline.is_some() {
+            let _ = self.stream.set_read_timeout(Some(SOCKET_TIMEOUT));
+        }
+    }
+}
+
 fn packet(mut stream: impl Read, max: usize) -> Result<(u32, Vec<u8>)> {
     let mut head = [0; 8];
     stream.read_exact(&mut head)?;
@@ -221,12 +247,16 @@ impl Transport for PtpIp {
         let mut expected = None;
         let mut finished = false;
         let begin = Instant::now();
+        let mut replies = ResponseReader {
+            stream: &self.control,
+            deadline: (op == 0x9203).then(|| begin + Duration::from_millis(750)),
+        };
         loop {
             ensure!(
                 begin.elapsed() < Duration::from_secs(60),
                 "PTP transaction timeout"
             );
-            let (kind, body) = packet(&self.control, (max - data.len() + 4).max(26))?;
+            let (kind, body) = packet(&mut replies, (max - data.len() + 4).max(26))?;
             if kind == RESPONSE {
                 ensure!(
                     (6..=26).contains(&body.len()) && body[2..6] == id.to_le_bytes(),

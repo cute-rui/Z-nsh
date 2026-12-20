@@ -544,6 +544,22 @@ impl<P: Platform> Worker<P> {
             Err(e) => {
                 self.bad_frames += 1;
                 self.next_frame = Instant::now() + Duration::from_millis(150);
+                // One bounded restart for malformed frames on an otherwise
+                // responsive link. Never interrupt an acknowledged movie.
+                if self.bad_frames == 5 && !self.movie_ack {
+                    if let Err(restart) = self
+                        .link()?
+                        .live_view(false)
+                        .and_then(|_| self.link()?.live_view(true))
+                    {
+                        if !network_error(&restart) {
+                            self.live = false;
+                            self.reset_frame();
+                            self.send(json!({"live":false}));
+                        }
+                        return Err(restart);
+                    }
+                }
                 if self.bad_frames < 12 {
                     return Ok(());
                 }
@@ -1312,7 +1328,12 @@ impl<P: Platform> Worker<P> {
             self.reset_frame();
             self.link = None;
             self.timer = None;
-            self.next = Instant::now() + Duration::from_secs(1);
+            self.next = Instant::now()
+                + if self.restore_view {
+                    Duration::from_millis(200)
+                } else {
+                    Duration::from_secs(1)
+                };
             let _ = self
                 .platform
                 .radio(&json!({"operation":"notice","unknown":recording_unknown}));

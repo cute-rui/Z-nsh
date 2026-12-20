@@ -19,22 +19,29 @@ fn capabilities() -> Vec<u8> {
     capabilities_for("1234")
 }
 fn capabilities_for(serial: &str) -> Vec<u8> {
+    device_info(serial, false)
+}
+fn device_info(serial: &str, preview: bool) -> Vec<u8> {
     let mut d = vec![0; 11];
-    for list in [
-        &[
-            0x1007u16, 0x1008, 0x100b, 0x1012, 0x100e, 0x1014, 0x1016, 0x101b, 0x9803,
-        ][..],
-        &[],
-        &[0x500f],
-        &[],
-        &[],
-    ] {
+    let mut ops = vec![
+        0x1007u16, 0x1008, 0x100b, 0x1012, 0x100e, 0x1014, 0x1016, 0x101b, 0x9803,
+    ];
+    if preview {
+        d[2] = 10;
+        ops.extend([0x9201, 0x9202, 0x9203]);
+    }
+    for list in [&ops[..], &[], &[0x500f], &[], &[]] {
         d.extend((list.len() as u32).to_le_bytes());
         for n in list {
             d.extend(n.to_le_bytes());
         }
     }
-    for s in ["CI", "Camera α", "1.0", serial] {
+    for s in [
+        if preview { "Nikon" } else { "CI" },
+        "Camera α",
+        "1.0",
+        serial,
+    ] {
         string(&mut d, s);
     }
     d
@@ -467,5 +474,134 @@ fn transfer_sessions(desktop: bool, measure: bool) -> Result<()> {
         request(&controller, json!({"action":"disconnect"}));
         server.join().unwrap();
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "CI release preview latency measurement"]
+fn preview_recovers_when_a_live_socket_stalls_mid_frame() -> Result<()> {
+    use nx_camera::controller::Controller;
+    use serde_json::{json, Value};
+    use std::time::Instant;
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let port = listener.local_addr()?.port();
+    let mut frames = Vec::new();
+    for width in [128, 160] {
+        let mut jpg = vec![];
+        image::codecs::jpeg::JpegEncoder::new(&mut jpg)
+            .encode_image(&image::RgbImage::new(width, 96))?;
+        frames.push(jpg);
+    }
+    let (stalled, when) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        for (session, jpg) in frames.iter().enumerate() {
+            let (mut control, _) = listener.accept().unwrap();
+            control.set_nodelay(true).unwrap();
+            packet(&mut control, 1);
+            let mut ack = vec![0; 26];
+            ack[0] = 37;
+            send(&mut control, 2, &ack);
+            let (mut events, _) = listener.accept().unwrap();
+            packet(&mut events, 3);
+            send(&mut events, 4, &[]);
+            let mut live = false;
+            let mut sent = false;
+            loop {
+                let request = packet(&mut control, 6);
+                let code = u16::from_le_bytes(request[4..6].try_into().unwrap());
+                let tx = &request[6..10];
+                let data = match code {
+                    0x1001 => device_info("preview", true),
+                    0x1002 | 0x1003 => vec![],
+                    0x1014 => vec![15, 80, 4, 0, 1, 100, 0, 100, 0, 2, 2, 0, 100, 0, 200, 0],
+                    0x9201 | 0x9202 => {
+                        live = code == 0x9201;
+                        vec![]
+                    }
+                    0x9203 => {
+                        assert!(live);
+                        if session == 0 && sent {
+                            // Send only the beginning of the next header. The
+                            // camera keeps the event channel open throughout.
+                            control.write_all(&[20, 0]).unwrap();
+                            stalled.send(Instant::now()).unwrap();
+                            let mut byte = [0];
+                            assert_eq!(control.read(&mut byte).unwrap(), 0);
+                            break;
+                        }
+                        sent = true;
+                        jpg.clone()
+                    }
+                    other => panic!("Unexpected preview operation {other:x}"),
+                };
+                if !data.is_empty() {
+                    send(
+                        &mut control,
+                        9,
+                        &[tx, &(data.len() as u64).to_le_bytes()].concat(),
+                    );
+                    send(&mut control, 12, &[tx, &data[..]].concat());
+                }
+                send(&mut control, 7, &[&[1, 32][..], tx].concat());
+                if code == 0x1003 {
+                    break;
+                }
+            }
+        }
+    });
+    let controller = Controller::start(Direct);
+    let root = tempfile::tempdir()?;
+    for event in [
+        json!({"action":"init","root":root.path()}),
+        json!({"action":"connect","host":"127.0.0.1","port":port}),
+    ] {
+        assert_eq!(controller.command(&event.to_string()), "");
+    }
+    let mut start = Instant::now();
+    loop {
+        let raw = controller.command("poll");
+        if !raw.is_empty() {
+            let status: Value = serde_json::from_str(&raw)?;
+            assert!(status["error"].is_null(), "{status}");
+            if status["connected"] == true {
+                break;
+            }
+        }
+        assert!(start.elapsed() < Duration::from_secs(4));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    start = Instant::now();
+    assert_eq!(
+        controller.command(&json!({"action":"live","on":true}).to_string()),
+        ""
+    );
+    let mut first = None;
+    loop {
+        let frame = controller.command("frame");
+        if !frame.is_empty() {
+            let view: Value = serde_json::from_str(&frame)?;
+            if view["width"] == 128 {
+                first = Some(start.elapsed());
+            }
+            if view["width"] == 160 {
+                break;
+            }
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "Preview never resumed"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let recovery = when.recv_timeout(Duration::from_secs(1))?.elapsed();
+    let first = first.expect("First preview");
+    println!("PTP/IP preview, first frame {first:?}, stalled connection to replacement frame {recovery:?}");
+    assert!(first < Duration::from_millis(180));
+    assert!(recovery < Duration::from_secs(2));
+    assert_eq!(
+        controller.command(&json!({"action":"disconnect"}).to_string()),
+        ""
+    );
+    server.join().unwrap();
     Ok(())
 }
