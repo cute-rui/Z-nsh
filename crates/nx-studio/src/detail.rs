@@ -91,12 +91,31 @@ fn repair(source: &Frame, x: u32, y: u32, r: u32) -> [f64; 3] {
     result
 }
 
-pub fn dust(root: &Path, frame: &mut Frame, a: &Adjust) -> Result<()> {
+pub fn dust(
+    root: &Path,
+    frame: &mut Frame,
+    a: &Adjust,
+    original: Option<(u32, u32)>,
+) -> Result<()> {
     let Some(name) = a.extra.get("dustReference") else {
         return Ok(());
     };
     let file = relative(root, name.as_str().context("Invalid dust reference")?)?;
-    let reader = ImageReader::open(&file)?.with_guessed_format()?;
+    let converted = if let Some(size) = original.filter(|s| *s != frame.dimensions()) {
+        let converted = crate::develop::system_image(&file, frame.width().max(frame.height()))?;
+        ensure!(
+            converted.as_ref().and_then(|p| p.original) == Some(size),
+            "Choose a same-size flat-field PNG, JPEG or TIFF"
+        );
+        converted
+    } else {
+        None
+    };
+    let file = converted
+        .as_ref()
+        .map(|v| -> &Path { &v.path })
+        .unwrap_or(file.as_path());
+    let reader = ImageReader::open(file)?.with_guessed_format()?;
     ensure!(
         matches!(
             reader.format(),

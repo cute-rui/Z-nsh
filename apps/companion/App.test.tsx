@@ -1,3 +1,4 @@
+import { exifCaption, exifField, exifGroups } from "sync-panel";
 import { expect, open, test } from "nsh/test";
 
 test("starts disconnected and provides gallery and transfer controls", async () => {
@@ -84,4 +85,15 @@ test("dark appearance, named controls and a device-local contrast preference",as
   expect(app.viewStyle(cloud)?.backgroundColor).toBe("#ffffffff");
   await app.press("role:button[High contrast]");
   expect(app.viewStyle(cloud)?.backgroundColor).toBe(start);
+});
+
+test("EXIF panels use the edited location and never fall back to suppressed GPS tags",()=>{
+  const photo={exif:{gpsLatitude:"51",coordinates:"raw",heading:5,camera:"Model A",iso:200},location:null};
+  expect(exifField(photo,"camera")).toBe("Model A");
+  expect(exifCaption("whiteBalance")).toBe("White balance");
+  expect(exifField(photo,"iso")).toBe("200");
+  for(const key of [...exifGroups.Location,"gpsLatitude","coordinates"])expect(exifField(photo,key)).toBe("");
+  const edited={...photo,location:{gps:"-1234567,5555555",heading:0}};
+  expect(exifField(edited,"gps")).toBe("-1.234567°, 5.555555°");
+  expect(exifField(edited,"heading")).toBe("0.0°");
 });

@@ -1,9 +1,10 @@
+import { exifGroups as groups, exifCaption, exifField, degrees } from "sync-panel";
 import { timecode, scrub } from "./VideoTime";
 import { ThemePanel, icon } from "sync-panel";
 import { cameraSession } from "./CameraImport";
 import { palette, focusRing, highContrast, toggleContrast, byteSize } from "sync-panel";
 import { Projection, soundtrack, tracks, transitions } from "./Show";
-import { Places, degrees, type PlacesPage } from "./Places";
+import { Places, type PlacesPage } from "./Places";
 import { CurveEditor } from "./CurveEditor";
 import { DevelopCanvas, automatic, temperatures } from "./Develop";
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
@@ -34,13 +35,6 @@ const colors = ["#83949b", "#db4845", "#da792e", "#dabc36", "#88b13a", "#3daf78"
 const baseFilter = { children: true, folder: "", sort: "Name", offset: 0 };
 const editable = ["JPEG", "TIFF", "BMP", "PNG", "WebP"];
 const spaces = ["sRGB", "Adobe RGB", "ProPhoto RGB", "Display P3", "BT.2020"];
-const groups:Record<string,string[]>={
-  "Camera":["make","camera","serial","software","shot_at","width","height","orientation"],
-  "Optics":["lensMake","lens","focal","equivalent","digitalZoom","distance","focusRange"],
-  "Exposure":["program","mode","metering","compensation","aperture","exposure","iso","flash"],
-  "Rendering":["scene","whiteBalance","light","colorSpace","contrast","saturation","sharpness"],
-  "Location":["gps","heading"]
-};
 const defaultPanel=Object.values(groups).flat();
 const tone = ["exposure", "brightness", "contrast", "highlights", "shadows", "whitePoint", "blackPoint", "saturation", "hue"];
 const details = ["wb.temp", "wb.tint", "sharpen.amount", "sharpen.radius", "sharpen.threshold", "midSharp", "clarity", "nr.luma", "nr.chroma", "lens.vignette", "lens.distortion", "lens.ca"];
@@ -117,12 +111,7 @@ function Studio() {
   const customPanel=signal<string[]>([]);
   const choosing=signal(false);
   const infoKeys=()=>customPanel().length?customPanel():defaultPanel;
-  const exifValue=(k:string)=>{
-    const f=active();
-    if(k==="gps")return f?.location?.gps?degrees(f.location.gps):"";
-    if(k==="heading")return f?.location?.heading!=null?f.location.heading.toFixed(1)+"°":"";
-    return String(f?.exif[k]??"");
-  };
+  const exifValue=(k:string)=>exifField(active(),k);
   function moveField(i:number,step:number){
     const items=infoKeys().slice();
     const field=items.splice(i,1)[0];
@@ -1405,7 +1394,7 @@ function Studio() {
             {choosing()?<View style={{gap:6}}>
               <Text style={small()}>{t("Choose fields in display order, then save settings.")}</Text>
               {infoKeys().map((k,i)=><View style={row}>
-                <Button text={k} active press={()=>{
+                <Button text={exifCaption(k)} active press={()=>{
                   if(infoKeys().length>1)customPanel.set(infoKeys().filter(key=>key!==k));
                 }}/>
                 {i>0?<Button text="↑" press={()=>moveField(i,-1)}/>:null}
@@ -1413,15 +1402,15 @@ function Studio() {
               </View>)}
               <View style={row}>
                 {defaultPanel.filter(k=>!infoKeys().includes(k)).map(k=>
-                  <Button text={"+ "+k} press={()=>customPanel.set([...infoKeys(),k])}/>)}
+                  <Button literal text={"+ "+t(exifCaption(k))} press={()=>customPanel.set([...infoKeys(),k])}/>)}
               </View>
               <Button text="Use grouped fields" press={()=>customPanel.set([])}/>
               <Button text="Save settings" active press={()=>saveSettings("preferences")}/>
             </View>:null}
-            {customPanel().length?customPanel().map(k=><Text style={small()}>{t(k)+"   "+(exifValue(k)||"—")}</Text>):
+            {customPanel().length?customPanel().map(k=><Text style={small()}>{t(exifCaption(k))+"   "+(exifValue(k)||"—")}</Text>):
               Object.keys(groups).map(name=>groups[name].some(k=>!!exifValue(k))?<View style={{gap:5}}>
                 <Text style={title()}>{t(name)}</Text>
-                {groups[name].map(k=>exifValue(k)?<Text style={small()}>{t(k)+"   "+exifValue(k)}</Text>:null)}
+                {groups[name].map(k=>exifValue(k)?<Text style={small()}>{t(exifCaption(k))+"   "+exifValue(k)}</Text>:null)}
               </View>:null)}
           </View> : null}
           {right() === "Export" ? <View style={{gap: 11}}>

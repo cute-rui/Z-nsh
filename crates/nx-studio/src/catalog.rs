@@ -1141,9 +1141,21 @@ impl Catalog {
                 return Ok(value);
             }
         }
+        // Avoid materializing a 600 MB RGB16 frame on a phone. The detail
+        // preview remains uncached and reports its real pixel dimensions.
+        let display_edge = if cfg!(target_os = "android") && edge == 0 {
+            3072
+        } else {
+            edge
+        };
         let settings = Output {
-            size: if edge == 0 { "original" } else { "long" }.into(),
-            length: edge,
+            size: if display_edge == 0 {
+                "original"
+            } else {
+                "long"
+            }
+            .into(),
+            length: display_edge,
             quality: if edge == 256 { 3 } else { 5 },
             keep_icc: false,
             space: space.to_owned(),

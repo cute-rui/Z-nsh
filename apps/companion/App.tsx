@@ -1,3 +1,4 @@
+import { exifGroups, exifCaption, exifField, degrees } from "sync-panel";
 import { ThemePanel, icon, cloudSource } from "sync-panel";
 import { Application } from "nsh/desktop";
 import { palette, focusRing, highContrast, toggleContrast, byteSize, distance } from "sync-panel";
@@ -193,6 +194,7 @@ function Companion() {
   const batch=signal<{root:string,active:boolean,summary:string}>({root:'',active:false,summary:''});
   const exports = signal<Data[]>([]);
   const quality = signal(4);
+  const exportEdge=signal(0);
   const localMessage = signal("");
   const arranging=signal("");
   const remote = signal<Data>({});
@@ -1064,13 +1066,13 @@ function Companion() {
               <View style={row}>
                 <Button text="Full screen" press={()=>enlarged.set(true)} />
                 <Button text="Back to grid" press={dismissViewer} />
-                <Button text={full() ? "Fit" : "100%"} press={() => view(!full())} />
+                <Button text={full() ? "Fit" : "Detail preview"} press={() => view(!full())} />
                 <Button text="Before" press={() => view(full(),false,true)} />
                 <Button text="After" press={() => view(full(),false)} />
                 {paths().length<=2?<Button text="Side by side" active={pair()} press={()=>view(full(),!pair())}/>:null}
               </View>
               {viewer().map(item => <View style={{gap: 5}}>
-                <Text style={note()}>{t(item.before?"Before":"After")+"  ·  "+item.name}</Text>
+                <Text style={note()}>{t(item.before?"Before":"After")+"  ·  "+item.name+"  ·  "+item.frame.width+" × "+item.frame.height}</Text>
                 {full() ? <Scroll horizontal><Image src={item.frame.src} style={{width: item.frame.width, height: item.frame.height}} /></Scroll>
                   : <Image src={item.frame.src} style={{width: "100%", height: 300, objectFit: "contain"}} />}
               </View>)}
@@ -1113,7 +1115,7 @@ function Companion() {
               </View>:null}
             <Text style={title()}>{t("Location")}</Text>
             <Text style={note()}>{t("Read one phone location. Confirm to save it to the selected sidecars. Linked files share coordinates.")}</Text>
-            {original()?.location?.gps?<Text style={note()}>{original().location.gps+" µ°"}</Text>:null}
+            {original()?.location?.gps?<Text style={note()}>{degrees(original().location.gps)}</Text>:null}
             <Text style={note()}>{t("Original EXIF stays unchanged. Copies omit EXIF after location edits.")}</Text>
             <View style={row}>
               <Button text="Allow location" press={()=>radio("permissions",{purpose:"location"})}/>
@@ -1187,15 +1189,25 @@ function Companion() {
             {field("destination","Output directory · absolute path")}
             {field("filename","Template · {stem}, {date}, {seq}")}
             <Watermark value={credit()} set={credit.set} request={requestStamp} preview={sample().token===stampToken()?sample().src:""}/>
+            <Text style={note()}>{t("Maximum long edge")}</Text>
+            <View style={row}>
+              {[0,3072,2048].map(edge=><Button literal text={edge?edge+" px":t("Original size")} active={exportEdge()===edge} press={()=>exportEdge.set(edge)}/>)}
+            </View>
+            <Text style={note()}>{t("For large images, choose a smaller copy if the device cannot export at original size.")}</Text>
             <Text style={note()}>{t("JPEG quality")}</Text>
             <View style={row}>{[1,2,3,4,5].map(n => <Button text={String(n)} active={quality()===n} press={() => quality.set(n)} />)}</View>
             <Button text="Export selection" active press={() => {
-              local("export",{target:get("destination"), name:get("filename"), output:{format:"jpeg",credit:credit(),quality:quality(),space:"sRGB",keep_icc:true}});
+              local("export",{target:get("destination"), name:get("filename"), output:{format:"jpeg",size:exportEdge()?"long":"original",length:exportEdge(),credit:credit(),quality:quality(),space:"sRGB",keep_icc:true}});
               switchTab("Tasks");
             }} />
             <Text style={note()}>{localMessage()}</Text>
             <Text style={title()}>{t("EXIF")}</Text>
-            {Object.entries(original()?.exif || {}).map(([k,v]) => <Text style={note()}>{k + "    " + String(v)}</Text>)}
+            {Object.keys(exifGroups).map(name=>exifGroups[name].some(k=>!!exifField(original(),k))?
+              <View style={{gap:5}}>
+                <Text style={title()}>{t(name)}</Text>
+                {exifGroups[name].map(k=>exifField(original(),k)?
+                  <Text style={note()}>{t(exifCaption(k))+"   "+exifField(original(),k)}</Text>:null)}
+              </View>:null)}
           </View> : null}
         </View> : null}
         {tab() === "Settings" ? <View style={card()}>

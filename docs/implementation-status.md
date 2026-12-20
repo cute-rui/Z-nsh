@@ -67,6 +67,8 @@ The [camera card check](https://github.com/cute-rui/Z-nsh/actions/runs/506559508
 
 [Desktop task tracking](https://github.com/cute-rui/Z-nsh/actions/runs/50654699532/job/156303854279) covers waiting, running and completed catalog operations alongside upload and export workers. The desktop [edit inbox](imaging.md#recovering-a-queued-edit-on-desktop) offers review after an interruption while the catalog worker is busy. A separate test process exits while another write holds the database. Recovery rechecks the current source and sidecar. File moves, imports and undo or redo still require manual re-entry if interrupted while waiting.
 
+The [upload bandwidth test](https://github.com/cute-rui/Z-nsh/actions/runs/50657008159/job/156311094691) measured two simultaneous payloads at 254.48 KiB/s with individual limits and 255.02 KiB/s with a shared limit. Both cases target 256 KiB/s combined. The fixture restarts the queue to verify the saved limits. It excludes wireless congestion, carrier overhead and the separate sync worker. The same run passed the forced-exit edit recovery test.
+
 ## Review groups
 
 Read each row as a suggested vertical slice. Combine related rows when one implementation serves them. Each slice includes the data contract, both applicable user entry points, bounded branch tests and evidence from CI. The group numbers organize the backlog and carry no completion claim.

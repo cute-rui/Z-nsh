@@ -1,3 +1,4 @@
+export { exifGroups, exifCaption, exifField, degrees } from "./Exif";
 export { ThemePanel } from "./ThemePanel";
 export { icon, parsePack } from "./Resources";
 import { palette, focusRing, byteSize, dateTime, restoreContrast } from "./Appearance";

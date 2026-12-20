@@ -162,9 +162,7 @@ public final class CameraRadio {
                 case "releaseMemo": MemoCapture.release(data.getString("id"));return "{}";
                 case "pickMedia": ImportMedia.open(context,data.optBoolean("photos"));return "{}";
                 case "releaseMedia": ImportMedia.release(data.getString("id"));return "{}";
-                case "decodeStill":
-                    if (Build.VERSION.SDK_INT>=28) return StillDecoder.decode(context,data);
-                    return "{\"error\":\"This system has no image decoder for this file. Choose a JPEG copy.\"}";
+                case "decodeStill": return StillDecoder.decode(context,data);
                 case "clock": return PhoneContext.clock(data.optBoolean("zoned")).toString();
                 case "locate": return PhoneContext.locate(context,data.getLong("fixId"));
                 case "installRelease": return ReleaseInstaller.request(context, data);

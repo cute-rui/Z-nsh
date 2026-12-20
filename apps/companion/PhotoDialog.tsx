@@ -1,6 +1,6 @@
 import { createAnimatedValue, effect, Image, safeAreaInsets, signal, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
-import { Comparison, t } from "sync-panel";
+import { Comparison, exifCaption, t } from "sync-panel";
 
 export type PhotoFrame = {name: string, before?:boolean, frame: {src: string, width:number, height:number}};
 type Metadata = Record<string,unknown>;
@@ -33,8 +33,8 @@ export function PhotoDialog(props:{image:PhotoFrame,metadata:Metadata,close:()=>
     y.set(clamp(dy,props.image.frame.height*ratio(),box().height));
   }
   effect(()=>{const name=props.image.name; if(name) position(1);});
-  const lines=()=>["camera","lens","shot_at","aperture","iso","exposure","focal","whiteBalance"]
-    .filter(k=>props.metadata[k]!=null).map(k=>k+"   "+String(props.metadata[k])).join("\n");
+  const lines=()=>[t("Preview")+"  "+props.image.frame.width+" × "+props.image.frame.height,...["camera","lens","shot_at","aperture","iso","exposure","focal","whiteBalance"]
+    .filter(k=>props.metadata[k]!=null).map(k=>t(exifCaption(k))+"   "+String(props.metadata[k]))].join("\n");
   return <Dialog open animation="fade" statusBar={{foreground:"light"}} onOpenChange={({open})=>{if(!open) props.close();}}
     style={{flex:1,backgroundColor:"#081315",paddingTop:insets().top,paddingBottom:insets().bottom,
       paddingLeft:insets().left,paddingRight:insets().right}}>
@@ -85,7 +85,7 @@ export function CompareDialog(props:{items:PhotoFrame[],close:()=>void}) {
     <View style={{flexDirection:"row",justifyContent:"space-between",padding:8}}>
       <Command name="Fit" press={()=>{zoom.set("Fit");reset.set(reset()+1);}}/>
       <Command name="50%" press={()=>zoom.set("50%")}/>
-      <Command name="100%" press={()=>zoom.set("100%")}/>
+      <Command name="Preview pixels" press={()=>zoom.set("100%")}/>
       <Command name="Close" press={props.close}/>
     </View>
   </Dialog>;

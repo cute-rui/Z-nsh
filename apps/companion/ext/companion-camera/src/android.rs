@@ -243,12 +243,22 @@ pub fn install(path: &std::path::Path, digest: &str, build: u64) -> nx_sync::Res
         .to_owned())
 }
 
-pub fn decode_still(path: &std::path::Path, edge: u32) -> Result<std::path::PathBuf> {
+pub fn decode_still(path: &std::path::Path, edge: u32) -> Result<(std::path::PathBuf, (u32, u32))> {
     let result = invoke(&json!({"operation":"decodeStill","file":path,"edge":edge}))?;
-    Ok(result["path"]
-        .as_str()
-        .context("Image decoder unavailable")?
-        .into())
+    let dimension = |key: &str| {
+        result[key]
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|n| *n > 0)
+            .context("Missing source dimensions")
+    };
+    Ok((
+        result["path"]
+            .as_str()
+            .context("Image decoder unavailable")?
+            .into(),
+        (dimension("width")?, dimension("height")?),
+    ))
 }
 
 // Runs on the scanner's HandlerThread. The raw frame stays out of the UI

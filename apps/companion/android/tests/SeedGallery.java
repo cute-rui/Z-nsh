@@ -156,10 +156,75 @@ public final class SeedGallery extends Instrumentation {
         }finally{runOnMainSync(host::finish);}
     }
 
+    private static void chunk(DataOutputStream stream,String name,byte[] bytes) throws IOException {
+        byte[] key=name.getBytes("US-ASCII");
+        java.util.zip.CRC32 crc=new java.util.zip.CRC32();
+        crc.update(key);
+        crc.update(bytes);
+        stream.writeInt(bytes.length);
+        stream.write(key);
+        stream.write(bytes);
+        stream.writeInt((int)crc.getValue());
+    }
+
+    // Emit a 100 MP grayscale PNG one line at a time. Never allocate a
+    // full-resolution fixture bitmap in the application under measurement.
+    private void verifyLargeStill(Bundle result) throws Exception {
+        Context app=getTargetContext();
+        File file=File.createTempFile("chart-", ".png",app.getCacheDir());
+        try {
+            try (DataOutputStream out=new DataOutputStream(new FileOutputStream(file))){
+                out.writeLong(0x89504e470d0a1a0aL);
+                byte[] header=java.nio.ByteBuffer.allocate(13).putInt(10000).putInt(10000).put((byte)8).array();
+                chunk(out,"IHDR",header);
+                ByteArrayOutputStream compressed=new ByteArrayOutputStream();
+                try(java.util.zip.DeflaterOutputStream rows=new java.util.zip.DeflaterOutputStream(compressed)){
+                    byte[] line=new byte[10001];
+                    java.util.Arrays.fill(line,1,5001,(byte)36);
+                    java.util.Arrays.fill(line,5001,10001,(byte)210);
+                    for(int i=0;i<10000;i++)rows.write(line);
+                }
+                chunk(out,"IDAT",compressed.toByteArray());
+                chunk(out,"IEND",new byte[0]);
+            }
+            java.lang.reflect.Method command=app.getClassLoader().loadClass("org.znsh.radio.CameraRadio")
+                .getMethod("command",Context.class,String.class);
+            for (int edge:new int[]{256,2048,3072}) {
+                JSONObject request=new JSONObject().put("operation","decodeStill")
+                    .put("file",file.getAbsolutePath()).put("edge",edge);
+                JSONObject reply=new JSONObject((String)command.invoke(null,app,request.toString()));
+                if(reply.getInt("width")!=10000||reply.getInt("height")!=10000)throw new IOException("Lost source size");
+                File preview=new File(reply.getString("path"));
+                try {
+                    android.graphics.BitmapFactory.Options bounds=new android.graphics.BitmapFactory.Options();
+                    bounds.inJustDecodeBounds=true;
+                    android.graphics.BitmapFactory.decodeFile(preview.getPath(),bounds);
+                    int w=bounds.outWidth;
+                    if(w<=0 || w>edge || bounds.outHeight!=w)throw new IOException("Unexpected sampled size");
+                    result.putInt("edge"+edge,w);
+                }finally{if(!preview.delete())throw new IOException("Cannot retire preview");}
+            }
+            java.lang.reflect.Method sample=app.getClassLoader().loadClass("org.znsh.radio.StillDecoder")
+                .getDeclaredMethod("sampled",File.class,int.class,int[].class);
+            sample.setAccessible(true);
+            int[] size=new int[2];
+            Bitmap bitmap=(Bitmap)sample.invoke(null,file,2048,size);
+            try {
+                int w=bitmap.getWidth();
+                if (size[0]!=10000 || size[1]!=10000 || w>2048 ||
+                    Color.red(bitmap.getPixel(0,0))>=Color.red(bitmap.getPixel(w-1,0)))
+                    throw new IOException("Invalid sampled image");
+                result.putInt("legacySample",w);
+            }finally{bitmap.recycle();}
+            result.putLong("afterStillPssKiB",android.os.Debug.getPss());
+        }finally{file.delete();}
+    }
+
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
             verifySessionPrivacy();
+            verifyLargeStill(result);
             verifyCameraStore();
             checkStopAction();
             File root = find(getTargetContext().getFilesDir(), 4);

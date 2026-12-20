@@ -200,16 +200,22 @@ pub(crate) fn render_with_options(
         None
     };
     let path = raw.as_ref().map(|r| r.image.as_path()).unwrap_or(path);
+    // A platform preview reports its full, oriented dimensions. This lets
+    // us keep crops in source pixels without decoding the entire original.
     let edge = if settings.size == "long"
-        && document["crop"].is_null()
-        && document["adjust"]["dustReference"].is_null()
+        && (crate::develop::has_system_decoder()
+            || (document["crop"].is_null() && document["adjust"]["dustReference"].is_null()))
     {
         settings.length
     } else {
         0
     };
     let converted = crate::develop::system_image(path, edge)?;
-    let path = converted.as_deref().unwrap_or(path);
+    let oriented = converted.as_ref().and_then(|image| image.original);
+    let path = converted
+        .as_ref()
+        .map(|image| -> &Path { &image.path })
+        .unwrap_or(path);
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(1200 << 20);
     limits.max_image_width = Some(100_000);
@@ -222,6 +228,14 @@ pub(crate) fn render_with_options(
         w as u64 * h as u64 <= 100_000_000,
         "Image exceeds 100 megapixels"
     );
+    if cfg!(target_os = "android") {
+        let budget = if settings.size == "original" {
+            32_000_000
+        } else {
+            12_000_000
+        };
+        ensure!(u64::from(w)*u64::from(h)<=budget,"This device could not decode this image at the requested size. Try Fit or a JPEG copy.");
+    }
     let orientation = decoder.orientation()?;
     let icc = decoder.icc_profile()?;
     // A raw APP1 copy would disclose hidden or superseded location data.
@@ -243,25 +257,30 @@ pub(crate) fn render_with_options(
     };
     let mut pixels = original.into_rgb16();
     let a = sidecar.adjust.unwrap_or_default();
-    crate::detail::dust(root, &mut pixels, &a)?;
+    crate::detail::dust(root, &mut pixels, &a, oriented)?;
     if let Some(crop) = sidecar.crop {
+        let (source_w, source_h) = oriented.unwrap_or_else(|| pixels.dimensions());
         ensure!(
             crop.x >= 0.
                 && crop.y >= 0.
                 && crop.w >= 1.
                 && crop.h >= 1.
-                && crop.x + crop.w <= pixels.width() as f64
-                && crop.y + crop.h <= pixels.height() as f64,
+                && crop.x + crop.w <= source_w as f64
+                && crop.y + crop.h <= source_h as f64,
             "Crop lies outside image"
         );
-        pixels = imageops::crop_imm(
-            &pixels,
-            crop.x as u32,
-            crop.y as u32,
-            crop.w as u32,
-            crop.h as u32,
-        )
-        .to_image();
+        let scale = |start: f64, len: f64, source: u32, actual: u32| {
+            if source == actual {
+                return (start as u32, len as u32);
+            }
+            let ratio = actual as f64 / source as f64;
+            let first = ((start * ratio).floor() as u32).min(actual - 1);
+            let end = (((start + len) * ratio).ceil() as u32).clamp(first + 1, actual);
+            (first, end - first)
+        };
+        let (x, w) = scale(crop.x, crop.w, source_w, pixels.width());
+        let (y, h) = scale(crop.y, crop.h, source_h, pixels.height());
+        pixels = imageops::crop_imm(&pixels, x, y, w, h).to_image();
         if crop.angle != 0. {
             pixels = transform(&pixels, crop.angle, 0., 0., [0.; 3]);
         }

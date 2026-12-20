@@ -1,5 +1,5 @@
 import { Canvas, Scroll, signal, Text, View } from "nsh";
-import { t } from "sync-panel";
+import { degrees, t } from "sync-panel";
 import { land } from "./Land";
 
 type Marker={id:number,lat:number,lon:number,count:number};
@@ -7,9 +7,6 @@ type Entry={path:string,index:number,gps:string};
 export type PlacesPage={markers:Marker[],entries:Entry[],placed:number,total:number,offset:number,selected:number|null};
 const line={flexDirection:"row" as const,flexWrap:"wrap" as const,gap:7};
 const caption={fontSize:13,color:"#d2e5e2"};
-export function degrees(gps:string){
-  return gps.split(",").map(s=>(Number(s)/1e6).toFixed(6)+"°").join(", ");
-}
 function PlaceButton(p:{text:string,active?:boolean,press:()=>void}){
   return <View role="button" focusable focusVisibleStyle={{borderColor:"#ffe297",borderWidth:2}} accessibilityLabel={p.text} onPress={p.press} style={{backgroundColor:p.active?"#087469":"#294444",padding:9,borderRadius:6}}>
     <Text style={{color:"#ffffff",fontSize:14}}>{p.text}</Text>

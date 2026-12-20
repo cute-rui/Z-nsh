@@ -204,3 +204,12 @@ While an import or another library operation is running, a separate thread stage
 
 After an unexpected exit, open the library and choose **Review interrupted edit**. Review the files and parameters in **Tasks**. The oldest available draft appears first. Use **Apply recovered edits** or **Discard draft** and confirm. Restore missing sources and rescan if necessary. The review checks the current file sizes, modification times and sidecar values again before applying a change. There is no automatic replay. Drafts can include changes saved just before the interruption. A crash before the independent writer finishes can still lose the last request. Undo, redo, file moves and imports do not use this inbox. Export jobs use the separate database queue.
 
+
+## Android large images and EXIF
+
+The library displays the same groups of camera, optics, exposure, rendering and location fields as the workstation. It shows the effective sidecar position and heading. Hiding GPS suppresses the embedded location in these panels. Sharing an original still exposes its original metadata.
+
+For large JPEG, PNG, WebP and BMP images, Android requests an orientation-corrected sRGB preview. Compatible systems also decode HEIF. Android 9 and later use [ImageDecoder](https://developer.android.com/reference/android/graphics/ImageDecoder). The Android 8 fallback uses [BitmapFactory sampling](https://developer.android.com/reference/android/graphics/BitmapFactory.Options) and the [EXIF orientation](https://developer.android.com/reference/android/media/ExifInterface). The application rejects inputs above 100 megapixels. A single **Detail preview** fits a 3072-pixel long edge, comparisons fit 2048 pixels and thumbnails fit 256 pixels. A smaller memory budget, format limitations and power-of-two sampling can reduce these sizes further. The dimensions next to a preview describe its decoded pixels. The crop stays in original image coordinates. A narrow crop may have fewer available detail pixels.
+
+For a JPEG copy, choose the original dimensions or a maximum long edge. Large mobile original-size exports are limited to 32 megapixels and may have lower device limits. Use a smaller output or export from the workstation. Very large TIFF files require the workstation. These limits apply to rendering. Sync and delivery still transfer the original file when requested.
+

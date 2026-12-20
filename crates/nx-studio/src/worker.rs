@@ -849,7 +849,12 @@ impl Worker {
                     "Choose one or two files for before and after"
                 );
                 let mut images = vec![];
-                let edge = if request.original { 0 } else { 2048 };
+                let multiple = paths.len() > 1 || request.compare;
+                let edge = if request.original && !(cfg!(target_os = "android") && multiple) {
+                    0
+                } else {
+                    2048
+                };
                 let space = if request.output.space == "Source" {
                     "sRGB"
                 } else {
