@@ -31,7 +31,7 @@ const baseFilter = { children: true, folder: "", sort: "Name", offset: 0 };
 const editable = ["JPEG", "TIFF", "BMP", "PNG", "WebP"];
 const spaces = ["sRGB", "Adobe RGB", "Display P3", "BT.2020"];
 const tone = ["exposure", "brightness", "contrast", "highlights", "shadows", "whitePoint", "blackPoint", "saturation", "hue"];
-const details = ["wb.temp", "wb.tint", "sharpen.amount", "sharpen.radius", "sharpen.threshold", "nr.luma", "nr.chroma", "lens.vignette", "lens.distortion", "lens.ca"];
+const details = ["wb.temp", "wb.tint", "sharpen.amount", "sharpen.radius", "sharpen.threshold", "midSharp", "clarity", "nr.luma", "nr.chroma", "lens.vignette", "lens.distortion", "lens.ca"];
 function Button(props: {literal?: boolean,  text: string, press: () => void, active?: boolean, dot?: string }) {
   return <View role="button" focusable focusVisibleStyle={focusRing()}
     accessibilityLabel={props.literal?props.text:t(props.text)}
@@ -437,6 +437,7 @@ function Studio() {
           }
         }
       }
+      if(event.importedProfile) change("style",event.importedProfile);
       if (event.recipes) {recipes.set(event.recipes);recipe.set(null);}
       if (event.recipe) recipe.set(event.recipe);
       if (event.preferences) preferences(event.preferences);
@@ -1037,8 +1038,32 @@ function Studio() {
                 </View>)}
               </View> : null}
               {section() === "Presets" ? <View style={{gap: 9}}>
+                <Text style={title()}>{t("Picture Control")}</Text>
+                <Text style={small()}>{t("Current studio styles")}</Text>
+                <View style={row}>
+                  {["Natural","Flat","Vivid","Portrait"].map(style=><Button text={style}
+                    active={edits().styleId==="znsh-v1-"+style.toLowerCase()}
+                    press={()=>edit({styleId:"znsh-v1-"+style.toLowerCase()})}/>)}
+                  <Button text="Off" active={!edits().styleId} press={()=>edit({styleId:null})}/>
+                </View>
+                <Text style={small()}>{t("Quick adjustment")}</Text>
+                <View style={row}>{[-2,-1,0,1,2].map(n=>
+                  <Button text={String(n)} press={()=>edit({adjust:{contrast:n*8,saturation:n*10,
+                    sharpen:{amount:Math.max(0,25+12*n)},midSharp:n*8,clarity:n*5}})}/>)}</View>
+                <Text style={small()}>{t("Quick adjustment sets contrast, saturation, sharpening and clarity.")}</Text>
+                <Text style={title()}>{t("Custom and camera profiles")}</Text>
+                {edits().styleId?<Text style={small()}>{edits().styleId}</Text>:null}
                 {field("style", "Profile ID in color-profiles")}
-                <Button text="Set profile" press={() => edit({styleId: lookup("style") || null})} />
+                <View style={row}>
+                  <Button text="Set profile" press={()=>apply("setProfile",{name:lookup("style")})}/>
+                  <Button text="Match camera" press={()=>apply("setProfile",{name:lookup("style"),patch:{camera:true}})}/>
+                </View>
+                <Text style={small()}>{t("Camera mode checks the profile model against the selected files.")}</Text>
+                {field("profileFile","Profile JSON · absolute path")}
+                <View style={row}>
+                  <Button text="Import profile" press={()=>submit("importProfile",{target:lookup("profileFile")})}/>
+                  <Button text="Export active profile" press={()=>submit("exportProfile",{target:lookup("profileFile")})}/>
+                </View>
                 {field("preset", "Adjustment set · .nxa name")}
                 <View style={row}>
                   <Button text="Save set" press={() => submit("savePreset", {name: lookup("preset")})} />

@@ -1004,7 +1004,10 @@ impl Catalog {
         if let Some(file) = document["adjust"]["dustReference"].as_str() {
             dependencies.push(file.to_owned());
         }
-        if let Some(style) = document["styleId"].as_str() {
+        if let Some(style) = document["styleId"]
+            .as_str()
+            .filter(|id| !crate::picture::built_in(id))
+        {
             dependencies.push(format!("color-profiles/{style}.json"));
         }
         if let Some(list) = document["adjust"]["luts"].as_array() {
@@ -1028,7 +1031,7 @@ impl Catalog {
         }
         let mut digest = Sha1::new();
         digest.update(format!(
-            "v2:{name}:{}:{edge}:{space}:{proof}:{document}",
+            "v3:{name}:{}:{edge}:{space}:{proof}:{document}",
             stamp(&source)?
         ));
         for p in dependencies {

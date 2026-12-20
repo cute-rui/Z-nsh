@@ -4,9 +4,21 @@
 
 An asset such as `Trip/Port.jpg` and its sibling `Trip/port.NEF` use a single `Trip/Port.nxs`. The index matches the stem without regard to ASCII case and preserves existing sidecar names. A second matching sidecar makes the pair ambiguous. Refresh after resolving a conflict. Editing a stale selection is rejected.
 
-The workstation opens library-relative profile and LUT paths. A profile ID identifies `color-profiles/<id>.json`. The renderer processes the source in sRGB, applies the calibrated profile and adjustment fields, then applies enabled user LUTs before output conversion. The **Color** panel accepts a monitor ICC path for display and a soft-proof target. The proof changes the viewer only. For untagged input the working assumption is sRGB. Override it using **Assign source profile**. Choosing an output space converts samples even when embedding is disabled.
+The workstation opens library-relative profile and LUT paths. A custom profile ID identifies `color-profiles/<id>.json`. The renderer processes the source in sRGB, applies the calibrated profile and adjustment fields, then applies enabled user LUTs before output conversion. The **Color** panel accepts a monitor ICC path for display and a soft-proof target. The proof changes the viewer only. For untagged input the working assumption is sRGB. Override it using **Assign source profile**. Choosing an output space converts samples even when embedding is disabled.
 
 Three-dimensional `.cube` files use red-fastest order and an edge length of 2 through 65. Domain limits default to 0 and 1. RGB and Lab layers run in the saved order. Bypassed layers need no file. Store portable assets at the same relative path on each device. The sync service does not install third-party ICC files or LUT libraries.
+
+## Editing and recovery
+
+**Settings → Save each edit** is the default. **Batch edits after a pause** commits the draft to the local library database and groups consecutive adjustments to the same sidecar into one undo step. The workstation writes the sidecar after 900 ms of inactivity, before export, or when you press **Save now**. On restart it replays unfinished writes. If a different edit reached the file in the meantime, the workspace shows the path of a separate recovered draft. Dismissing that notice keeps the draft.
+
+## Picture Control
+
+Choose **Edit → Presets**. Natural, Flat, Vivid and Portrait use versioned studio curves with a luminance-dependent chroma matrix. Their IDs start with `znsh-v1-`. These are creative styles with no claim of fidelity to a camera manufacturer's processing. **Quick adjustment** replaces contrast, saturation, sharpening, mid-frequency sharpening and clarity together. Undo returns to the previous values.
+
+Import a version 1 profile at an absolute JSON path. **Set profile** selects it directly. **Match camera** requires the calibration version and checks the profile's camera name against the model tag of every selected file. **Export active profile** writes the current transform into a new file. Save additional adjustments separately in a preset. Custom profiles must be installed on each receiving device. Reusing an ID with different bytes is refused.
+
+The preview, export and calibration report use the fitted equation at channel spreads through 16 codes, blend toward the trilinear 65³ LUT through 256 codes and use the LUT elsewhere. This keeps all three channels together on the neutral axis.
 
 ## Sequences and automatic corrections
 

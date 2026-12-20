@@ -307,6 +307,40 @@ impl Worker {
                     message = format!("Saved {n} sidecars");
                 }
             }
+            "importProfile" => {
+                let id = crate::picture::import(&session.root, &request.target)?;
+                let _ = events.send(json!({"importedProfile":id}));
+                message = format!("Profile ready · {id}");
+            }
+            "exportProfile" => {
+                let doc = session.asset(selected()?)?.1;
+                let id = doc["styleId"]
+                    .as_str()
+                    .context("Select an active picture style")?;
+                crate::picture::export(&session.root, id, &request.target)?;
+                message = format!("Exported profile · {id}");
+            }
+            "setProfile" => {
+                let set = targets()?;
+                if request.patch["camera"] == true {
+                    let model = crate::picture::camera(&session.root, name)?;
+                    for path in &set {
+                        let meta = crate::catalog::metadata(&relative(&session.root, path)?)?;
+                        let actual = meta["camera"]
+                            .as_str()
+                            .context("No camera model in EXIF. Use custom profile mode.")?;
+                        ensure!(
+                            actual.trim_matches('"').trim().eq_ignore_ascii_case(&model),
+                            "This profile requires {model}"
+                        );
+                    }
+                    message = format!("Camera profile · {model} · {name}");
+                } else {
+                    crate::picture::load(&session.root, name)?;
+                    message = format!("Profile · {name}");
+                }
+                session.edit_immediate(&set, &json!({"styleId":name}))?;
+            }
             "savePreset" | "applyPreset" => {
                 ensure!(
                     !name.is_empty() && !name.contains('/'),

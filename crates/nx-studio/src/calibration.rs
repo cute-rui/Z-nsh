@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, fs, path::Path};
 
-const BINS: usize = 65;
+pub(crate) const BINS: usize = 65;
 pub const STYLES: [&str; 4] = ["auto", "standard", "flat", "vivid"];
 pub type Frame = ImageBuffer<Rgb<u16>, Vec<u16>>;
 
@@ -239,10 +239,13 @@ fn fill<const N: usize>(data: Vec<Option<[f64; N]>>) -> Result<Vec<[f64; N]>> {
         .collect())
 }
 
-fn map(rgb: [u16; 3], tone: &[f64], matrix: &[[f64; 4]]) -> [u16; 3] {
+pub(crate) fn map(rgb: [u16; 3], tone: &[f64], matrix: &[[f64; 4]]) -> [u16; 3] {
     let [p, x, y] = basis(rgb);
-    let k = p * (BINS - 1) as f64 / 65535.;
-    let lo = (k as usize).min(BINS - 2);
+    if tone.len() == 1 {
+        return [tone[0].round() as u16; 3];
+    }
+    let k = p * (tone.len() - 1) as f64 / 65535.;
+    let lo = (k as usize).min(tone.len() - 2);
     let hi = lo + 1;
     let [q] = interpolate(k, lo, hi, [tone[lo]], [tone[hi]]);
     let [a, b, c, d] = interpolate(k, lo, hi, matrix[lo], matrix[hi]);
@@ -274,16 +277,7 @@ pub fn fit(dir: &Path, style: &str) -> Result<()> {
             last
         })
         .collect();
-    let n = LUT_SIZE as usize;
-    let mut samples = Vec::with_capacity(n.pow(3));
-    for r in 0..n {
-        for g in 0..n {
-            for b in 0..n {
-                let rgb = [r, g, b].map(|v| (65535. * v as f64 / (n - 1) as f64).round() as u16);
-                samples.push(map(rgb, &tone, &matrix));
-            }
-        }
-    }
+    let samples = lattice(&tone, &matrix);
     let profile = json!({"schema":1,"id":style,"bins":BINS,"matrix":matrix,"tone":tone,
         "camera":manifest.camera,"calibrationVersion":manifest.version,
         "manifestSha256":hash(&dir.join(format!("{style}.json")))?,
@@ -386,7 +380,7 @@ pub fn verify(dir: &Path, style: &str) -> Result<Value> {
         profile.id == style && profile.schema.value() == 1,
         "Unexpected profile"
     );
-    let lut = ProfileLut::from_data(&profile.lut3d.data).context("Invalid LUT")?;
+    let lut = crate::picture::Transform::custom(profile)?;
     let mut stats = Errors::default();
     visit(dir, &samples, |a, b| stats.add(a, lut.sample16(a), b))?;
     let mut report = stats.report()?;
@@ -418,4 +412,18 @@ mod tests {
             assert_eq!(stats.report().unwrap()["passed"], want);
         }
     }
+}
+
+pub(crate) fn lattice(tone: &[f64], matrix: &[[f64; 4]]) -> Vec<[u16; 3]> {
+    let n = LUT_SIZE as usize;
+    let mut samples = Vec::with_capacity(n.pow(3));
+    for r in 0..n {
+        for g in 0..n {
+            for b in 0..n {
+                let rgb = [r, g, b].map(|v| (65535. * v as f64 / (n - 1) as f64).round() as u16);
+                samples.push(map(rgb, tone, matrix));
+            }
+        }
+    }
+    samples
 }

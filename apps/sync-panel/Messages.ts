@@ -3,6 +3,19 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Current studio styles":["工作站内置风格", "ワークステーションのスタイル"],
+  "Portrait":["人像", "ポートレート"],
+  "Flat":["平面", "フラット"],
+  "Natural":["自然", "ナチュラル"],
+  "Vivid":["鲜艳", "ビビッド"],
+  "Quick adjustment":["快速调整", "クイック調整"],
+  "Quick adjustment sets contrast, saturation, sharpening and clarity.":["快速调整会同时设定对比度、饱和度、锐化和清晰度。", "コントラスト、彩度、シャープネス、明瞭度を一括設定します。"],
+  "Custom and camera profiles":["自定义及相机档案", "カスタム・カメラプロファイル"],
+  "Match camera":["匹配相机", "機種を照合"],
+  "Camera mode checks the profile model against the selected files.":["相机模式会核对档案机型与选中文件的 EXIF。", "選択ファイルの機種とプロファイルを照合します。"],
+  "Profile JSON · absolute path":["档案 JSON · 绝对路径", "プロファイル JSON · 絶対パス"],
+  "Import profile":["导入档案", "プロファイルを読み込む"],
+  "Export active profile":["导出当前档案", "適用中のプロファイルを書き出す"],
   "Sidecar saving for this library":["本图库的边车保存方式", "このライブラリのサイドカー保存"],
   "Save each edit":["每次编辑立即保存", "編集ごとに保存"],
   "Batch edits after a pause":["暂停编辑后合并保存", "編集の一時停止時にまとめて保存"],

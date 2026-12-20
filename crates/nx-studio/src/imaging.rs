@@ -1,11 +1,10 @@
 //! All output sizes go through this 16-bit pipeline. Files are never edited in place.
-use crate::{bounded, calibration::Frame, relative};
+use crate::{calibration::Frame, picture::Transform};
 use anyhow::{ensure, Context, Result};
 use image::{
     codecs::jpeg::JpegEncoder, imageops, DynamicImage, ImageDecoder, ImageEncoder, ImageReader, Rgb,
 };
-use nx_contract::{Adjust, ColorProfile, CurvePoint, Orientation};
-use nx_render::ProfileLut;
+use nx_contract::{Adjust, CurvePoint, Orientation};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{fs, io::Cursor, path::Path};
@@ -294,20 +293,14 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
         .and_then(Value::as_str)
         .unwrap_or_default();
     let source = crate::color::input(root, &mut pixels, icc, assigned)?;
-    let profile = if let Some(style) = sidecar.style_id {
-        let file = relative(root, &format!("color-profiles/{style}.json"))?;
-        let p = ColorProfile::from_json(&String::from_utf8(bounded(&file, 12 << 20)?)?)?;
-        ensure!(
-            p.id == style && p.schema.value() == 1,
-            "Unsupported color profile"
-        );
-        Some(ProfileLut::from_data(&p.lut3d.data).context("Malformed color profile")?)
-    } else {
-        None
-    };
+    let profile = sidecar
+        .style_id
+        .as_deref()
+        .map(|style| crate::picture::load(root, style))
+        .transpose()?;
     crate::optics::correct(&mut pixels, &a);
     crate::detail::texture(&mut pixels, &a)?;
-    grade(&mut pixels, &a, profile.as_ref())?;
+    grade(&mut pixels, &a, profile.as_deref())?;
     crate::color::layers(root, &mut pixels, &a)?;
     crate::detail::grain(&mut pixels, &a);
     if let Some(mark) = &settings.credit {
@@ -400,7 +393,7 @@ fn code(t: f64) -> u16 {
     (t.clamp(0., 1.) * 65535.).round() as u16
 }
 
-fn grade(pixels: &mut Frame, a: &Adjust, profile: Option<&ProfileLut>) -> Result<()> {
+fn grade(pixels: &mut Frame, a: &Adjust, profile: Option<&Transform>) -> Result<()> {
     let value = |key: &str| a.extra.get(key).and_then(Value::as_f64).unwrap_or_default();
     let ev = a.exposure.map(|n| n.value()).unwrap_or(0.);
     let contrast = a.contrast.map_or(0., |n| n.value() / 100.);
@@ -486,6 +479,27 @@ fn grade(pixels: &mut Frame, a: &Adjust, profile: Option<&ProfileLut>) -> Result
                     pixel[j] = (pixel[j] as f64 + edge * (mean * l + (delta[j] - mean) * c)).round()
                         as u16;
                 }
+            });
+        }
+    }
+    // Separate luminance detail bands. Changes in the broader band
+    // concentrate on midtones to spare black and white clipping.
+    for (key, sigma) in [("midSharp", 2.25), ("clarity", 8.)] {
+        let amount = value(key).clamp(-100., 100.) / 100.;
+        if amount != 0. {
+            crate::detail::blur(pixels, sigma, |pixel, soft| {
+                let luminance =
+                    |v: [u16; 3]| (f64::from(v[0]) + 2. * f64::from(v[1]) + f64::from(v[2])) * 0.25;
+                let l = luminance(pixel.0);
+                let t = l / 65535.;
+                let delta = amount
+                    * (l - luminance(soft.0))
+                    * if key == "clarity" {
+                        4. * t * (1. - t)
+                    } else {
+                        1.
+                    };
+                pixel.0 = pixel.0.map(|v| (f64::from(v) + delta).round() as u16);
             });
         }
     }
