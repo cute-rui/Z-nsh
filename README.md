@@ -6,7 +6,13 @@ The Android camera companion and desktop imaging workstation share Rust library 
 
 Open an existing folder by absolute path. **Refresh** indexes changes made outside the app. Choose **Import** for a mounted card, an optional backup volume, date or camera folders and a filename template. Originals with the same base name share one sequence number. Matching content is skipped and name collisions receive a suffix.
 
+**Watch this folder** checks the selected directory every two seconds while idle and reindexes that directory after an entry change. Use **Refresh** for edits made in place, nested folders, or a full scan. In the grid, **Sequence** groups nearby exposures. Choose **Set as cover** to pin a representative exposure. The edit scope defaults to the selection. Switch to **Cover** or **Sequence** to edit the representative or the entire group.
+
 **Multi-select** applies ratings, color labels, protection, adjustments or metadata to the selection. Same-directory RAW and JPEG pairs share one edit history. **View / Compare** shows up to four pictures. The viewer and batch exporter use the same RGB16 renderer. JPEG, TIFF, PNG, BMP and WebP support development. Desktop packages include the [nxraw process](crates/nx-raw/README.md) for supported RAW files. Other indexed formats may only have metadata. Use **Tasks** to retry an export or save a failure list.
+
+**Print** previews the first page and saves a PDF for the system print dialog. **Show** presents photos on the current page. **Video** uses system playback support. Frame and clip export require a trusted, locally installed FFmpeg executable. A stream copy may start at an earlier keyframe.
+
+**Settings** controls the interface language, spacing and shortcut assignments. The language options are English, Chinese and Japanese. Some technical controls and error messages remain in English. Save settings to share preferences through the library. Avoid absolute paths in portable files. Choose **Info** for reusable metadata templates and CSV or TXT exports.
 
 The hidden `.znsh/` directory contains the local index, preview cache, job records and import report. Sidecars, presets and albums stay outside the cache. Keep the index if you need local undo history. See [imaging and calibration](docs/imaging.md) for file conventions.
 
@@ -14,7 +20,11 @@ The hidden `.znsh/` directory contains the local index, preview cache, job recor
 
 Choose a writable folder in **Settings**. On Android the initial location is the app's Library directory. **Nearby** can list BLE cameras, read device information, request a camera Wi-Fi network or resolve PTP services. Allow the requested permissions only for the features you use. For manual connection, enable network control on the camera, join its Wi-Fi and enter its IP address and PTP port in **Cameras**. Confirm the device on the camera when required.
 
+After connecting manually, **Auto-connect on Wi-Fi** can remember one camera for this device and library. It attempts the saved address when Wi-Fi becomes available while the app is running. Only enable it on trusted networks. **Settings → Automatic downloads** saves a rule per camera. Enabling a rule inspects existing files as well as newly added files. The date range uses the camera's local calendar. A minimum rating requires a readable MTP rating. **Pause** halts transfers. Turning a rule off stops new matches and keeps the existing queue.
+
 **Remote** exposes standard controls reported by the connected camera. **Card** lists camera objects. Use **Tasks** for pause, resume and retries, then open **Library** to edit or rate downloads. A verified copy is published only after its saved chunks match their receipts. The receipt verifies local integrity and cannot attest to the original on the card. The companion does not implement a manufacturer-specific authentication exchange. Use the camera's own pairing procedure for models that require one.
+
+Camera files go under `Pictures/Z-nsh/<camera>/<date>` inside the selected library. Dates that cannot be read use `Undated`. In **Library**, select images to adjust geometry, apply an automatic correction or a preset, rank comparable frames by sharpness, preview metadata templates or export JPEG copies. The app stores the default library in private app storage. Back up any originals you need to keep before uninstalling.
 
 The PR workflow assembles the radio library with `apps/companion/android/prepare.py` before packaging. It uses JDK 17 and Android SDK platform 35 or newer. The generated AAR is excluded from version control.
 
@@ -29,6 +39,8 @@ The PR workflow assembles the radio library with `apps/companion/android/prepare
 **Privacy** — Git receives age-encrypted records. Originals and videos retain their original bytes, including location metadata. Restrict access to media storage. Do not put passwords, local filesystem paths or access tokens in portable settings. A lost key cannot be reconstructed from Git.
 
 ## Recovery and verification
+
+Choose **Disconnect storage → Remove saved credentials** after backing up the recovery key. This removes the local keyring entry, including the recovery secret. The originals, local library, media objects and repository are preserved. Revoke provider tokens separately at their issuers when needed.
 
 Sync runs while the app is open. **Sync now** retries interrupted work. **Remove local copy** checks the remote bytes before eviction. **Move to trash** propagates an explicit deletion. Restore from the trash or confirm permanent cleanup after 30 days. Git retains encrypted history. Concurrent field edits merge when possible and conflicting versions remain available as separate entries.
 

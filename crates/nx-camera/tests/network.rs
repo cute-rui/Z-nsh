@@ -18,7 +18,7 @@ fn string(data: &mut Vec<u8>, text: &str) {
 fn capabilities() -> Vec<u8> {
     let mut d = vec![0; 11];
     for list in [
-        &[0x1007u16, 0x1008, 0x100e, 0x1014, 0x1016, 0x101b][..],
+        &[0x1007u16, 0x1008, 0x100e, 0x1014, 0x1016, 0x101b, 0x9803][..],
         &[],
         &[0x500f],
         &[],
@@ -132,6 +132,10 @@ impl Transport for &mut Card {
                 string(&mut d, "20261215T123456");
                 d
             }
+            0x9803 => {
+                assert_eq!(params[1], 0xdc8a);
+                (params[0] as u16).to_le_bytes().to_vec()
+            }
             0x101b => {
                 self.offsets.push(params[1]);
                 let start = params[1] as usize;
@@ -159,5 +163,50 @@ fn transfer_reopens_received_chunks_and_preserves_existing_original() -> Result<
     assert_eq!(card.offsets, [0, 3, 6]);
     assert_eq!(fs::read(root.path().join(saved.name))?, b"abcdefghi");
     assert_eq!(fs::read(root.path().join("image.jpg"))?, b"existing");
+    Ok(())
+}
+
+#[test]
+fn download_rules_require_known_matching_properties_and_valid_dates() -> Result<()> {
+    use nx_camera::rules::{Kind, Rule};
+    let mut card = Card::default();
+    let mut camera = Camera::open(&mut card)?;
+    let mut photo = camera.photo(13)?;
+    assert!(!Rule::default().accepts(&photo, true, None));
+    let mut rule = Rule {
+        enabled: true,
+        rating: 3,
+        protected: true,
+        from: "2026-12-15".into(),
+        until: "2026-12-15".into(),
+        ..Default::default()
+    };
+    rule.validate()?;
+    assert!(!rule.accepts(&photo, true, Some(5)));
+    photo.protected = true;
+    for (code, expected) in [
+        (0, false),
+        (37, false),
+        (38, true),
+        (99, true),
+        (100, false),
+    ] {
+        assert_eq!(rule.accepts(&photo, true, camera.stars(code)?), expected);
+    }
+    assert!(!rule.accepts(&photo, false, Some(5)));
+    rule.wifi_only = false;
+    assert!(rule.accepts(&photo, false, Some(5)));
+    rule.kind = Kind::RAW;
+    assert!(!rule.accepts(&photo, true, Some(5)));
+    photo.name = "IMG.NEF".into();
+    assert!(rule.accepts(&photo, true, Some(5)));
+    photo.captured = "20261216T000000".into();
+    assert!(!rule.accepts(&photo, true, Some(5)));
+    photo.captured.clear();
+    assert!(!rule.accepts(&photo, true, Some(5)));
+    rule.from = "2025-02-29".into();
+    assert!(rule.validate().is_err());
+    rule.from = "2024-02-29".into();
+    rule.validate()?;
     Ok(())
 }

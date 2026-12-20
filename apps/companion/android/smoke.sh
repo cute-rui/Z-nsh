@@ -13,7 +13,11 @@ for attempt in {1..20}; do
     if grep -q 'Saved cameras\|Connect over Wi-Fi\|Camera companion' "$RUNNER_TEMP/home.xml"; then
         sleep 2
         adb shell pidof "$pkg"
+        adb exec-out screencap -p > android-home.png
         python3 apps/companion/android/accessibility.py "$RUNNER_TEMP/home.xml"
+        adb shell pidof "$pkg"
+        adb logcat -b crash -d > android-crash.txt
+        trap - EXIT
         exit 0
     fi
 done

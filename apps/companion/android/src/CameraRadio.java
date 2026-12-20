@@ -13,6 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.json.*;
 
 public final class CameraRadio {
+    static final java.util.concurrent.atomic.AtomicReference<String> transferAction =
+        new java.util.concurrent.atomic.AtomicReference<>("");
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Map<String, JSONObject> services = new ConcurrentHashMap<>();
     private static final BleDiscovery ble = new BleDiscovery();
@@ -155,7 +157,19 @@ public final class CameraRadio {
                     if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(transfer);
                     else context.startService(transfer);
                     return "{}";
-                case "finished": context.stopService(transfer); return "{}";
+                case "finished":
+                    context.stopService(transfer);
+                    Transfers.finished(context, data.optString("outcome"), data.optString("device"));
+                    return "{}";
+                case "network":
+                case "updates":
+                    Network route = requested;
+                    if (route == null && callback == null) route = cm.getActiveNetwork();
+                    NetworkCapabilities caps = route == null ? null : cm.getNetworkCapabilities(route);
+                    boolean ready = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+                    if (data.getString("operation").equals("network")) return new JSONObject().put("wifi", ready).toString();
+                    return new JSONObject().put("network", ready ? Long.toString(route.getNetworkHandle()) : "")
+                        .put("task", transferAction.getAndSet("")).toString();
                 case "status": break;
                 default: return "{\"error\":\"Unknown Android action\"}";
             }

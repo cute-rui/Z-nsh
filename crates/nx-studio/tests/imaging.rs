@@ -129,3 +129,31 @@ fn cube_axis_order_bypass_and_lab_and_icc_output() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn automatic_edits_are_reversible_and_rank_edges_above_a_uniform_field() -> Result<()> {
+    use nx_studio::catalog::{Catalog, Filter};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("cast.tif");
+    let uniform: ImageBuffer<Rgb<u16>, Vec<u16>> =
+        ImageBuffer::from_pixel(40, 40, Rgb([10000, 13000, 17000]));
+    uniform.save(&path)?;
+    let base = json!({"schema":2,"editor":"Z/2"});
+    let flat = render(dir.path(), &path, &base, &Output::default())?;
+    let mut catalog = Catalog::open(dir.path())?;
+    catalog.scan(|_| true)?;
+    let names = ["cast.tif".to_owned()];
+    catalog.edit(&names, &flat.automatic(), "edit")?;
+    let edits = catalog.page(&Filter::default())?["files"][0]["edits"].clone();
+    let corrected = render(dir.path(), &path, &edits, &Output::default())?;
+    let pixel = corrected.pixels[(0, 0)].0;
+    assert!(pixel[0].abs_diff(pixel[2]) < 3);
+    catalog.edit(&names, &serde_json::Value::Null, "undo")?;
+    assert!(catalog.page(&Filter::default())?["files"][0]["edits"]["adjust"].is_null());
+    let mut detailed = flat;
+    let baseline = detailed.sharpness();
+    detailed.pixels[(20, 20)] = Rgb([65535; 3]);
+    assert!(detailed.sharpness() > baseline);
+    assert_eq!(image::open(&path)?.into_rgb16(), uniform);
+    Ok(())
+}

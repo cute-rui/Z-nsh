@@ -334,7 +334,9 @@ function Studio() {
   function adjust(name: string, n: number) {
     if (!Number.isFinite(n)) { failure.set("Enter a number"); return; }
     const [top, child] = name.split(".");
-    edit({adjust: {[top]: child ? {[child]: n} : n}});
+    const patch: Fields = child ? {[child]: n} : {};
+    if (top === "wb" && edits().adjust?.wb?.gains) patch.gains = null;
+    edit({adjust: {[top]: child ? patch : n}});
   }
   function value(name: string) {
     const [top, child] = name.split(".");
@@ -572,6 +574,7 @@ function Studio() {
               <Button text={edits().protect ? "Unprotect" : "Protect"} active={!!edits().protect} press={() => edit({protect: !edits().protect})} />
             </View>
             {renderable() ? <View style={{gap: 10}}>
+              <Button text="Auto contrast and white balance" press={() => apply("auto")} />
               <Choices values={["Light", "Detail", "Geometry", "Color", "Presets", "Advanced"]} value={section()} choose={s => section.set(s)} />
               {section() === "Light" || section() === "Detail" ? (section() === "Light" ? tone : details).map(k =>
                 <View style={row}>

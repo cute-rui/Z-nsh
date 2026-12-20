@@ -2,7 +2,8 @@
 use crate::{
     ptp::{Camera, CameraError, Event, Photo, PROPERTIES},
     ptpip::{Direct, PtpIp, SocketFactory},
-    transfer::receive,
+    rules::{self, Rule},
+    transfer::receive_events,
 };
 use anyhow::{bail, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -22,6 +23,9 @@ use std::{
 };
 
 pub trait Platform: SocketFactory + Send + 'static {
+    fn wifi(&self) -> bool {
+        false
+    }
     fn radio(&self, _: &Value) -> Result<Value> {
         bail!("Radio controls need Android. Connect on the same Wi-Fi network.")
     }
@@ -65,6 +69,10 @@ struct Queue {
     failed: Vec<Photo>,
     paused: bool,
     reserve: u64,
+    #[serde(default)]
+    rule: Rule,
+    #[serde(default)]
+    receipts: std::collections::BTreeSet<String>,
 }
 
 struct Timer {
@@ -81,10 +89,14 @@ struct Worker<P: Platform> {
     link: Option<Camera<PtpIp>>,
     queue: Queue,
     timer: Option<Timer>,
+    candidates: VecDeque<u32>,
+    busy_until: Instant,
+    busy: u8,
     retry: u8,
     next: Instant,
     events: mpsc::SyncSender<String>,
     stop: Arc<AtomicBool>,
+    cancelling: Arc<AtomicBool>,
     photos: Vec<Photo>,
     settings: BTreeMap<u16, i64>,
 }
@@ -106,7 +118,8 @@ impl<P: Platform> Worker<P> {
             &self.dir.join(format!("{}.queue", self.device)),
             &self.queue,
         )?;
-        self.send(json!({"queue":self.queue}));
+        self.send(json!({"queue":{"pending":self.queue.pending,"failed":self.queue.failed,
+            "paused":self.queue.paused, "remaining":self.candidates.len(),"enabled":self.queue.rule.enabled}}));
         Ok(())
     }
     fn init(&mut self, root: &str) -> Result<()> {
@@ -133,6 +146,8 @@ impl<P: Platform> Worker<P> {
         self.timer = None;
         self.target = None;
         self.photos.clear();
+        self.candidates.clear();
+        self.busy = 0;
         self.settings.clear();
         self.device.clear();
         self.queue = Queue::default();
@@ -169,6 +184,7 @@ impl<P: Platform> Worker<P> {
             ))?)
         );
         self.queue = load(&self.dir.join(format!("{id}.queue")))?;
+        self.queue.rule.validate()?;
         self.device = id.clone();
         self.registry.cameras.insert(id.clone(), target.clone());
         self.registry()?;
@@ -177,7 +193,8 @@ impl<P: Platform> Worker<P> {
         self.retry = 0;
         self.target = Some(target);
         self.link = Some(link);
-        self.settings()
+        self.settings()?;
+        self.start_rules()
     }
     fn link(&mut self) -> Result<&mut Camera<PtpIp>> {
         self.link.as_mut().context("Connect a camera first")
@@ -231,13 +248,86 @@ impl<P: Platform> Worker<P> {
         }
         Ok(())
     }
+    fn start_rules(&mut self) -> Result<()> {
+        self.candidates.clear();
+        let rule = self.queue.rule.clone();
+        self.send(json!({"rule":rule,"reserve":self.queue.reserve/1048576}));
+        if !rule.enabled {
+            return Ok(());
+        }
+        if rule.rating > 0 && !self.link()?.info.operations.contains(&0x9803) {
+            bail!("This camera does not provide file ratings. Change the automatic download rule.");
+        }
+        self.candidates = self.link()?.handles()?.into_iter().rev().collect();
+        self.queue()
+    }
+    fn event(&mut self, event: Event) {
+        if let Event::Change { code, parameter } = event {
+            self.send(json!({"event":code,"parameter":parameter}));
+            if self.queue.rule.enabled && code == 0x4002 {
+                if let Some(id) = parameter {
+                    self.candidates.push_front(id);
+                }
+            }
+        }
+    }
+    fn inspect_next(&mut self) -> Result<()> {
+        let Some(&id) = self.candidates.front() else {
+            return Ok(());
+        };
+        let rule = self.queue.rule.clone();
+        let wifi = self.platform.wifi();
+        if !rule.enabled || (rule.wifi_only && !wifi) {
+            self.busy_until = Instant::now() + Duration::from_secs(2);
+            self.status("Waiting for Wi-Fi");
+            return Ok(());
+        }
+        self.candidates.pop_front();
+        let photo = match self.link()?.photo(id) {
+            Err(e)
+                if e.downcast_ref::<CameraError>()
+                    .is_some_and(|e| e.0 == 0x2019)
+                    && self.busy < 4 =>
+            {
+                self.busy_until = Instant::now() + Duration::from_secs(1 << self.busy);
+                self.busy += 1;
+                self.candidates.push_front(id);
+                return Ok(());
+            }
+            other => other?,
+        };
+        self.busy = 0;
+        if !rule.accepts(&photo, wifi, Some(5))
+            || self.queue.receipts.contains(&rules::receipt(&photo))
+            || self.queue.pending.contains(&photo)
+            || self.queue.failed.contains(&photo)
+        {
+            return Ok(());
+        }
+        if rule.rating > 0 {
+            let stars = self.link()?.stars(id)?;
+            if !rule.accepts(&photo, wifi, stars) {
+                if stars.is_none() {
+                    self.status("Camera rating unavailable. File skipped.");
+                }
+                return Ok(());
+            }
+        }
+        self.queue.pending.push_back(photo);
+        self.queue()
+    }
     fn execute(&mut self, r: &Value) -> Result<()> {
         let text = |k: &str| r[k].as_str().unwrap_or("");
         let number = |k: &str| r[k].as_u64().context("Enter a nonnegative number");
         let id = text("id");
         match text("action") {
             "radio" => {
-                self.send(json!({"radio":self.platform.radio(r)?}));
+                let response = self.platform.radio(r)?;
+                if text("operation") == "updates" {
+                    self.send(json!({"updates":response}));
+                } else {
+                    self.send(json!({"radio":response}));
+                }
                 return Ok(());
             }
             "init" => return self.init(text("root")),
@@ -272,6 +362,12 @@ impl<P: Platform> Worker<P> {
                         .context("Unknown camera")?
                         .clone()
                 };
+                if !text("expectedAddress").is_empty() {
+                    ensure!(
+                        !id.is_empty() && t.address.to_string() == text("expectedAddress"),
+                        "Check the saved camera address"
+                    );
+                }
                 self.close();
                 self.status("Connecting…");
                 self.connect(t)?;
@@ -360,6 +456,37 @@ impl<P: Platform> Worker<P> {
                 self.settings()?;
             }
             "browse" => self.browse(number("offset")?.try_into()?)?,
+            "rule" => {
+                self.link()?;
+                let rule: Rule = serde_json::from_value(r["rule"].clone())?;
+                rule.validate()?;
+                if rule.rating > 0 && rule.enabled {
+                    self.link()?.require(0x9803)?;
+                }
+                self.queue.reserve = number("reserve")?
+                    .checked_mul(1048576)
+                    .context("Invalid reserve")?;
+                self.queue.rule = rule;
+                self.queue()?;
+                self.start_rules()?;
+            }
+            "prioritize" | "cancelFile" => {
+                self.link()?;
+                let handle = u32::try_from(number("handle")?)?;
+                let index = self
+                    .queue
+                    .pending
+                    .iter()
+                    .position(|p| p.handle == handle)
+                    .context("File already completed")?;
+                let photo = self.queue.pending.remove(index).unwrap();
+                if text("action") == "prioritize" {
+                    self.queue.pending.push_front(photo);
+                } else {
+                    self.candidates.retain(|id| *id != handle);
+                }
+                self.queue()?;
+            }
             "download" => {
                 self.link()?;
                 let ids = r["ids"].as_array().context("Select camera files")?;
@@ -367,8 +494,13 @@ impl<P: Platform> Worker<P> {
                 self.queue.reserve = number("reserve")?
                     .checked_mul(1048576)
                     .context("Invalid reserve")?;
+                ensure!(
+                    self.queue.pending.len() + self.queue.failed.len() + ids.len() <= 512,
+                    "Finish the current downloads first"
+                );
                 for photo in &self.photos {
                     if ids.contains(&json!(photo.handle)) && !self.queue.pending.contains(photo) {
+                        self.queue.failed.retain(|failed| failed != photo);
                         self.queue.pending.push_back(photo.clone());
                     }
                 }
@@ -377,10 +509,15 @@ impl<P: Platform> Worker<P> {
             }
             "resume" | "pause" | "retry" => {
                 self.link()?;
+                if !id.is_empty() {
+                    ensure!(id == self.device, "Open the matching camera to retry");
+                }
                 if text("action") == "retry" {
                     self.queue.pending.extend(self.queue.failed.drain(..));
                 }
                 self.queue.paused = text("action") == "pause";
+                self.busy = 0;
+                self.busy_until = Instant::now();
                 self.queue()?;
             }
             _ => bail!("Unknown camera action"),
@@ -405,9 +542,7 @@ impl<P: Platform> Worker<P> {
             return Ok(());
         }
         for event in self.link()?.events()? {
-            if let Event::Change { code, parameter } = event {
-                self.send(json!({"event":code,"parameter":parameter}));
-            }
+            self.event(event);
         }
         if self
             .timer
@@ -426,12 +561,38 @@ impl<P: Platform> Worker<P> {
         if self.timer.is_some() || self.queue.paused || self.stop.load(Ordering::Acquire) {
             return Ok(());
         }
+        if Instant::now() < self.busy_until {
+            return Ok(());
+        }
+        if self.queue.pending.is_empty()
+            && !self.candidates.is_empty()
+            && self.queue.failed.len() < 512
+        {
+            let left = self.candidates.len();
+            self.inspect_next()?;
+            if self.candidates.len() != left && self.candidates.len() % 24 == 0 {
+                self.queue()?;
+            }
+        }
         let Some(photo) = self.queue.pending.front().cloned() else {
             return Ok(());
         };
         let stop = self.stop.clone();
         let tx = self.events.clone();
-        let root = self.dir.parent().unwrap().to_owned();
+        let root = match rules::destination(
+            self.dir.parent().unwrap(),
+            &self.link.as_ref().unwrap().info.model,
+            &self.device,
+            &photo,
+        ) {
+            Ok(path) => path,
+            Err(e) => {
+                self.queue.paused = true;
+                self.queue()?;
+                return Err(e);
+            }
+        };
+        let mut deferred = vec![];
         let reserve = self.queue.reserve;
         let mut last = Instant::now();
         let link = self.link.as_mut().context("Camera disconnected")?;
@@ -439,27 +600,60 @@ impl<P: Platform> Worker<P> {
         let mut notification = Instant::now();
         let foreground =
             cfg!(target_os = "android") && platform.radio(&json!({"operation":"transfer"})).is_ok();
-        let result = receive(link, &photo, &root, reserve, |n, total| {
-            if foreground && notification.elapsed() >= Duration::from_secs(1) {
-                let _ = platform.radio(
+        let result = receive_events(
+            link,
+            &photo,
+            &root,
+            reserve,
+            |n, total| {
+                if foreground && notification.elapsed() >= Duration::from_secs(1) {
+                    let _ = platform.radio(
                     &json!({"operation":"transfer","percent":u64::from(n)*100/u64::from(total)}),
                 );
-                notification = Instant::now();
-            }
-            if n == 0 || n == total || last.elapsed() >= Duration::from_millis(150) {
-                let _ =
-                    tx.try_send(json!({"file":photo.name,"received":n,"bytes":total}).to_string());
-                last = Instant::now();
-            }
-            !stop.load(Ordering::Acquire)
-        });
+                    notification = Instant::now();
+                }
+                if n == 0 || n == total || last.elapsed() >= Duration::from_millis(150) {
+                    let _ = tx.try_send(
+                        json!({"file":photo.name,"received":n,"bytes":total}).to_string(),
+                    );
+                    last = Instant::now();
+                }
+                !stop.load(Ordering::Acquire)
+            },
+            |event| {
+                if deferred.len() < 4096 {
+                    deferred.push(event)
+                }
+            },
+        );
+        for event in deferred {
+            self.event(event);
+        }
         if foreground {
-            let _ = platform.radio(&json!({"operation":"finished"}));
+            let outcome = if stop.load(Ordering::Acquire) {
+                "paused"
+            } else if result.is_ok() {
+                "complete"
+            } else {
+                "failed"
+            };
+            let _ = self
+                .platform
+                .radio(&json!({"operation":"finished","outcome":outcome,"device":self.device}));
         }
         match result {
             Ok(download) => {
                 self.queue.pending.pop_front();
+                self.busy = 0;
+                if self.queue.receipts.len() >= 32000 {
+                    self.queue.receipts.pop_first();
+                }
+                self.queue.receipts.insert(rules::receipt(&photo));
                 self.send(json!({"downloaded":download,"status":"Download verified"}));
+            }
+            Err(_) if stop.load(Ordering::Acquire) && self.cancelling.load(Ordering::Acquire) => {
+                self.send(json!({"status":"Download interrupted","clear_progress":true}));
+                return Ok(());
             }
             Err(e)
                 if stop.load(Ordering::Acquire)
@@ -470,8 +664,19 @@ impl<P: Platform> Worker<P> {
                 return Err(e);
             }
             Err(e) if network_error(&e) => return Err(e),
+            Err(e)
+                if self.busy < 4
+                    && e.downcast_ref::<CameraError>()
+                        .is_some_and(|e| e.0 == 0x2019) =>
+            {
+                self.busy_until = Instant::now() + Duration::from_secs(1 << self.busy);
+                self.busy += 1;
+                self.status("Camera busy. Retrying…");
+                return Ok(());
+            }
             Err(e) => {
                 self.queue.pending.pop_front();
+                self.busy = 0;
                 self.queue.failed.push(photo);
                 self.queue()?;
                 return Err(e);
@@ -512,12 +717,14 @@ pub struct Controller {
     requests: mpsc::SyncSender<Value>,
     events: mpsc::Receiver<String>,
     stop: Arc<AtomicBool>,
+    cancelling: Arc<AtomicBool>,
 }
 impl Controller {
     pub fn start(platform: impl Platform) -> Self {
-        let (requests, rx) = mpsc::sync_channel(32);
+        let (requests, rx) = mpsc::sync_channel::<Value>(32);
         let (tx, events) = mpsc::sync_channel(128);
         let stop = Arc::new(AtomicBool::new(false));
+        let cancelling = Arc::new(AtomicBool::new(false));
         let mut worker = Worker {
             platform,
             dir: PathBuf::new(),
@@ -527,17 +734,27 @@ impl Controller {
             link: None,
             queue: Queue::default(),
             timer: None,
+            candidates: VecDeque::new(),
+            busy_until: Instant::now(),
+            busy: 0,
             retry: 0,
             next: Instant::now(),
             events: tx,
             stop: stop.clone(),
+            cancelling: cancelling.clone(),
             photos: vec![],
             settings: BTreeMap::new(),
         };
         std::thread::spawn(move || loop {
             match rx.recv_timeout(Duration::from_millis(60)) {
                 Ok(r) => {
-                    worker.stop.store(false, Ordering::Release);
+                    if matches!(
+                        r["action"].as_str(),
+                        Some("pause" | "cancelFile" | "disconnect" | "init")
+                    ) {
+                        worker.stop.store(false, Ordering::Release);
+                        worker.cancelling.store(false, Ordering::Release);
+                    }
                     if let Err(error) = worker.execute(&r) {
                         worker.error(error);
                     }
@@ -557,6 +774,7 @@ impl Controller {
             requests,
             events,
             stop,
+            cancelling,
         }
     }
     pub fn command(&self, text: &str) -> String {
@@ -569,10 +787,19 @@ impl Controller {
         let Ok(r) = serde_json::from_str::<Value>(text) else {
             return "Invalid request".into();
         };
-        if matches!(r["action"].as_str(), Some("pause" | "disconnect" | "init")) {
+        let stopping = matches!(
+            r["action"].as_str(),
+            Some("pause" | "cancelFile" | "disconnect" | "init")
+        );
+        if stopping {
+            self.cancelling
+                .store(r["action"] == "cancelFile", Ordering::Release);
             self.stop.store(true, Ordering::Release);
         }
         if self.requests.try_send(r).is_err() {
+            if stopping {
+                self.stop.store(false, Ordering::Release);
+            }
             return "Camera is busy".into();
         }
         String::new()

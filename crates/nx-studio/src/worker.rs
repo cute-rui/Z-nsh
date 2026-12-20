@@ -115,6 +115,50 @@ impl Worker {
                 paths,
                 (request.action == "smart").then(|| filter.clone()),
             )?,
+            "auto" | "rank" => {
+                ensure!(!paths.is_empty(), "Select photos first");
+                let rank = request.action == "rank";
+                let mut scores = vec![];
+                let mut seen = std::collections::HashSet::new();
+                let mut photos = if rank { paths.clone() } else { targets()? };
+                // Prefer the JPEG member on Android where the desktop RAW helper is absent.
+                if !rank {
+                    photos.sort_by_key(|p| {
+                        crate::catalog::format(std::path::Path::new(p)) == Some("RAW")
+                    });
+                }
+                for (i, path) in photos.iter().enumerate() {
+                    ensure!(check("Analyzing photos", i, photos.len()), "Cancelled");
+                    let (side, mut doc) = session.asset(path)?;
+                    if !rank && !seen.insert(side) {
+                        continue;
+                    }
+                    doc.as_object_mut().unwrap().remove("adjust");
+                    doc.as_object_mut().unwrap().remove("styleId");
+                    let frame = imaging::render(
+                        &session.root,
+                        &relative(&session.root, path)?,
+                        &doc,
+                        &Output {
+                            size: "long".into(),
+                            length: 1024,
+                            space: "sRGB".into(),
+                            ..Default::default()
+                        },
+                    )?;
+                    if rank {
+                        scores.push((path, frame.sharpness()));
+                    } else {
+                        session.edit(std::slice::from_ref(path), &frame.automatic(), "edit")?;
+                    }
+                }
+                if rank {
+                    scores.sort_by(|a, b| b.1.total_cmp(&a.1));
+                    self.send(json!({"scores":scores}));
+                    return Ok(());
+                }
+                message = format!("Adjusted {} photos", seen.len());
+            }
             "edit" | "reset" | "paste" | "undo" | "redo" => {
                 let n = session.edit(&targets()?, &request.patch, &request.action)?;
                 message = format!("Saved {n} sidecars");

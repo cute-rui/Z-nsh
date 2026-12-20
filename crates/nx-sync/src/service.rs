@@ -134,6 +134,13 @@ fn run(
     status: &Status,
     cache: &mut Option<GitStore>,
 ) -> Result<Value> {
+    if request.action == "disconnect" {
+        *cache = None;
+        keyring(app)?
+            .delete_credential()
+            .map_err(|_| Error::Keyring)?;
+        return Ok(json!({"state":"Disconnected"}));
+    }
     let setup = matches!(request.action.as_str(), "create" | "connect");
     let mut profile = if setup {
         request.profile.ok_or(Error::InvalidConfig)?
@@ -293,7 +300,7 @@ impl SyncService {
                 let current = self.status.lock().unwrap().clone();
                 if matches!(
                     current["state"].as_str(),
-                    Some("Connecting" | "Syncing" | "Paused" | "Keyring")
+                    Some("Connecting" | "Syncing" | "Paused" | "Keyring" | "Disconnected")
                 ) {
                     return Ok(current);
                 }

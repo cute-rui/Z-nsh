@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.znsh.radio">
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
@@ -15,6 +16,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <application>
         <activity android:name="org.znsh.radio.RequestAccess" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+        <activity android:name="org.znsh.radio.OpenTransfers" android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
         <service android:name="org.znsh.radio.Transfers" android:exported="false" android:foregroundServiceType="dataSync"/>
     </application>

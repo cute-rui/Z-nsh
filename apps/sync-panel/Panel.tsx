@@ -67,6 +67,7 @@ function Field(props: { label: string, value: string, set: (value: string) => vo
 export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
   const opened = signal(false);
   const setup = signal(false);
+  const removing = signal(false);
   const root = signal(process.dataDir ? process.dataDir + "/Library" : "");
   const git = signal("");
   const branch = signal("znsh-sync");
@@ -94,6 +95,13 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
   function send(action: string, args: Record<string, unknown> = {}) {
     const status = command(action, args);
     current.set(status);
+    if (status.state === "Disconnected" && previous().root) {
+      previous.set({state:"Idle"});
+      confirm.set(""); folder.set(""); item.set(""); adjust.set(""); document.set("");
+      git.set(""); user.set(""); account.set(""); endpoint.set(""); bucket.set(""); prefix.set("");
+      branch.set("znsh-sync"); region.set("us-east-1"); media.set("Git"); virtualHost.set(false);
+      clearSecrets();
+    }
     if (status.report) {
       if (status.time !== previous().time && status.report.downloaded) libraryRevision.set(libraryRevision()+1);
       previous.set(status);
@@ -143,7 +151,7 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
       <View style={{ ...row, paddingHorizontal: 14, paddingVertical: 9, justifyContent: "space-between" }}>
         <Action text={opened() ? "Back to library" : "Cloud sync"} active press={() => {
           if (opened() && previous().root) libraryRevision.set(libraryRevision() + 1);
-          clearSecrets(); setup.set(false); opened.set(!opened());
+          clearSecrets(); removing.set(false); setup.set(false); opened.set(!opened());
         }} />
         {opened() || previous().root || !["Idle", "Keyring"].includes(current().state) ?
           <Text style={{ ...note, flexShrink: 1 }}>{t(messages[current().state] || current().state)}</Text> : null}
@@ -162,7 +170,20 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
               <View style={row}>
                 <Action text="Sync now" active press={() => send("sync")} />
                 <Action text={current().state === "Paused" ? "Resume" : "Pause"} press={() => send(current().state === "Paused" ? "resume" : "pause")} />
-                <Action text={setup() ? "Close setup" : "Connect storage"} press={() => { clearSecrets(); setup.set(!setup()); }} />
+                <Action text={setup() ? "Close setup" : "Connect storage"} press={() => { clearSecrets(); removing.set(false); setup.set(!setup()); }} />
+                {current().state !== "Disconnected" ? <Action text="Disconnect storage" danger press={() => {
+                  clearSecrets(); setup.set(false); removing.set(true);
+                }} /> : null}
+              </View>
+              {removing() ? <View style={{gap:9}}>
+                <Text style={note}>{t("Keep your recovery key before disconnecting. This removes credentials from this device. Local files, remote files and Git history stay in place.")}</Text>
+                <View style={row}>
+                  <Action text="Remove saved credentials" danger press={() => {removing.set(false); send("disconnect");}} />
+                  <Action text="Cancel" press={() => removing.set(false)} />
+                </View>
+              </View> : null}
+              <View style={{gap:4}}>
+                <Text style={note}>{t("The app contacts your chosen providers while open. Pause to stop automatic sync. Device paths, cache and download tasks stay local.")}</Text>
               </View>
             </View>
             {setup() ? (

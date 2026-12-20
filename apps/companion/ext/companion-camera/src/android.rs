@@ -64,6 +64,9 @@ fn invoke(request: &Value) -> Result<Value> {
 }
 
 impl Platform for Wifi {
+    fn wifi(&self) -> bool {
+        invoke(&json!({"operation":"network"})).is_ok_and(|v| v["wifi"] == true)
+    }
     fn radio(&self, request: &Value) -> Result<Value> {
         ensure!(request["operation"] != "socket", "Internal operation");
         invoke(request)

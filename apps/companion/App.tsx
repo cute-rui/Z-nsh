@@ -1,7 +1,7 @@
 import process from "process";
 import { SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CameraLink, CloudSync, Gallery } from "companion-camera";
-import { cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, signal, Storage, Text, View } from "nsh";
 import { Input } from "nsh/base";
 
 const cloud = new CloudSync();
@@ -45,11 +45,31 @@ function Companion() {
   const state = signal<Data>({status: "Disconnected", cameras: {}, controls: [], files: [], presets: []});
   const page = signal<Data>({files: [], total: 0, offset: 0, albums: []});
   const controls = signal<Data>({port: String(platform.port), interval: "2", count: "1", reserve: "512"});
+  const auto = signal<Data>({});
+  const rule = signal<Data>({enabled:false, kind:"JPEG", protected:false, rating:0, from:"", until:"", wifi_only:true});
+  const revise = (patch: Data) => rule.set({...rule(),...patch});
+  let attempted = "";
+  let lastNetwork = "";
+  let requestedRetry = "";
+  async function remember(id: string) {
+    const preference = id ? {id, root:currentRoot(), address:state().cameras[id].address} : {};
+    try {
+      if (id) await Storage.setItem("camera-link", JSON.stringify(preference));
+      else await Storage.removeItem("camera-link");
+      auto.set(preference);
+      attempted = state().connected ? lastNetwork : "";
+    } catch { error.set("Could not save the camera preference"); }
+  }
   const paths = signal<string[]>([]);
   const handles = signal<number[]>([]);
   const viewer = signal<Data[]>([]);
   const full = signal(false);
   const thumbnails = signal<Data>({});
+  const template = signal<Data>({});
+  const scores = signal<[string,number][]>([]);
+  const exports = signal<Data[]>([]);
+  const quality = signal(4);
+  const localMessage = signal("");
   const remote = signal<Data>({});
   const delay = signal(0);
   const error = signal("");
@@ -65,7 +85,7 @@ function Companion() {
   const field = (k: string, label: string) => <Field name={label} value={get(k)} change={v => set(k, v)} />;
   const doCamera = (action: string, options: Data = {}) => {
     const problem = camera.command(JSON.stringify({action, ...options}));
-    if (problem || options.operation !== "status") error.set(problem);
+    if (problem || !["status","updates"].includes(options.operation)) error.set(problem);
   };
   function local(action: string, options: Data = {}) {
     const problem = gallery.command(JSON.stringify({action, paths: paths(), filter: {children: true, offset: page().offset,
@@ -93,15 +113,45 @@ function Companion() {
       if (!raw) break;
       const event = JSON.parse(raw);
       if (event.error) {error.set(event.error); progress.set("");}
+      if (event.rule) {
+        rule.set(event.rule);
+        if (event.reserve || event.rule.enabled) set("reserve", String(event.reserve));
+      }
+      if (event.updates) {
+        const network = event.updates.network;
+        lastNetwork = network;
+        if (!network) attempted = "";
+        const saved = auto();
+        if (network && attempted !== network && !state().connected && saved.id && saved.root === currentRoot() &&
+            saved.address === state().cameras[saved.id]?.address) {
+          attempted = network;
+          doCamera("connect", {id:saved.id, expectedAddress:saved.address});
+        }
+        if (event.updates.task) {
+          switchTab("Tasks");
+          requestedRetry = event.updates.task === "open" ? "" : event.updates.task;
+          if (requestedRetry && !state().connected) error.set("Reconnect the camera to retry");
+        }
+      }
+      if (requestedRetry && state().connected && requestedRetry === state().id) {
+        doCamera("retry", {id:requestedRetry});
+        requestedRetry = "";
+      }
       if (event.connected === false) {
         state.set({...state(), files: [], controls: [], info: null, queue: null, remaining: 0});
         remote.set({}); handles.set([]);
       }
       if (event.preview) remote.set({...remote(), [event.handle]: event.preview});
+      if (event.clear_progress) progress.set("");
       if (event.file) progress.set(event.file + "  " + Math.floor(event.received * 100 / event.bytes) + "%");
       if (event.downloaded) {progress.set(""); local("scan");}
       if (event.root) {
-        currentRoot.set(event.root); paths.set([]); viewer.set([]); album.set("");
+        currentRoot.set(event.root);
+        scores.set([]); exports.set([]); template.set({}); localMessage.set("");
+        set("destination", event.root + "/Exports");
+        set("filename", "{stem}-{seq}");
+        if (platform.android) Storage.setItem("camera-root", event.root).catch(() => error.set("Could not remember the library"));
+        paths.set([]); viewer.set([]); album.set("");
         local("open", {root: event.root});
       }
       if (!event.preview && !event.idle && !event.error) state.set({...state(), ...event});
@@ -110,6 +160,10 @@ function Companion() {
       const raw = gallery.command("poll");
       if (!raw) break;
       const event = JSON.parse(raw);
+      if (event.scores) scores.set(event.scores);
+      if (event.metadata) template.set(event.metadata);
+      if (event.jobs) exports.set(event.jobs);
+      if (event.message) localMessage.set(event.message);
       if (event.preferences) language.set(event.preferences.language);
       if (event.page) {
         page.set(event.page); thumbnails.set({});
@@ -121,9 +175,25 @@ function Companion() {
     }
   }
   const timer = setInterval(update, 95);
-  const discovery = setInterval(() => { if (platform.android && tab() === "Nearby") radio("status"); }, 1500);
+  const discovery = setInterval(() => {
+    if (platform.android && !progress()) {
+      radio("updates");
+      if (tab() === "Nearby") radio("status");
+    }
+  }, 1500);
   cleanup(() => {clearInterval(timer); clearInterval(discovery);});
-  if (root()) openLibrary();
+  async function start() {
+    if (platform.android) {
+      try {
+        const saved = await Storage.getItem("camera-root");
+        if (saved) root.set(saved);
+        const device = await Storage.getItem("camera-link");
+        if (device) auto.set(JSON.parse(device));
+      } catch { error.set("Could not load camera preferences"); }
+    }
+    if (root()) openLibrary();
+  }
+  start();
   function switchTab(name: string) {
     error.set(""); tab.set(name); confirm.set(""); password.set("");
     if (name === "Library" && currentRoot()) local("scan");
@@ -134,6 +204,10 @@ function Companion() {
     if (!currentRoot()) {error.set("Choose a library in Settings"); return;}
     if (!id && !get("host")) {error.set("Enter the camera IP address"); return;}
     doCamera("connect", {host: get("host"), port: Number(get("port")), name: get("alias"), id});
+  }
+  function changePhoto(patch: Data) {
+    local("edit",{patch});
+    if (viewer().length) view(full());
   }
   function view(original: boolean) {
     full.set(original);
@@ -160,16 +234,18 @@ function Companion() {
               <Text style={note}>{state().cameras[id].model + "  ·  " + state().cameras[id].address}</Text>
               <View style={row}>
                 <Button text="Reconnect" press={() => connect(id)} />
+                <Button text="Auto-connect on Wi-Fi" active={auto().id === id && auto().root === currentRoot()}
+                  press={() => remember(auto().id === id && auto().root === currentRoot() ? "" : id)} />
                 <Button text="Rename" press={() => doCamera("rename", {id, name: get("alias")})} />
                 <Button text={confirm() === id ? "Confirm removal" : "Forget"} press={() => {
-                  if (confirm() === id) {doCamera("forget", {id}); confirm.set("");} else confirm.set(id);
+                  if (confirm() === id) {if (auto().id===id) remember(""); doCamera("forget", {id}); confirm.set("");} else confirm.set(id);
                 }} />
               </View>
             </View>)}
             {state().connected ? <View style={{gap: 8}}>
               <Text style={note}>{state().info.make + "  ·  Firmware " + state().info.firmware + "  ·  " + state().info.serial}</Text>
               <Text style={note}>{"PTP/IP  ·  " + state().address + "  ·  Connected in " + state().connect_ms + " ms"}</Text>
-              <Button text="Disconnect" press={() => doCamera("disconnect")} />
+              <Button text="Disconnect" press={() => {attempted = lastNetwork; doCamera("disconnect");}} />
             </View> : null}
           </View>
           <View style={card}>
@@ -184,6 +260,7 @@ function Companion() {
         {tab() === "Nearby" ? <View style={{gap: 10}}>
           <View style={card}>
             <Text style={title}>{t("Nearby cameras")}</Text>
+            <Text style={note}>{state().radio?.wifi || "Select a camera access point"}</Text>
             <Text style={note}>{t("Bluetooth identifies nearby cameras. You can connect by Wi-Fi address without Bluetooth.")}</Text>
             <View style={row}>
               <Button text="Allow discovery" press={() => radio("permissions", {purpose: "ble"})} />
@@ -202,7 +279,6 @@ function Companion() {
           </View>
           <View style={card}>
             <Text style={title}>{t("Camera Wi-Fi")}</Text>
-            <Text style={note}>{state().radio?.wifi || "Select a camera access point"}</Text>
             <Button text="Allow nearby Wi-Fi" press={() => radio("permissions", {purpose: "wifi"})} />
             {field("ssid", "Network name")}
             <Field name="WPA2 password · only used to join" value={password()} secret change={v => password.set(v)} />
@@ -269,6 +345,15 @@ function Companion() {
           </View>
         </View> : null}
         {tab() === "Tasks" ? <View style={card}>
+          {exports().length ? <View style={{gap:6}}>
+            <Text style={title}>{t("Export")}</Text>
+            {exports().map(job => <View style={{gap:5}}>
+              <Text style={note}>{job.source + " · " + job.state}</Text>
+              {job.error ? <Text style={note}>{job.error}</Text> : null}
+              {["failed","interrupted","cancelled"].includes(job.state) ?
+                <Button text="Retry" press={() => local("retry",{id:job.id})} /> : null}
+            </View>)}
+          </View> : null}
           <Text style={title}>{t("Camera downloads")}</Text>
           <Text style={note}>{(state().queue?.pending?.length || 0) + " pending  ·  " + (state().queue?.failed?.length || 0) + " failed"}</Text>
           <View style={row}>
@@ -276,7 +361,14 @@ function Companion() {
             <Button text="Retry failed" press={() => doCamera("retry")} />
           </View>
           {state().downloaded ? <Text style={note}>{"Last verified   " + state().downloaded.name + "  ·  " + state().downloaded.bytes + " bytes"}</Text> : null}
-          {(state().queue?.pending || []).map((file: Data) => <Text style={note}>{file.name}</Text>)}
+          {state().queue?.remaining ? <Text style={note}>{t("Checking camera files") + "  " + state().queue.remaining}</Text> : null}
+          {(state().queue?.pending || []).map((file: Data) => <View style={{gap:5}}>
+            <Text style={note}>{file.name}</Text>
+            <View style={row}>
+              <Button text="Move up" press={() => doCamera("prioritize",{handle:file.handle})} />
+              <Button text="Cancel" press={() => doCamera("cancelFile",{handle:file.handle})} />
+            </View>
+          </View>)}
           {(state().queue?.failed || []).map((file: Data) => <Text style={{color: "#973319"}}>{file.name}</Text>)}
         </View> : null}
         {tab() === "Library" ? <View style={{gap: 10}}>
@@ -329,6 +421,21 @@ function Companion() {
             <Button text={original()?.edits.protect ? "Unprotect" : "Protect"} press={() => local("edit", {patch: {protect: !original()?.edits.protect}})} />
             {field("album", "Album name")}
             <Button text="Save selection as album" press={() => local("album", {name: get("album")})} />
+            <Text style={title}>{t("Geometry")}</Text>
+            <View style={row}>
+              {["Rotate90","Rotate180","Rotate270","FlipHorizontal","FlipVertical"].map(v =>
+                <Button text={v} active={original()?.edits.orientation===v}
+                  press={() => changePhoto({orientation:original()?.edits.orientation===v ? null : v})} />)}
+            </View>
+            {field("crop","Crop · x,y,width,height,angle")}
+            <View style={row}>
+              <Button text="Apply crop" press={() => changePhoto({crop:get("crop") || null})} />
+              <Button text="Reset geometry" press={() => changePhoto({crop:null,orientation:null})} />
+            </View>
+            <Button text="Auto contrast and white balance" press={() => {local("auto"); if (viewer().length) view(full());}} />
+            <Button text="Rank by sharpness" press={() => local("rank")} />
+            {scores().filter(([name]) => paths().includes(name)).map(([name,value]) =>
+              <Button literal text={name + "  ·  " + value.toFixed(1)} press={() => {paths.set([name]);view(false);}} />)}
             {field("presetName", "Adjustment set name")}
             <Button text="Apply preset" press={() => local("applyPreset", {name: get("presetName")})} />
             {["headline","caption","rights","author","subject"].map(k => <View style={{gap: 6}}>
@@ -338,6 +445,33 @@ function Companion() {
                 if (s) local("edit", {patch: {[k]: k === "subject" ? s.split(",").map((v: string) => v.trim()) : s}});
               }} />
             </View>)}
+            <Text style={title}>{t("Metadata templates")}</Text>
+            {field("metadataName","Template name")}
+            <View style={row}>
+              <Button text="Save template" press={() => {
+                const patch:Data={};
+                for (const key of ["headline","caption","author","rights","subject","gps","captureTime"]) {
+                  const value=original()?.edits[key];
+                  if (value != null) patch[key]=value;
+                }
+                local("saveMetadata",{name:get("metadataName"),patch});
+              }} />
+              <Button text="Preview fields" press={() => local("previewMetadata",{name:get("metadataName")})} />
+            </View>
+            {Object.keys(template()).length ? <View style={{gap:7}}>
+              <Text style={note}>{JSON.stringify(template())}</Text>
+              <Button text="Apply fields" press={() => local("edit",{patch:template()})} />
+            </View> : null}
+            <Text style={title}>{t("Export")}</Text>
+            {field("destination","Output directory · absolute path")}
+            {field("filename","Template · {stem}, {date}, {seq}")}
+            <Text style={note}>{t("JPEG quality")}</Text>
+            <View style={row}>{[1,2,3,4,5].map(n => <Button text={String(n)} active={quality()===n} press={() => quality.set(n)} />)}</View>
+            <Button text="Export selection" active press={() => {
+              local("export",{target:get("destination"), name:get("filename"), output:{format:"jpeg",quality:quality(),space:"sRGB",keep_icc:true}});
+              tab.set("Tasks");
+            }} />
+            <Text style={note}>{localMessage()}</Text>
             <Text style={title}>{t("EXIF")}</Text>
             {Object.entries(original()?.exif || {}).map(([k,v]) => <Text style={note}>{k + "    " + String(v)}</Text>)}
           </View> : null}
@@ -353,6 +487,24 @@ function Companion() {
           <Button text="Open library" active press={openLibrary} />
           {field("reserve", "Minimum free space after download · MiB")}
           <Text style={note}>{(Number(page().cache || 0) / 1048576).toFixed(1) + " MiB of previews"}</Text>
+          <Text style={title}>{t("Automatic downloads")}</Text>
+          {!state().connected ? <Text style={note}>{t("Connect a camera first")}</Text> : <View style={{gap:9}}>
+            <Text style={note}>{state().info.model}</Text>
+            <Text style={note}>{t("When enabled, check the entire card and new photos. Files with unavailable ratings cannot pass a minimum rating.")}</Text>
+            <View style={row}>
+              <Button text="Enabled" active={rule().enabled} press={() => revise({enabled:!rule().enabled})} />
+              <Button text="Protected only" active={rule().protected} press={() => revise({protected:!rule().protected})} />
+              <Button text="Wi-Fi only" active={rule().wifi_only} press={() => revise({wifi_only:!rule().wifi_only})} />
+            </View>
+            <View style={row}>{["JPEG","RAW","Photo","Video","All"].map(kind =>
+              <Button text={kind} active={kind===rule().kind} press={() => revise({kind})} />)}</View>
+            <Text style={note}>{t("Minimum rating")}</Text>
+            <View style={row}>{[0,1,2,3,4,5].map(rating => <Button text={String(rating)} active={rule().rating===rating}
+              press={() => revise({rating})} />)}</View>
+            <Field name="From · YYYY-MM-DD" value={rule().from} change={from => revise({from})} />
+            <Field name="Until · YYYY-MM-DD" value={rule().until} change={until => revise({until})} />
+            <Button text="Save camera rule" active press={() => doCamera("rule", {rule:rule(),reserve:Number(get("reserve"))})} />
+          </View>}
           <Button text="Clear previews" press={() => local("clear", {name: ""})} />
           <Button text="Allow transfer notifications" press={() => radio("permissions", {purpose: "notifications"})} />
         </View> : null}

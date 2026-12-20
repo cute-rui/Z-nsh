@@ -243,7 +243,7 @@ impl Property {
     }
 }
 pub struct Camera<T> {
-    transport: T,
+    pub(crate) transport: T,
     pub info: DeviceInfo,
 }
 impl<T: Transport> Camera<T> {

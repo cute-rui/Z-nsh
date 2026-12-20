@@ -478,3 +478,74 @@ pub fn export(
     temp.persist_noclobber(dest)?;
     Ok(data.len() as u64)
 }
+
+impl Rendered {
+    /// Trim extreme tails for tonal range and estimate gray-world gains from
+    /// midtones. Flat or fully saturated images keep neutral defaults.
+    pub fn automatic(&self) -> Value {
+        let mut levels = [0usize; 256];
+        let mut sum = [0f64; 3];
+        for pixel in self.pixels.pixels() {
+            let [r, g, b] = pixel.0.map(|v| f64::from(v) / 65535.);
+            let l = (0.2126 * r + 0.7152 * g + 0.0722 * b) * 255.;
+            levels[l.round().clamp(0., 255.) as usize] += 1;
+            if l > 12. && l < 243. && r.max(g).max(b) < 0.99 && r.min(g).min(b) > 0.01 {
+                for (total, c) in sum.iter_mut().zip([r, g, b]) {
+                    *total += decode(c);
+                }
+            }
+        }
+        let samples = levels.iter().sum::<usize>();
+        let percentile = |target: usize| {
+            let mut n = 0;
+            for (i, count) in levels.iter().enumerate() {
+                n += count;
+                if n > target {
+                    return i as f64 / 2.55;
+                }
+            }
+            100.
+        };
+        let low = percentile(samples / 100);
+        let high = percentile(samples.saturating_sub(1 + samples / 100));
+        let (black, white) = if high - low >= 10. {
+            (low.min(25.), high.max(65.))
+        } else {
+            (0., 100.)
+        };
+        let mean = sum.iter().sum::<f64>() / 3.;
+        let gains = sum.map(|c| {
+            if c > 0. {
+                (mean / c).clamp(0.5, 2.)
+            } else {
+                1.
+            }
+        });
+        serde_json::json!({"adjust":{"blackPoint":black.round(),"whitePoint":white.round(),"wb":{"gains":gains}}})
+    }
+
+    /// Variance of the discrete Laplacian. Compare matching frames at the
+    /// same preview size. Noise and different subjects can skew the order.
+    pub fn sharpness(&self) -> f64 {
+        let (w, h) = self.pixels.dimensions();
+        if w < 3 || h < 3 {
+            return 0.;
+        }
+        let gray = |x, y| {
+            let [r, g, b] = self.pixels[(x, y)].0.map(f64::from);
+            (0.2126 * r + 0.7152 * g + 0.0722 * b) / 257.
+        };
+        let (mut mean, mut sum, mut count) = (0., 0., 0.);
+        for y in 1..h - 1 {
+            for x in 1..w - 1 {
+                let lap = gray(x - 1, y) + gray(x + 1, y) + gray(x, y - 1) + gray(x, y + 1)
+                    - 4. * gray(x, y);
+                count += 1.;
+                let diff = lap - mean;
+                mean += diff / count;
+                sum += diff * (lap - mean);
+            }
+        }
+        sum / count
+    }
+}

@@ -3,6 +3,13 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Auto contrast and white balance":["自动对比度和白平衡","コントラストとホワイトバランスを自動補正"],
+  "Rank by sharpness":["按清晰度排序","鮮明度で並べ替え"],
+  "Automatic downloads":["自动下载","自動ダウンロード"],"Auto-connect on Wi-Fi":["Wi-Fi 自动连接","Wi-Fi で自動接続"],
+  "Checking camera files":["检查相机文件","カメラ内のファイルを確認中"],"Move up":["优先下载","優先する"],
+  "Enabled":["启用","有効"],"Protected only":["仅受保护项","保護された項目のみ"],"Wi-Fi only":["仅 Wi-Fi","Wi-Fi のみ"],
+  "When enabled, check the entire card and new photos. Files with unavailable ratings cannot pass a minimum rating.":["启用后检查整张卡和新拍摄的照片。设置最低星级后，将跳过无法读取评级的文件。","有効にするとカード全体と新しい写真を確認します。最低評価を設定すると評価を取得できないファイルは除外されます。"],
+  "Photo":["照片","写真"],"All":["全部","すべて"],"Save camera rule":["保存相机规则","カメラのルールを保存"],
   "Cameras":["相机","カメラ"], "Nearby":["附近","周辺"], "Remote":["遥控","リモート"], "Card":["存储卡","カード"],
   "Library":["图库","ライブラリ"], "Tasks":["任务","タスク"], "Settings":["设置","設定"], "Camera companion":["相机伴侣","カメラアプリ"],
   "Disconnected":["未连接","未接続"], "Connected":["已连接","接続済み"], "Connecting…":["连接中…","接続中…"],
@@ -30,6 +37,9 @@ const strings: Record<string, [string, string]> = {
   "Changing the folder disconnects the camera. Use the same folder in Cloud sync to share edits.":["切换文件夹会断开相机连接。请在云同步中选择相同文件夹以共享编辑。","フォルダを変更するとカメラが切断されます。編集内容を共有するにはクラウド同期で同じフォルダを選んでください。"],
   "Minimum free space after download · MiB":["下载后预留空间（MiB）","ダウンロード後の空き容量（MiB）"], "Clear previews":["清理预览","プレビューを削除"],
   "Allow transfer notifications":["允许传输通知","転送通知を許可"], "Language":["语言","言語"], "Save settings":["保存设置","設定を保存"],
+  "Disconnect storage":["断开云存储","ストレージを切断"],"Remove saved credentials":["移除已保存凭据","保存した認証情報を削除"],
+  "Keep your recovery key before disconnecting. This removes credentials from this device. Local files, remote files and Git history stay in place.":["断开前请备份恢复密钥。仅移除此设备保存的凭据，本地文件、云端文件和 Git 历史均保留。","切断前に復旧キーを保存してください。この端末の認証情報を削除します。端末とクラウドのファイル、Git 履歴は保持します。"],
+  "The app contacts your chosen providers while open. Pause to stop automatic sync. Device paths, cache and download tasks stay local.":["应用打开时会连接所选服务商。暂停可停止自动同步。本机路径、缓存和下载任务保留在本机。","アプリの使用中に選択したサービスに接続します。一時停止で自動同期を止められます。端末のパス、キャッシュ、ダウンロードタスクは端末内に残ります。"],
   "Cloud sync":["云同步","クラウド同期"],"Back to library":["返回图库","ライブラリに戻る"],"Private library":["私有图库","プライベートライブラリ"],
   "Encrypted edits, ratings, albums, presets and settings · original files are off by default.":["编辑、评级、相册、预设和设置均加密。默认关闭原片同步。","編集、評価、アルバム、プリセットと設定は暗号化されます。元画像の同期は初期設定でオフです。"],
   "Resume":["继续","再開"], "Pause":["暂停","一時停止"], "Sync now":["立即同步","今すぐ同期"], "Connect storage":["连接存储","ストレージ接続"],

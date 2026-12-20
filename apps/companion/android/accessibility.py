@@ -1,5 +1,7 @@
 """Inspect Android system and app accessibility bounds on a disposable emulator."""
 import re
+import subprocess
+import time
 import sys
 import xml.etree.ElementTree as ET
 
@@ -25,3 +27,35 @@ for node in nodes:
         for candidate in nodes:
             if label(candidate) == "Connect camera":
                 assert rect(candidate)[3] <= rect(node)[1], "Connection action overlaps navigation"
+
+def tap(name):
+    left, top, right, bottom = button(name)
+    subprocess.run(["adb", "shell", "input", "tap", str((left+right)//2), str((top+bottom)//2)], check=True)
+
+
+def wait_for(name):
+    global nodes
+    for _ in range(5):
+        time.sleep(0.6)
+        subprocess.run(["adb", "shell", "uiautomator", "dump", "/sdcard/znsh.xml"], check=True)
+        document = subprocess.check_output(["adb", "exec-out", "cat", "/sdcard/znsh.xml"])
+        nodes = list(ET.fromstring(document).iter("node"))
+        if any(label(n) == name for n in nodes):
+            return
+    raise AssertionError((name, [label(n) for n in nodes if label(n)]))
+
+
+# Exercise the JNI bridge from the packaged application without granting
+# Bluetooth, location, notification or media access.
+tap("Nearby")
+wait_for("Use the current Wi-Fi network")
+tap("Settings")
+wait_for("Language")
+tap("中文")
+wait_for("云同步")
+tap("日本語")
+wait_for("クラウド同期")
+tap("English")
+wait_for("Cloud sync")
+tap("Cameras")
+wait_for("Saved cameras")

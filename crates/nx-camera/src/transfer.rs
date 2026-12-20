@@ -59,7 +59,18 @@ pub fn receive<T: Transport>(
     photo: &Photo,
     root: &Path,
     reserve: u64,
+    progress: impl FnMut(u32, u32) -> bool,
+) -> Result<Download> {
+    receive_events(camera, photo, root, reserve, progress, |_| {})
+}
+
+pub(crate) fn receive_events<T: Transport>(
+    camera: &mut Camera<T>,
+    photo: &Photo,
+    root: &Path,
+    reserve: u64,
     mut progress: impl FnMut(u32, u32) -> bool,
+    mut on_event: impl FnMut(crate::ptp::Event),
 ) -> Result<Download> {
     ensure!(
         root.is_absolute() && root.is_dir(),
@@ -137,7 +148,9 @@ pub fn receive<T: Transport>(
             .push((data.len() as u32, Sha256::digest(&data).into()));
         receipt.write(&record)?;
         offset += data.len() as u32;
-        camera.events()?;
+        for event in camera.events()? {
+            on_event(event);
+        }
     }
     file.sync_all()?;
     let mut verify = fs::File::open(&part)?;

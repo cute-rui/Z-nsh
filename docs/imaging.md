@@ -8,6 +8,20 @@ The workstation opens library-relative profile and LUT paths. A profile ID ident
 
 Three-dimensional `.cube` files use red-fastest order and an edge length of 2 through 65. Domain limits default to 0 and 1. RGB and Lab layers run in the saved order. Bypassed layers need no file. Store portable assets at the same relative path on each device. The sync service does not install third-party ICC files or LUT libraries.
 
+## Sequences and automatic corrections
+
+A sequence contains at least two distinct sidecars in one folder. The index uses EXIF camera model, body serial number when available and a gap of at most one second between consecutive exposures. A JPEG and its paired RAW count once. Choosing a cover changes the local index only. An automatic group is an estimate, especially when two cameras omit serial numbers. Check the group before applying edits to all members.
+
+**Copy adjustments** selects the full adjustment object. **Paste** replaces that object when all fields are selected. Deselect fields to merge only the chosen fields into each target. History is recorded per sidecar.
+
+The automatic correction analyzes a preview up to 1024 pixels on the long edge. It estimates black and white points from the first and last percentiles and uses the linear-light channel averages of unclipped midtones for white balance. It ignores the previous grade and keeps the crop. The estimates are editable and reversible. The sharpness score uses Laplacian variance at the same preview size. Noise and differences in subject matter can affect the result.
+
+## Print and video
+
+The contact sheet preview and PDF share paper size, orientation, gutters, margins, grid and profile settings. To preserve physical dimensions, select actual size in the system print dialog. Device paper handling and measured printer output still require independent checks.
+
+Video playback depends on codecs installed with the platform. Enter the source frames per second for frame stepping. **Save current frame** decodes a PNG at the requested timestamp. **Save clip** copies streams to a new MP4 without re-encoding. Use a new destination path for either operation. Variable-rate sources and keyframes can affect timing.
+
 ## Headless export
 
 The `nxexport` executable accepts an input file, a new output filename and a JSON options argument. It resolves the sibling sidecar and uses the source directory as the profile root. Existing files are never replaced.

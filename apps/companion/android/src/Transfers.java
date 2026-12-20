@@ -2,28 +2,51 @@ package org.znsh.radio;
 
 import android.app.*;
 import android.content.*;
+import android.content.pm.PackageManager;
 import android.os.*;
 
 public final class Transfers extends Service {
     @Override public IBinder onBind(Intent i) { return null; }
-    @Override public int onStartCommand(Intent i, int flags, int startId) {
-        NotificationManager manager = getSystemService(NotificationManager.class);
+
+    private static PendingIntent tasks(Context ctx, String retry) {
+        Intent intent = new Intent(ctx, OpenTransfers.class);
+        if (retry != null) intent.putExtra("retry", retry);
+        return PendingIntent.getActivity(ctx, retry == null ? 0 : 1, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static Notification.Builder notification(Context ctx) {
+        NotificationManager manager = ctx.getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(new NotificationChannel("transfer", "Transfers", NotificationManager.IMPORTANCE_LOW));
             manager.createNotificationChannel(new NotificationChannel("camera", "Camera events", NotificationManager.IMPORTANCE_DEFAULT));
             manager.createNotificationChannel(new NotificationChannel("system", "System notices", NotificationManager.IMPORTANCE_DEFAULT));
         }
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
-            ? new Notification.Builder(this, "transfer") : new Notification.Builder(this);
-        Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
-        if (launch != null) {
-            builder.setContentIntent(PendingIntent.getActivity(this, 0, launch,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+            ? new Notification.Builder(ctx, "transfer") : new Notification.Builder(ctx);
+        return builder.setContentTitle("Camera companion").setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setOnlyAlertOnce(true).setContentIntent(tasks(ctx, null));
+    }
+
+    static void finished(Context ctx, String outcome, String device) {
+        if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return;
+        if (outcome.equals("paused")) return;
+        boolean failed = outcome.equals("failed");
+        Notification.Builder builder = notification(ctx).setAutoCancel(true)
+            .setSmallIcon(failed ? android.R.drawable.stat_notify_error : android.R.drawable.stat_sys_download_done)
+            .setContentText(failed ? "Download interrupted. Review tasks." : "Download verified");
+        if (failed && !device.isEmpty()) {
+            builder.addAction(new Notification.Action.Builder(android.R.drawable.ic_popup_sync,
+                "Retry", tasks(ctx, device)).build());
         }
-        int percent = i == null ? 0 : i.getIntExtra("percent", 0);
-        startForeground(47, builder.setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Camera companion").setContentText("Downloading camera files")
-            .setOngoing(true).setOnlyAlertOnce(true).setProgress(100, percent, percent == 0).build());
+        ctx.getSystemService(NotificationManager.class).notify(failed ? 49 : 48, builder.build());
+    }
+
+    @Override public int onStartCommand(Intent i, int flags, int startId) {
+        int percent = i == null ? 0 : Math.max(0, Math.min(100, i.getIntExtra("percent", 0)));
+        startForeground(47, notification(this).setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentText("Downloading camera files").setOngoing(true)
+            .setProgress(100, percent, percent == 0).build());
         return START_NOT_STICKY;
     }
     @Override public void onTimeout(int startId, int type) { stopSelf(); }
