@@ -51,7 +51,7 @@ receiver = (companion / "android/src/CameraRadio.java").read_text()
 receiver += (companion / "android/src/UsbHost.java").read_text()
 for action in calls:
     assert action in allowed and f'"{action}"' in receiver, f"Unreachable camera action {action}"
-assert not allowed.intersection({"intervalService","sessionHealth","socket","installRelease","decodeStill","usbOpen","usbRead","usbWrite"})
+assert not allowed.intersection({"cameraStore","intervalService","sessionHealth","socket","installRelease","decodeStill","usbOpen","usbRead","usbWrite"})
 
 for item in manifest.findall("uses-permission"):
     name=item.get(android+"name")
@@ -62,7 +62,11 @@ for item in manifest.findall("uses-permission"):
         assert item.get(android+"maxSdkVersion")=="30",name
 
 service=next(s for s in application.findall("service") if s.get(android+"name")=="org.znsh.radio.IntervalShooting")
-assert service.get(android+"exported")=="false" and service.get(android+"foregroundServiceType")=="connectedDevice"
+# apkanalyzer can print a symbolic flag or the binary manifest integer.
+kind=service.get(android+"foregroundServiceType","0")
+assert service.get(android+"exported")=="false",service.attrib
+print("Interval shooting service type",kind)
+assert kind=="connectedDevice" or int(kind,0)==0x10,service.attrib
 assert "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" in permissions
 assert "android.permission.WAKE_LOCK" in permissions
 assert "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" not in permissions

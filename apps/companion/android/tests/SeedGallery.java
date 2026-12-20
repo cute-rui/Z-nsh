@@ -125,6 +125,10 @@ public final class SeedGallery extends Instrumentation {
         Context app=getTargetContext();
         java.lang.reflect.Method command=app.getClassLoader().loadClass("org.znsh.radio.CameraRadio")
             .getMethod("command",Context.class,String.class);
+        android.content.pm.ServiceInfo service=app.getPackageManager().getServiceInfo(
+            new android.content.ComponentName(app,"org.znsh.radio.IntervalShooting"),0);
+        if(service.exported||service.getForegroundServiceType()!=android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            throw new IOException("Unexpected interval service permissions");
         android.content.Intent launcher=app.getPackageManager().getLaunchIntentForPackage(app.getPackageName());
         launcher.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
         Activity host=startActivitySync(launcher);
