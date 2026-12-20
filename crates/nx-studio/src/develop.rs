@@ -17,7 +17,7 @@ fn binary() -> Result<PathBuf> {
     Ok(program)
 }
 pub fn available() -> bool {
-    binary().is_ok()
+    has_system_decoder() || binary().is_ok()
 }
 pub struct Developed {
     _temp: tempfile::TempDir,
@@ -86,7 +86,8 @@ pub(crate) fn system_image(path: &Path, edge: u32) -> Result<Option<Converted>> 
         && matches!(format, Some("JPEG" | "PNG" | "WebP" | "BMP"))
         && image::image_dimensions(path)
             .is_ok_and(|(w, h)| u64::from(w) * u64::from(h) > 8_000_000);
-    if !heif && !large {
+    let system_raw = format == Some("RAW") && has_system_decoder();
+    if !heif && !large && !system_raw {
         return Ok(None);
     }
     if heif && STILL.get().is_none() {
@@ -154,6 +155,27 @@ mod tests {
         assert_eq!(cropped.pixels.dimensions(), (16, 6));
         assert!(!src.with_file_name("znsh-decoded-test.png").exists());
         assert_eq!(std::fs::read(src)?, b"opaque system image");
+
+        // The mobile upload path keeps the original. JPEG conversion uses
+        // only the pixels from the registered platform decoder.
+        let dng = root.path().join("chart.dng");
+        std::fs::write(&dng, b"system raw")?;
+        let settings = crate::imaging::Output {
+            size: "long".into(),
+            length: 256,
+            quality: 3,
+            ..Default::default()
+        };
+        let bytes = crate::imaging::render(
+            root.path(),
+            &dng,
+            &crate::catalog::empty_document(),
+            &settings,
+        )?
+        .encode(&settings)?;
+        let jpeg = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)?;
+        assert_eq!((jpeg.width(), jpeg.height()), (32, 12));
+        assert_eq!(std::fs::read(dng)?, b"system raw");
         Ok(())
     }
 }

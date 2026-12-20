@@ -156,6 +156,35 @@ public final class SeedGallery extends Instrumentation {
         }finally{runOnMainSync(host::finish);}
     }
 
+    private void verifyBayerChart(Bundle result) throws Exception {
+        Context app=getTargetContext();
+        File file=File.createTempFile("bayer-", ".dng",app.getCacheDir());
+        try {
+            try (InputStream in=getContext().getAssets().open("chart.dng");FileOutputStream out=new FileOutputStream(file)){
+                byte[] buf=new byte[8192];
+                int count;
+                while((count=in.read(buf))!=-1)out.write(buf,0,count);
+            }
+            long original=file.length();
+            java.lang.reflect.Method command=app.getClassLoader().loadClass("org.znsh.radio.CameraRadio")
+                .getMethod("command",Context.class,String.class);
+            JSONObject request=new JSONObject().put("operation","decodeStill").put("file",file.getAbsolutePath()).put("edge",0);
+            JSONObject reply=new JSONObject((String)command.invoke(null,app,request.toString()));
+            if(reply.has("error"))throw new IOException("Bayer DNG: "+reply.getString("error"));
+            File preview=new File(reply.getString("path"));
+            try {
+                Bitmap image=android.graphics.BitmapFactory.decodeFile(preview.getPath());
+                if(image==null)throw new IOException("No Bayer preview");
+                try{
+                    if(image.getWidth()!=160||image.getHeight()!=96 || file.length()!=original ||
+                        Color.green(image.getPixel(16,16))>=Color.green(image.getPixel(144,16)))
+                        throw new IOException("DNG sample geometry or ramp changed");
+                    result.putString("bayer","160x96");
+                }finally{image.recycle();}
+            }finally{preview.delete();}
+        }finally{file.delete();}
+    }
+
     private static void chunk(DataOutputStream stream,String name,byte[] bytes) throws IOException {
         byte[] key=name.getBytes("US-ASCII");
         java.util.zip.CRC32 crc=new java.util.zip.CRC32();
@@ -225,6 +254,7 @@ public final class SeedGallery extends Instrumentation {
         try {
             verifySessionPrivacy();
             verifyLargeStill(result);
+            verifyBayerChart(result);
             verifyCameraStore();
             checkStopAction();
             File root = find(getTargetContext().getFilesDir(), 4);

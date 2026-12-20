@@ -194,11 +194,12 @@ pub(crate) fn render_with_options(
     simulation: crate::presentation::PrintOptions,
 ) -> Result<Rendered> {
     let original_path = path;
-    let raw = if crate::catalog::format(path) == Some("RAW") {
-        Some(crate::develop::decode(path)?)
-    } else {
-        None
-    };
+    let raw =
+        if crate::catalog::format(path) == Some("RAW") && !crate::develop::has_system_decoder() {
+            Some(crate::develop::decode(path)?)
+        } else {
+            None
+        };
     let path = raw.as_ref().map(|r| r.image.as_path()).unwrap_or(path);
     // A platform preview reports its full, oriented dimensions. This lets
     // us keep crops in source pixels without decoding the entire original.

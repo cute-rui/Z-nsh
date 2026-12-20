@@ -16,7 +16,7 @@ cat >AndroidManifest.xml <<'XML'
 XML
 javac -classpath "$jar" -target 8 -source 8 -d classes "$source_file"
 "$sdk/d8" --min-api 26 --lib "$jar" --output . classes/org/znsh/galleryfixture/*.class
-"$sdk/aapt" package -I "$jar" -M AndroidManifest.xml -F base.apk
+"$sdk/aapt" package -I "$jar" -A "$RUNNER_TEMP/mobile-chart" -M AndroidManifest.xml -F base.apk
 "$sdk/aapt" add base.apk classes.dex
 "$sdk/zipalign" -f 4 base.apk fixture.apk
 "$sdk/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android fixture.apk

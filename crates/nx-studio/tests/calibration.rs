@@ -137,6 +137,9 @@ fn linear_bayer_holdout() -> Result<()> {
     let samples = (0..11)
         .map(|shot| bayer(dir, shot))
         .collect::<Result<Vec<_>>>()?;
+    if let Some(output) = std::env::var_os("NX_CI_BAYER_CHART") {
+        fs::copy(dir.join("chart-1.dng"), output)?;
+    }
     let path = dir.join("standard-ab.json");
     let mut study = json!({"camera":"Z-nsh Bayer CI","version":"simulation-v1","samples":samples});
     fs::write(&path, study.to_string())?;

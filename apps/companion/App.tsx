@@ -173,7 +173,7 @@ function Companion() {
     viewId++;enlarged.set(false);pair.set(false);viewer.set([]);
   }
   function movePhoto(step:number) {
-    const images=page().files.filter((a: Data) => ["JPEG","PNG","TIFF","WebP","BMP"].includes(a.format));
+    const images=page().files.filter((a: Data) => ["JPEG","PNG","TIFF","WebP","BMP","HEIF","RAW"].includes(a.format)&&(!["HEIF","RAW"].includes(a.format)||!!thumbnails()[a.path]||a.path===viewer()[0]?.name));
     const next=images[images.findIndex((a:Data)=>a.path===viewer()[0]?.name)+step];
     if (next) {
       paths.set([next.path]);view(false);
@@ -1083,6 +1083,7 @@ function Companion() {
                   {thumbnails()[f.path] ? <Image src={thumbnails()[f.path]} style={{width: "100%", height: "100%", objectFit: "contain"}} /> : null}
                 </View>
                 <Text style={note()}>{f.name}</Text>
+                {f.format==="RAW"&&!thumbnails()[f.path]?<Text style={note()}>{t("RAW needs a compatible system decoder")}</Text>:null}
                 {f.format==="HEIF"&&!thumbnails()[f.path]?<Text style={note()}>{t("HEIF needs a compatible system decoder")}</Text>:null}
                 <Text style={note()}>{(f.edits.rating || 0) + " ★   " + (f.linked ? "RAW + JPEG" : f.format)}</Text>
               </View>)}
@@ -1189,6 +1190,8 @@ function Companion() {
             {field("destination","Output directory · absolute path")}
             {field("filename","Template · {stem}, {date}, {seq}")}
             <Watermark value={credit()} set={credit.set} request={requestStamp} preview={sample().token===stampToken()?sample().src:""}/>
+            {page().files.some((file:Data)=>file.format==="RAW"&&paths().includes(file.path))?
+              <Text style={{color:palette().warning}}>{t("RAW conversion uses the device decoder. Some cameras provide only an embedded preview. The JPEG will use those pixels.")}</Text>:null}
             <Text style={note()}>{t("Maximum long edge")}</Text>
             <View style={row}>
               {[0,3072,2048].map(edge=><Button literal text={edge?edge+" px":t("Original size")} active={exportEdge()===edge} press={()=>exportEdge.set(edge)}/>)}

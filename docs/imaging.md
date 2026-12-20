@@ -213,3 +213,8 @@ For large JPEG, PNG, WebP and BMP images, Android requests an orientation-correc
 
 For a JPEG copy, choose the original dimensions or a maximum long edge. Large mobile original-size exports are limited to 32 megapixels and may have lower device limits. Use a smaller output or export from the workstation. Very large TIFF files require the workstation. These limits apply to rendering. Sync and delivery still transfer the original file when requested.
 
+
+### RAW copies on Android
+
+The companion tries the system decoder for RAW files. A camera may supply an embedded JPEG or a DNG that the device can develop. [Skia's RAW implementation](https://github.com/google/skia/blob/main/src/codec/SkRawCodec.cpp) can select the embedded preview. Decoder availability varies by build and camera. Check the preview and dimensions before choosing the JPEG quality. Unsupported originals stay available for transfer. Use the desktop RAW helper for full development where supported. The Android instrumentation uses the synthetic Bayer DNG from the linear calibration job. It contains no embedded JPEG.
+

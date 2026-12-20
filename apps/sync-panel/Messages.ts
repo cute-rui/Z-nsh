@@ -4,6 +4,8 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "RAW needs a compatible system decoder":["RAW 需要兼容的系统解码器", "RAW に対応するシステムデコーダーが必要です"],
+  "RAW conversion uses the device decoder. Some cameras provide only an embedded preview. The JPEG will use those pixels.":["RAW 转换使用设备解码器。部分相机只提供内嵌预览图，此时导出的 JPEG 将使用预览图像素。", "RAW 変換には端末のデコーダーを使用します。埋め込みプレビューしか利用できない場合、JPEG はその画素から作成されます。"],
   "Maximum long edge":["最长边上限", "長辺の上限"],
   "Original size":["原始尺寸", "元のサイズ"],
   "For large images, choose a smaller copy if the device cannot export at original size.":["设备无法按原尺寸导出大图时，请选择较小的副本。", "大きな画像を元のサイズで書き出せない場合は小さいコピーを選んでください。"],
