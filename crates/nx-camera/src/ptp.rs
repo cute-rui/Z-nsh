@@ -151,7 +151,7 @@ pub struct Photo {
     pub thumb: u32,
 }
 impl Photo {
-    fn parse(handle: u32, bytes: &[u8]) -> Result<Self> {
+    fn parse(handle: u32, bytes: &[u8]) -> Result<(Self, u32)> {
         let mut d = Dataset(bytes);
         let storage = d.dword()?;
         let format = d.word()?;
@@ -162,21 +162,26 @@ impl Photo {
         d.take::<8>()?;
         let width = d.dword()?;
         let height = d.dword()?;
-        d.take::<18>()?;
+        d.dword()?; // ImageBitDepth
+        let parent = d.dword()?;
+        d.take::<10>()?;
         let name = d.string()?;
         let captured = d.string()?;
-        Ok(Self {
-            handle,
-            storage,
-            format,
-            protected,
-            bytes,
-            name,
-            captured,
-            width,
-            height,
-            thumb,
-        })
+        Ok((
+            Self {
+                handle,
+                storage,
+                format,
+                protected,
+                bytes,
+                name,
+                captured,
+                width,
+                height,
+                thumb,
+            },
+            parent,
+        ))
     }
 }
 pub const PROPERTIES: &[(u16, &str)] = &[
@@ -295,6 +300,9 @@ impl<T: Transport> Camera<T> {
         (0..n).map(|_| d.dword()).collect()
     }
     pub fn photo(&mut self, id: u32) -> Result<Photo> {
+        self.card_photo(id).map(|(file, _)| file)
+    }
+    pub(crate) fn card_photo(&mut self, id: u32) -> Result<(Photo, u32)> {
         self.require(0x1008)?;
         Photo::parse(id, &self.transport.operation(0x1008, &[id], None, 8192)?)
     }

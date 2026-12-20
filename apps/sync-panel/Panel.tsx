@@ -6,6 +6,10 @@ export { Comparison, fitsGpu, cellLayout, limitShift, shiftForScale } from "./Co
 import { language, t } from "./Messages";
 export { language, t };
 export const libraryRevision = signal(0);
+// The gallery can request one known original. Keep connection credentials,
+// document contents and account controls inside the private sync panel.
+type CloudSource = {root:string, media:string[], online:Set<string>, download:(path:string)=>void};
+export const cloudSource=signal<CloudSource|null>(null);
 import process from "process";
 import { AudioPlayer, effect, cleanup, Image, network, openUrl, Picker, Scroll, signal, Storage, Text, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
@@ -267,7 +271,7 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
     }
     current.set(status);
     if (status.state === "Disconnected" && previous().root) {
-      previous.set({state:"Idle"}); remoteOnly.clear();search.set("");refreshList();
+      cloudSource.set(null);previous.set({state:"Idle"}); remoteOnly.clear();search.set("");refreshList();
       confirm.set(""); folder.set(""); item.set(""); adjust.set(""); document.set("");
       git.set(""); user.set(""); account.set(""); endpoint.set(""); bucket.set(""); prefix.set("");
       branch.set("znsh-sync"); region.set("us-east-1"); media.set("Git"); virtualHost.set(false);
@@ -277,6 +281,13 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
       if (status.revision !== previous().revision && (status.report.downloaded||status.report.applied)) libraryRevision.set(libraryRevision()+1);
       previous.set(status);
       remoteOnly=new Set(status.report.online);
+      if(props.android && status.root){
+        const library=status.root, revision=status.revision;
+        const media=status.report.items.filter(path=>!/[.](?:nxs|nxa|json)$/i.test(path));
+        cloudSource.set({root:library,media,online:remoteOnly,download:path=>{
+          if(previous().revision===revision && previous().root===library && remoteOnly.has(path))send("download",{path});
+        }});
+      }
       refreshList();
     }
   }
@@ -298,7 +309,7 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
     if(sendingReport())checkDelivery(command("reportDestination",{report_region:reportRegion()}));
     send("poll",{known:previous().revision||""});
   }, 2000);
-  cleanup(() => clearInterval(timer));
+  cleanup(() => {clearInterval(timer);if(props.android)cloudSource.set(null);});
   function clearSecrets() {
     scanningKey=false;
     visibleLink.set("");shareReview.set("");

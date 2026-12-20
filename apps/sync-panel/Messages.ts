@@ -4,6 +4,13 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Cloud":["云端", "クラウド"],
+  "Cloud library":["云端图库", "クラウドライブラリ"],
+  "Open Cloud sync to connect a library or check the latest sync.":["请打开“云同步”连接图库或查看最近的同步结果。", "「クラウド同期」でライブラリを接続するか、最新の同期結果を確認してください。"],
+  "Open the same library in Settings and Cloud sync.":["请在“设置”和“云同步”中打开同一个图库。", "「設定」と「クラウド同期」で同じライブラリを開いてください。"],
+  "Show in library":["在图库中显示", "ライブラリに表示"],
+  "Local library":["本机图库", "端末のライブラリ"],
+  "RAW + JPEG":["RAW + JPEG", "RAW + JPEG"],
   "Apply to saved cameras":["应用到已保存的相机", "登録済みカメラに適用"],
   "Choose up to eight cameras of this model. Disconnect parallel downloads first. Stop recording and shooting on every body.":["最多选择八台同型号相机。请先断开并行下载，并停止每台相机的录制和拍摄。", "同じ機種のカメラを8台まで選べます。並行ダウンロードを切断し、すべてのカメラの録画と撮影を停止してください。"],
   "Review preset":["核对预设", "プリセットを確認"],

@@ -446,15 +446,23 @@ impl<P: Platform> Worker<P> {
         let ids = link.handles()?;
         let total = ids.len();
         let mut photos = vec![];
+        let mut folders = vec![];
         for id in ids.into_iter().rev().skip(offset).take(24) {
-            let photo = link.photo(id)?;
+            let (photo, parent) = link.card_photo(id)?;
             if photo.format != 0x3001 {
+                folders.push(parent);
                 photos.push(photo);
             }
         }
+        let groups = rules::card_groups(
+            photos
+                .iter()
+                .zip(folders)
+                .map(|(f, parent)| (f.storage, parent, f.name.as_str())),
+        );
         self.card_revision += 1;
         self.send(
-            json!({"files":photos,"total":total,"offset":offset,"cardRevision":self.card_revision}),
+            json!({"files":photos,"cardGroups":groups,"total":total,"offset":offset,"cardRevision":self.card_revision}),
         );
         self.photos = photos.clone();
         for photo in photos {

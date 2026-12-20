@@ -36,7 +36,7 @@ def inspect_targets(names):
     print(f"Verified {len(names)} distinct accessible navigation targets at {density} dpi")
 
 
-inspect_targets(["Cloud sync", "Privacy", "Cameras", "Nearby", "Remote", "Card", "Library", "Tasks", "Settings"])
+inspect_targets(["Cloud sync", "Privacy", "Cameras", "Nearby", "Remote", "Card", "Library", "Cloud", "Tasks", "Settings"])
 cloud = button("Cloud sync")
 assert cloud[1] > 0 and cloud[3] > cloud[1]
 for node in nodes:

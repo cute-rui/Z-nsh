@@ -1,4 +1,4 @@
-import { ThemePanel, icon } from "sync-panel";
+import { ThemePanel, icon, cloudSource } from "sync-panel";
 import { Application } from "nsh/desktop";
 import { palette, focusRing, highContrast, toggleContrast, byteSize, distance } from "sync-panel";
 import { CompareDialog, PhotoDialog, type PhotoFrame } from "./PhotoDialog";
@@ -45,6 +45,42 @@ function setting(code: number, value: number) {
   return String(value);
 }
 function toggle<T>(list: T[], value: T) { return list.includes(value) ? list.filter(item => item !== value) : [...list, value]; }
+
+function CloudPhotos(props:{root:string,open:(path:string)=>void}){
+  const query=signal("");
+  const offset=signal(0);
+  const online=signal(false);
+  const files=()=>{
+    const source=cloudSource();
+    if(!source || props.root!==source.root)return [];
+    const q=query().trim().toLowerCase();
+    return source.media.filter(path=>(!online()||source.online.has(path))&&(!q||path.toLowerCase().includes(q)));
+  };
+  const start=()=>Math.min(offset(),Math.max(0,Math.ceil(files().length/24)-1)*24);
+  return <View style={card()}>
+    <Text style={title()}>{t("Cloud library")}</Text>
+    {!cloudSource()?<Text style={note()}>{t("Open Cloud sync to connect a library or check the latest sync.")}</Text>:
+    props.root!==cloudSource()?.root?<Text style={note()}>{t("Open the same library in Settings and Cloud sync.")}</Text>:
+    <View style={{gap:8}}>
+      <Field name="Search synced paths" value={query()} change={s=>{query.set(s);offset.set(0);}}/>
+      <View style={row}>
+        <Button text="All files" active={!online()} press={()=>{online.set(false);offset.set(0);}}/>
+        <Button text="Cloud only" active={online()} press={()=>{online.set(true);offset.set(0);}}/>
+        <Text style={note()}>{files().length}</Text>
+      </View>
+      {files().slice(start(),start()+24).map(path=><View style={{gap:5}}>
+        <Text style={note()}>{path}</Text>
+        {cloudSource()?.online.has(path)?
+          <Button literal text={t("Download")+" · "+path.split("/").pop()} press={()=>cloudSource()?.download(path)}/>:
+          <Button literal text={t("Show in library")+" · "+path.split("/").pop()} press={()=>props.open(path)}/>}
+      </View>)}
+      <View style={row}>
+        {start()>0?<Button text="Previous page" press={()=>offset.set(start()-24)}/>:null}
+        {start()+24<files().length?<Button text="Next page" press={()=>offset.set(start()+24)}/>:null}
+      </View>
+    </View>}
+  </View>;
+}
 
 function Companion() {
   const tab = signal("Cameras");
@@ -508,7 +544,7 @@ function Companion() {
       <Text style={note()}>{progress() || t(state().status)}</Text>
     </View>
     <View style={row}>
-      {["Cameras", "Nearby", "Remote", "Card", "Library", "Tasks", "Settings"].map(s =>
+      {["Cameras", "Nearby", "Remote", "Card", "Library", "Cloud", "Tasks", "Settings"].map(s =>
         <Button text={s} active={tab() === s} press={() => switchTab(s)} />)}
     </View>
     {arranging()?<View style={row}><Text style={note()}>{arranging()}</Text><Button text="Cancel" press={()=>gallery.command("cancel")}/></View>:null}
@@ -850,12 +886,41 @@ function Companion() {
             </View>:null}
           </View>
           <View style={row}>
-            {state().files.map((f: Data) => <View role="button" focusable focusVisibleStyle={focusRing()} accessibilityLabel={f.name+" · "+byteSize(f.bytes)+(f.protected?" · "+t("Protected"):"")} accessibilityState={{selected:handles().includes(f.handle)}} onPress={() => {confirm.set("");handles.set(toggle(handles(), f.handle));}} style={{
-              padding: 7, gap: 5, minHeight:48, width: 146, borderRadius: 8, backgroundColor: handles().includes(f.handle) ? palette().selection : palette().inset}}>
-              {remote()[f.handle] ? <Image src={remote()[f.handle]} style={{width: 132, height: 105, objectFit: "contain"}} /> : null}
-              <Text style={note()}>{f.name}</Text>
-              <Text style={note()}>{byteSize(f.bytes) + (f.protected ? " · "+t("Protected") : "")}</Text>
-            </View>)}
+            {(state().cardGroups||[]).map((indices:number[])=>{
+              const files:Data[]=indices.map(i=>state().files[i]);
+              const ids=files.map(file=>file.handle);
+              const full=()=>ids.every(id=>handles().includes(id));
+              const jpeg=files.find(file=>/\.jpe?g$/i.test(file.name));
+              const pair=files.length===2;
+              const preview=()=>remote()[jpeg?.handle]||remote()[files[0].handle]||remote()[files[1]?.handle];
+              return <View style={{padding:7,gap:5,width:pair?"100%":140,borderRadius:8,backgroundColor:palette().inset}}>
+                {preview()?<View role="button" focusable focusVisibleStyle={focusRing()}
+                  accessibilityLabel={files.map(f=>f.name).join(" + ")} accessibilityState={{selected:full()}}
+                  onPress={()=>{
+                    confirm.set("");
+                    const others=handles().filter(id=>!ids.includes(id));
+                    handles.set(full()?others:others.concat(ids));
+                  }}><Image src={preview()} style={{width:"100%",height:105,objectFit:"contain"}}/></View>:null}
+                {pair?<View style={row}>
+                  <Button text="RAW + JPEG" active={full()} press={()=>{
+                    confirm.set("");
+                    const others=handles().filter(id=>!ids.includes(id));
+                    handles.set(full()?others:others.concat(ids));
+                  }}/>
+                  <Button text="JPEG only" active={handles().includes(jpeg?.handle)&&!full()} press={()=>{
+                    confirm.set("");handles.set(handles().filter(id=>!ids.includes(id)).concat(jpeg!.handle));
+                  }}/>
+                </View>:null}
+                {files.map(f=><View role="button" focusable focusVisibleStyle={focusRing()}
+                  accessibilityLabel={f.name+" · "+byteSize(f.bytes)+(f.protected?" · "+t("Protected"):"")}
+                  accessibilityState={{selected:handles().includes(f.handle)}}
+                  onPress={()=>{confirm.set("");handles.set(toggle(handles(),f.handle));}}
+                  style={{padding:5,gap:4,minHeight:48,borderRadius:6,backgroundColor:handles().includes(f.handle)?palette().selection:palette().control}}>
+                  <Text style={note()}>{f.name}</Text>
+                  <Text style={note()}>{byteSize(f.bytes)+(f.protected?" · "+t("Protected"):"")}</Text>
+                </View>)}
+              </View>;
+            })}
           </View>
           <View style={row}>
             {state().offset ? <Button text="Previous" press={() => browse(state().offset - 24)} /> : null}
@@ -938,9 +1003,14 @@ function Companion() {
           </View>)}
           {(state().queue?.failed || []).map((file: Data) => <Text style={{color: palette().danger}}>{file.name}</Text>)}
         </View> : null}
+        {tab()==="Cloud"?<CloudPhotos root={currentRoot()} open={path=>{
+          dismissViewer(); paths.set([]); album.set("");set("query",path.split("/").pop()||"");
+          switchTab("Library");
+          local("list",{filter:{children:true,offset:0,album:"",query:get("query"),sort:"Modified",descending:true}});
+        }}/>:null}
         {tab() === "Library" ? <View style={{gap: 10}}>
           <View style={card()}>
-            <Text style={title()}>{"Local library  ·  " + page().total}</Text>
+            <Text style={title()}>{t("Local library")+"  ·  " + page().total}</Text>
             {memo().id?<View style={{gap:7}}>
               <Text style={title()}>{t("Voice memo")}</Text>
               <Text style={note()}>{memo().path}</Text>

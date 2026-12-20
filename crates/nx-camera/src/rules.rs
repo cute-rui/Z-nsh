@@ -209,3 +209,64 @@ pub(crate) fn destination(
     }
     Ok(path)
 }
+
+/// Positions are only valid for this card page. Never store a parent handle in
+/// a durable receipt because an object can get a new handle after reconnecting.
+pub(crate) fn card_groups<'a>(files: impl Iterator<Item = (u32, u32, &'a str)>) -> Vec<Vec<usize>> {
+    let mut candidates = std::collections::BTreeMap::new();
+    let mut groups = Vec::new();
+    for (i, (storage, parent, name)) in files.enumerate() {
+        groups.push(vec![i]);
+        let Some((stem, ext)) = name.rsplit_once('.') else {
+            continue;
+        };
+        if stem.is_empty() || parent == u32::MAX {
+            continue;
+        }
+        let jpeg = match ext.to_ascii_lowercase().as_str() {
+            "jpeg" | "jpg" => true,
+            "nef" | "nrw" | "dng" | "arw" | "cr2" | "cr3" | "orf" | "rw2" | "raf" => false,
+            _ => continue,
+        };
+        candidates
+            .entry((storage, parent, stem))
+            .or_insert_with(Vec::new)
+            .push((i, jpeg));
+    }
+    for items in candidates.values() {
+        if let [(a, left), (b, right)] = items.as_slice() {
+            if left != right {
+                groups[*a].push(*b);
+                groups[*b].clear();
+            }
+        }
+    }
+    groups.retain(|items| !items.is_empty());
+    groups
+}
+
+#[test]
+fn camera_pairs_preserve_card_order_and_reject_ambiguous_folders() {
+    let list = [
+        (1, 3, "shot.NEF"),
+        (2, 3, "shot.jpg"),
+        (1, 4, "shot.jpg"),
+        (1, 3, "shot.jpeg"),
+        (1, 2, "set.CR3"),
+        (1, 2, "set.jpg"),
+        (1, 2, "set.dng"),
+        (1, 3, "shot.mov"),
+    ];
+    assert_eq!(
+        card_groups(list.into_iter()),
+        vec![
+            vec![0, 3],
+            vec![1],
+            vec![2],
+            vec![4],
+            vec![5],
+            vec![6],
+            vec![7]
+        ]
+    );
+}
