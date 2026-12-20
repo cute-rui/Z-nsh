@@ -1,5 +1,6 @@
 """Package the companion's Java bridge with the installed Android SDK."""
 import os
+import time
 from shutil import which
 from pathlib import Path
 import subprocess
@@ -19,9 +20,20 @@ with tempfile.TemporaryDirectory() as temp:
     # processors, their native sqlite driver, or build-host dependencies.
     def dependencies(scope):
         directory = out / scope
-        subprocess.run([which("mvn") or "mvn", "-B", "-q", "-f", here / "room-pom.xml",
-                        "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies",
-                        "-DincludeScope=" + scope, "-DoutputDirectory=" + str(directory)], check=True)
+        command = [which("mvn") or "mvn", "-B", "-q", "-f", here / "room-pom.xml",
+                   "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies",
+                   "-DincludeScope=" + scope, "-DoutputDirectory=" + str(directory)]
+        for attempt, delay in enumerate([0, 15, 45, 90]):
+            if delay:
+                time.sleep(delay)
+            result = subprocess.run(command + (["-U"] if attempt else []), text=True,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            if not result.returncode:
+                break
+            print(result.stdout, flush=True)
+            if delay == 90 or not any(reason in result.stdout for reason in
+                                      ["429", "502", "503", "504", "timed out", "Connection reset"]):
+                result.check_returncode()
         for aar in directory.glob("*.aar"):
             with ZipFile(aar) as archive:
                 aar.with_suffix(".jar").write_bytes(archive.read("classes.jar"))

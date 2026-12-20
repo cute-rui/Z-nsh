@@ -716,7 +716,7 @@ fn camera_codes_are_local_hints_without_credentials_or_recovery_data() {
 #[test]
 fn changed_envelopes_cannot_reuse_an_authenticated_local_record() -> Result<()> {
     let root = tempfile::tempdir()?;
-    write(root.path(), json!({"schema":1,"rating":3}));
+    write(root.path(), json!({"schema":1,"editor":"studio","rating":3}));
     let mut library = LibrarySync::open(root.path(), Recovery::generate())?;
     let mut remote = Memory::default();
     library.sync(&mut remote, None, true)?;
@@ -748,7 +748,7 @@ fn encrypted_catalog_scale() -> Result<()> {
     for i in 0..1000u32 {
         fs::write(one.path().join(format!("photo-{i}.jpg")), i.to_le_bytes())?;
     }
-    write(one.path(), json!({"schema":1,"rating":1}));
+    write(one.path(), json!({"schema":1,"editor":"studio","rating":1}));
     let start = Instant::now();
     let first = a.sync(&mut remote, Some(&media), true)?;
     let publish = start.elapsed();
@@ -766,7 +766,7 @@ fn encrypted_catalog_scale() -> Result<()> {
     assert_eq!(warm.reused, 1001);
     assert_eq!(warm.upload_checkpoints, 0);
     assert!(!warm.published);
-    write(one.path(), json!({"schema":1,"rating":5}));
+    write(one.path(), json!({"schema":1,"editor":"studio","rating":5}));
     let change = a.sync(&mut remote, Some(&media), false)?;
     assert_eq!(change.uploaded, 0);
     assert_eq!(change.upload_checkpoints, 0);

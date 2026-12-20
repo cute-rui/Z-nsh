@@ -134,7 +134,28 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked --manifest-path apps/workstation/ext/workstation-render/Cargo.toml
 
+  android-bridge:
+    name: Assemble shared Android radio library
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: apps/companion/android/room-pom.xml
+      - run: python3 apps/companion/android/prepare.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: radio-library
+          path: apps/companion/android/radio.aar
+          if-no-files-found: error
+          retention-days: 1
+
   app-tests:
+    needs: android-bridge
     name: nsh test ${{ matrix.app }}
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -147,9 +168,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: python3 .github/scripts/install-nsh.py
-      - name: Assemble the Android radio bridge
+      - uses: actions/download-artifact@v4
         if: matrix.app == 'companion'
-        run: python3 apps/companion/android/prepare.py
+        with:
+          name: radio-library
+          path: apps/companion/android
       - name: Build native extensions and run UI tests
         working-directory: apps/${{ matrix.app }}
         env:
@@ -159,6 +182,7 @@ jobs:
         run: nsh test App.test.tsx
 
   android-check:
+    needs: android-bridge
     name: Android arm64 companion
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -174,8 +198,10 @@ jobs:
           java -cp "$RUNNER_TEMP/planes" org.znsh.radio.AccessPlanTest
           java -cp "$RUNNER_TEMP/planes" org.znsh.radio.OriginalsTest
           java -cp "$RUNNER_TEMP/planes" org.znsh.radio.Nv21Test
-      - name: Assemble the Android radio bridge
-        run: python3 apps/companion/android/prepare.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: radio-library
+          path: apps/companion/android
       - name: Build Android native code with the preinstalled NDK
         run: |
           export CC_aarch64_linux_android="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
@@ -201,6 +227,7 @@ jobs:
           if-no-files-found: error
 
   android-smoke:
+    needs: android-bridge
     name: Install and launch companion on Android 15
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -216,10 +243,13 @@ jobs:
           targets: x86_64-linux-android
       - run: python3 .github/scripts/install-nsh.py android
       - run: echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: radio-library
+          path: apps/companion/android
       - name: Package the application and inspect its manifest
         working-directory: apps/companion
         run: |
-          python3 android/prepare.py
           nsh package App.tsx --target android --abi x86_64
           cp .nsh/out/*.apk "$RUNNER_TEMP/companion.apk"
           "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$RUNNER_TEMP/companion.apk" > "$RUNNER_TEMP/manifest.xml"
