@@ -1,7 +1,7 @@
 //! HTTPS delivery. URLs (including creation receipts) and request headers stay
 //! in the device vault. Never pass a raw transport error to the task list.
 use super::{Mode, Progress, Target, UploadTarget};
-use crate::{client, Error, Result};
+use crate::{Error, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use url::Url;
@@ -24,6 +24,8 @@ fn parse(raw: &str) -> Result<Url> {
     Ok(url)
 }
 pub(super) fn validate(target: &Target) -> Result<String> {
+    super::route::proxy(&target.proxy)?;
+    super::route::fingerprints(&target.certificates)?;
     let origin = parse(&target.url)?.origin();
     if !target.resource.is_empty() && parse(&target.resource)?.origin() != origin {
         return Err(Error::InvalidConfig);
@@ -103,7 +105,7 @@ impl UploadTarget for Http {
     ) -> Result<()> {
         validate(target)?;
         let job = &progress.job;
-        let agent = client();
+        let agent = super::route::agent(target)?;
         let name = job.path.rsplit('/').next().ok_or(Error::InvalidPath)?;
         let mime = if target.mime.is_empty() {
             "application/octet-stream"

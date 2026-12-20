@@ -2,6 +2,7 @@
 //! worker owns persistence. Transfer threads never hold the UI status lock.
 mod files;
 mod http;
+mod route;
 use crate::{
     atomic,
     engine::{guard_link, is_media, opaque, relative},
@@ -40,6 +41,10 @@ struct Target {
     #[zeroize(skip)]
     mode: Mode,
     url: String,
+    #[serde(default)]
+    proxy: String,
+    #[serde(default)]
+    certificates: String,
     #[serde(default)]
     auth: String,
     #[serde(default)]

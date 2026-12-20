@@ -34,9 +34,12 @@ TLS_FTPHandler.tls_data_required = True
 FTPServer(("127.0.0.1",17944), TLS_FTPHandler).serve_forever()
 PY
 ftps=$!
-trap 'kill "$sftp" "$ftps" 2>/dev/null || true' EXIT
+openssl x509 -in "$work/server.pem" -outform der -out "$work/server.der"
+python3 .github/scripts/upload-proxy.py "$work" > "$work/proxy.log" 2>&1 &
+proxy=$!
+trap 'kill "$sftp" "$ftps" "$proxy" 2>/dev/null || true' EXIT
 trap 'tail -30 "$work/"*.log' ERR
-for port in 17943 17944; do
+for port in 17943 17944 17945; do
     timeout 15 bash -c 'until echo > "/dev/tcp/127.0.0.1/$1" 2>/dev/null; do sleep 0.3; done' _ "$port"
 done
 NX_FTPS_CA="$work/ca.der" NX_UPLOAD_SERVICES="$work" \

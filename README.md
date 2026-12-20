@@ -62,6 +62,10 @@ In either library select files, then open **Tasks → Upload originals**. Review
 
 A multipart POST endpoint must accept a field named `file` and honor `Idempotency-Key` across retries. Choose a [tus 1.0 collection](https://tus.io/protocols/resumable-upload) with Creation support for resumable uploads. Resource URLs must be same-origin. A network failure, HTTP 408, 429 or 5xx schedules up to four retries. Ordinary PUT and form transfers restart from byte zero. A tus retry checks the remote length and offset before sending more data.
 
+HTTPS delivery accepts an optional proxy address such as `http://proxy.example:3128` or `socks5://127.0.0.1:1080`. Use a host name or IPv4 address and port without credentials. This setting applies only to HTTPS upload tasks.
+
+For HTTPS delivery or explicit FTPS you can require an exact certificate fingerprint in addition to [rustls certificate verification](https://docs.rs/rustls/latest/rustls/client/struct.WebPkiServerVerifier.html). Request the SHA-256 digest of the server's DER leaf certificate from its administrator and enter 64 hexadecimal digits. A second fingerprint separated by a comma allows planned rotation. A renewed certificate with a different digest needs a matching entry before upload.
+
 For **SFTP**, enter the server as `sftp://host:22`, read its fingerprint and confirm the SHA-256 value with the server owner. The first upload pins the key to this server and port in the system keyring. A changed key blocks subsequent uploads. For **Explicit FTPS**, enter `ftps://host:21`. Both the control and passive data connections require TLS. Plain FTP credentials are unsupported.
 
 Both file services accept a relative destination folder. Use `{name}` for the source stem, and supply values for `{camera}` and `{date}` when using those placeholders. Uploads use unique names by default. Only enable **Replace matching names** when the receiving directory permits overwrites. Replacing an existing SFTP file requires the server's POSIX rename extension.

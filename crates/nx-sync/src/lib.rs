@@ -104,13 +104,16 @@ pub struct Credentials {
 }
 
 fn client() -> ureq::Agent {
+    client_builder().build()
+}
+
+fn client_builder() -> ureq::AgentBuilder {
     use std::time::Duration;
     ureq::AgentBuilder::new()
         .redirects(0)
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(90))
         .timeout_write(Duration::from_secs(90))
-        .build()
 }
 
 fn endpoint(raw: &str) -> Result<url::Url> {

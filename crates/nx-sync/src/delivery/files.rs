@@ -7,7 +7,7 @@ use russh::{
     keys::{HashAlg, PublicKeyOrCertificate},
 };
 use russh_sftp::{client::SftpSession, protocol::OpenFlags};
-use rustls::{ClientConfig, RootCertStore};
+
 use std::{
     fs::File,
     io::Read,
@@ -66,7 +66,10 @@ fn endpoint(mode: Mode, url: &str) -> Result<Endpoint> {
 }
 pub(super) fn validate(t: &Target) -> Result<String> {
     let ep = endpoint(t.mode, &t.url)?;
-    if t.auth.is_empty()
+    super::route::fingerprints(&t.certificates)?;
+    if !t.proxy.is_empty()
+        || (t.mode == Mode::Sftp && !t.certificates.is_empty())
+        || t.auth.is_empty()
         || t.user.is_empty()
         || t.user.starts_with('-')
         || [
@@ -337,29 +340,9 @@ fn ftps(t: &Target, data: &mut File, p: &Progress, dest: &str) -> Result<()> {
     } else {
         suppaftp::Mode::Passive
     });
-    let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    #[cfg(test)]
-    let roots = {
-        let mut roots = roots;
-        if peer.is_loopback() {
-            if let Some(path) = std::env::var_os("NX_FTPS_CA") {
-                roots
-                    .add(rustls::pki_types::CertificateDer::from(std::fs::read(
-                        path,
-                    )?))
-                    .map_err(|_| Error::InvalidConfig)?;
-            }
-        }
-        roots
-    };
-    let config =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(|_| Error::InvalidConfig)?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    let config = super::route::tls(t)?;
     let mut ftp = ftp
-        .into_secure(RustlsConnector::from(Arc::new(config)), &ep.host)
+        .into_secure(RustlsConnector::from(config), &ep.host)
         .map_err(failure)?;
     p.check()?;
     ftp.login(&t.user, &t.auth).map_err(|_| Error::Auth)?;

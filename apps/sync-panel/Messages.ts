@@ -3,6 +3,9 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Proxy · optional":["代理地址 · 可选","プロキシ · 任意"],
+  "TLS certificate SHA-256 · optional":["TLS 证书 SHA-256 · 可选","TLS 証明書 SHA-256 · 任意"],
+  "Enter the server certificate fingerprint from its owner. Use a comma to add a backup fingerprint.":["填写服务器管理者提供的证书指纹。可用逗号分隔备用指纹。","管理者から入手した証明書のフィンガープリントを入力します。予備の値はカンマで区切ります。"],
   "Explicit FTPS":["显式 FTPS","明示的 FTPS"],"Checking server…":["正在检查服务器…","サーバーを確認中…"],"Read host fingerprint":["读取主机指纹","ホストの指紋を取得"],
   "Verify this SHA-256 fingerprint with the server owner before trusting it.":["请与服务器管理员核对 SHA-256 指纹后再信任。","サーバー管理者に SHA-256 指紋を確認してから信頼してください。"],
   "Matches saved fingerprint":["与已保存的指纹一致","保存した指紋と一致"],"Trust this fingerprint":["信任此指纹","この指紋を信頼"],"Host key changed or unconfirmed. Check the server fingerprint.":["主机密钥已变更或尚未确认，请核对服务器指纹。","ホスト鍵が変更されたか未確認です。指紋を確認してください。"],

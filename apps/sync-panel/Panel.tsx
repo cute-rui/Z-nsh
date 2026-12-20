@@ -421,6 +421,8 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
   const date=signal("");
   const replace=signal(false);
   const pin=signal("");
+  const proxy=signal("");
+  const certificates=signal("");
   const files=()=>mode()==="Sftp" || mode()==="Ftps";
   const observed=()=>status().probe?.url===url()?status().probe?.pin||"":"";
   const verify=()=>mode()==="Sftp" && (!pin() || pin()!==observed());
@@ -441,7 +443,7 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
     return result;
   }
   function clear(){
-    user.set("");folder.set("");camera.set("");date.set("");replace.set(false);pin.set("");
+    user.set("");folder.set("");camera.set("");date.set("");replace.set(false);pin.set("");proxy.set("");certificates.set("");
     auth.set(""); url.set(""); header.set(""); value.set(""); mime.set(""); host.set(""); reviewed.set([]);
   }
   function poll(){
@@ -464,7 +466,7 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
       message.set("Choose one original for PUT or up to 32 for other targets."); return;
     }
     if (verify()){message.set("HostKey");return;}
-    const data=send(review?"review":"add",{paths,target:{mode:mode(),url:url(),auth:auth(),header:header(),value:value(),mime:mime(),pin:pin(),user:user(),camera:camera(),date:date(),folder:folder(),replace:replace()}});
+    const data=send(review?"review":"add",{paths,target:{mode:mode(),url:url(),proxy:proxy().trim(),certificates:certificates().trim(),auth:auth(),header:header(),value:value(),mime:mime(),pin:pin(),user:user(),camera:camera(),date:date(),folder:folder(),replace:replace()}});
     if (review && data.host) {host.set(data.host);reviewed.set(paths);}
     if (!review && data.accepted) {clear();expanded.set(false);}
   }
@@ -481,6 +483,8 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
         <Text style={heading()}>{host()}</Text>
         {files()?<Text style={note()}>{folder()+"  ·  "+t(replace()?"Replace matching names":"Use unique names")}</Text>:null}
         {mode()==="Sftp"?<Text style={note()}>{pin()}</Text>:null}
+        {proxy()?<Text style={note()}>{proxy()}</Text>:null}
+        {certificates()?<Text style={note()}>{certificates()}</Text>:null}
         {reviewed().map(path=><Text style={note()}>{path}</Text>)}
         <View style={row}>
           <Action text="Start upload" active press={()=>submit(false)}/>
@@ -518,6 +522,14 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
         <Field label="Header value" value={value()} set={value.set} secret/>
         {mode()!=="Tus"?<Field label="Content-Type · optional" value={mime()} set={mime.set}/>:null}
         </View>}
+        {!files()?<View style={{gap:3}}>
+          <Field label="Proxy · optional" value={proxy()} set={proxy.set}/>
+          <Text style={note()}>{"http://host:port · socks5://host:port"}</Text>
+        </View>:null}
+        {mode()!=="Sftp"?<View style={{gap:3}}>
+          <Field label="TLS certificate SHA-256 · optional" value={certificates()} set={certificates.set}/>
+          <Text style={note()}>{t("Enter the server certificate fingerprint from its owner. Use a comma to add a backup fingerprint.")}</Text>
+        </View>:null}
         <Text style={note()}>{t("Choose one original for PUT or up to 32 for other targets.")}</Text>
         <Field label="Simultaneous uploads · 1–4" value={workers()} set={workers.set}/>
         <Field label="KiB/s per transfer · 0 for unlimited" value={rate()} set={rate.set}/>

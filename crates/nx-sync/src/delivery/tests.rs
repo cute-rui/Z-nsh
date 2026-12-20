@@ -283,6 +283,30 @@ fn real_file_delivery() -> Result<()> {
     let pixels: Vec<u8> = (0..1024 * 100).map(|i| (i % 253) as u8).collect();
     fs::write(dir.path().join("shot.nef"), &pixels)?;
     let mut q = Queue::open(dir.path(), Arc::new(MockVault::default()))?;
+    let pin = format!("{:x}", Sha256::digest(fs::read(root.join("server.der"))?));
+    let wrong = "0".repeat(64);
+    for scheme in ["http", "socks5"] {
+        let mut t = target(Mode::Put, "https://127.0.0.1:17946/shot");
+        t.proxy = format!("{scheme}://127.0.0.1:17945");
+        t.certificates = wrong.clone();
+        let failed = route::agent(&t)?
+            .put(&t.url)
+            .send_bytes(b"must never arrive");
+        assert!(failed.is_err() && !root.join(format!("{scheme}.nef")).exists());
+        t.certificates = format!("{wrong},{pin}");
+        q.enqueue(&["shot.nef".into()], t)?;
+        drive(&mut q)?;
+        assert_eq!(
+            q.jobs[0].state,
+            State::Done,
+            "{} {}",
+            scheme,
+            q.jobs[0].error
+        );
+        assert_eq!(fs::read(root.join(format!("{scheme}.nef")))?, pixels);
+        command(&mut q, "clear", 0)?;
+    }
+    assert!(root.join("rejected").exists());
     let url = "sftp://127.0.0.1:17943";
     let (_, fingerprint) = files::probe(url)?;
     assert_eq!(fingerprint, std::env::var("NX_SFTP_PIN").unwrap());
@@ -301,6 +325,8 @@ fn real_file_delivery() -> Result<()> {
         let mut t = file_target(mode, endpoint);
         if mode == Mode::Sftp {
             t.pin = fingerprint.clone()
+        } else {
+            t.certificates = pin.clone();
         }
         q.enqueue(&["shot.nef".into()], t)?;
         drive(&mut q)?;
@@ -328,4 +354,30 @@ fn lease_survives_the_queue_until_the_final_transfer_exits() -> Result<()> {
     drop(inflight);
     drop(open()?);
     Ok(())
+}
+
+#[test]
+fn network_settings_reject_ambiguous_and_credential_bearing_routes() {
+    for value in [
+        "http://u:pass@proxy:1",
+        "http://host",
+        "http://host:80/x",
+        "socks4://host:1",
+        "socks5://host:0",
+        "http://x:123\r\n",
+    ] {
+        assert!(route::proxy(value).is_err());
+    }
+    assert!(route::proxy("socks5://127.0.0.1:1080").is_ok());
+    for text in [
+        "bad".to_owned(),
+        "a".repeat(63),
+        "z".repeat(64),
+        vec!["a".repeat(64); 3].join(","),
+    ] {
+        assert!(route::fingerprints(&text).is_err());
+    }
+    let mut t = file_target(Mode::Ftps, "ftps://127.0.0.1:123");
+    t.proxy = "http://host:1".to_owned();
+    assert!(validate(&t).is_err());
 }
