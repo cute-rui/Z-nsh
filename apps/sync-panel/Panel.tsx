@@ -72,15 +72,23 @@ function Field(props: { label: string, value: string, set: (value: string) => vo
   );
 }
 
-type Diagnostics = {schema:number, level:string, architecture:string, platform:string, lastWorkerPanic:number|null,
+type SessionCounts={known:number,crashes:number,anrs:number,missing:number};
+function sessionSummary(sample:SessionCounts){
+  const counts=t("Known exits / crashes / ANRs / unknown")+"   "+[sample.known,sample.crashes,sample.anrs,sample.missing].join(" / ");
+  if(!sample.known)return counts;
+  const pct=(n:number)=>Math.round(10000*n/sample.known)/100+"%";
+  return counts+"   ·   "+t("Crash-free")+" "+pct(sample.known-sample.crashes)+"   ·   ANR "+pct(sample.anrs);
+}
+type Diagnostics = {sessions?:SessionCounts,schema:number, level:string, architecture:string, platform:string, lastWorkerPanic:number|null,
   events:{at:number, area:string, operation:string, outcome:string, ms:number}[]};
-export function SyncPanel(props: { scanner?:boolean, bridge: Bridge, children: JSX.Element, saveReport?:(report:string) => string }) {
+export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: Bridge, children: JSX.Element, saveReport?:(report:string) => string }) {
   restoreContrast();
   const privacy = signal(false);
   const snapshot = signal<Diagnostics | null>(null);
   const saved = signal("");
   const reportTo=signal("");
   const automaticSummary=signal(false);
+  const measureExits=signal(false);
   const confirmReport=signal(false);
   const sendingReport=signal(false);
   const output = signal("");
@@ -159,16 +167,25 @@ export function SyncPanel(props: { scanner?:boolean, bridge: Bridge, children: J
   }
   function inspect(action = "reviewReport", level = "") {
     confirmReport.set(false);
-    const result=command(action,{path:process.dataDir || "", text:level});
+    const result=command(action,{path:process.dataDir || "", text:level,session_stats:measureExits()});
     saved.set("");
     if(action==="clearReport")Storage.removeItem("reported-interruption").catch(()=>saved.set("Could not save the diagnostic setting"));
     if (result.diagnostics) snapshot.set(result.diagnostics);
     else saved.set(messages[result.state] || result.state);
   }
+  async function exitPreference(on:boolean) {
+    try {
+      if(!on){measureExits.set(false);inspect();}
+      if(on)await Storage.setItem("measure-process-exits","yes");
+      else await Storage.removeItem("measure-process-exits");
+      if(on){measureExits.set(true);inspect();}
+    } catch {saved.set("Could not save the diagnostic setting");}
+  }
   async function preference(level: string) {
     try {
       if(level==="Off"){
-        automaticSummary.set(false);inspect("diagnosticLevel","Off");
+        automaticSummary.set(false);measureExits.set(false);inspect("diagnosticLevel","Off");
+        await Storage.removeItem("measure-process-exits");
         await Storage.removeItem("summary-destination");await Storage.removeItem("reported-interruption");
       }
       await Storage.setItem("diagnostic-level",level);
@@ -190,7 +207,9 @@ export function SyncPanel(props: { scanner?:boolean, bridge: Bridge, children: J
       accepted.set(await Storage.getItem("privacy-version")===noticeVersion);
       reportTo.set(command("reportDestination").destination||"");
       if (accepted()){
-        inspect("diagnosticLevel",await Storage.getItem("diagnostic-level") || "Off");
+        const level=await Storage.getItem("diagnostic-level") || "Off";
+        measureExits.set(!!props.android && level!=="Off" && await Storage.getItem("measure-process-exits")==="yes");
+        inspect("diagnosticLevel",level);
         if(reportTo()&&snapshot()?.level!=="Off" && await Storage.getItem("summary-destination")===reportTo()){
           automaticSummary.set(true);
           const at=snapshot()?.lastWorkerPanic;
@@ -337,6 +356,11 @@ export function SyncPanel(props: { scanner?:boolean, bridge: Bridge, children: J
             </View>
             {snapshot() ? <View style={{gap:8}}>
               <Text style={note()}>{snapshot()!.platform + " · " + snapshot()!.architecture + " · " + snapshot()!.events.length}</Text>
+              {props.android&&accepted()&&snapshot()!.level!=="Off"?<View style={{gap:6}}>
+                <Text style={note()}>{t("Android 11+ can count process exits. Only totals appear in reviewed reports. Restart summaries exclude them. Turning this off clears local counts.")}</Text>
+                <Action text="Count crashes and ANRs" active={measureExits()} press={()=>exitPreference(!measureExits())}/>
+                {measureExits()?<Text style={note()}>{snapshot()?.sessions ? sessionSummary(snapshot()!.sessions!) : t("Refresh to see available exit records.")}</Text>:null}
+              </View>:null}
               {snapshot()!.lastWorkerPanic ? <Text style={note()}>{t("Worker interruption") + " · " + dateTime(snapshot()!.lastWorkerPanic!)}</Text> : null}
               {snapshot()!.events.map(event => <Text style={note()}>{dateTime(event.at) + " · " +
                 event.area + " · " + event.operation + " · " + event.outcome + " · " + event.ms + " ms"}</Text>)}

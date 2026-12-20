@@ -120,6 +120,10 @@ Select **Refresh** to inspect a report before saving. Choose a new JSON path on 
 
 Reporting requires a publisher-provided HTTPS endpoint in the build variable `ZNSH_DIAGNOSTIC_URL`. The default build has none. A receiving service accepts a JSON POST, returns a 2xx status and must avoid redirects. It can observe the network address. The client sends no account credentials. The separate **Send interruption summaries on restart** switch is off by default and tied to the displayed endpoint. It can send the schema, OS, architecture and interruption timestamp on the next launch. A failed delivery can retry on a later launch. Switching diagnostics off clears that choice.
 
+On Android 11 or later, enable diagnostics and choose **Count crashes and ANRs** to start a local count. Refresh after a subsequent launch. Android [process exit records](https://developer.android.com/reference/android/app/ApplicationExitInfo) can identify Java crashes, native crashes and unresponsive processes terminated by the system. Unknown or missing exits are shown separately and excluded from the rates. The running process is excluded. These counts do not measure all foreground sessions or recovered hangs.
+
+Only a reviewed full report can include the four totals. Automatic restart summaries exclude them. The local marker contains a process ID, start and opt-in times for matching. Turning counting off, withdrawing acknowledgement or disabling diagnostics removes the marker and counts. Clearing the report starts a fresh interval when counting remains enabled.
+
 ## Recovery and verification
 
 Choose **Disconnect storage → Remove saved credentials** after backing up the recovery key. This removes the local keyring entry, including the recovery secret. The originals, local library, media objects and repository are preserved. Revoke provider tokens separately at their issuers when needed.

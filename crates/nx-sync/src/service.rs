@@ -96,6 +96,7 @@ struct Request {
     path: String,
     policy: Policy,
     wifi: bool,
+    session_stats: bool,
     value: i64,
     text: String,
 }
@@ -369,6 +370,21 @@ fn run(
     )
 }
 
+/// The native adapter provides aggregate counts only. No traces or identifiers.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionCounts {
+    known: u32,
+    crashes: u32,
+    anrs: u32,
+    missing: u32,
+}
+impl SessionCounts {
+    fn valid(&self) -> bool {
+        self.crashes.saturating_add(self.anrs) <= self.known && self.known < i32::MAX as u32
+    }
+}
+
 /// A single background worker serializes all mutations. Requests made during a
 /// transfer are queued. A large file never blocks a UI callback.
 pub struct SyncService {
@@ -381,6 +397,7 @@ pub struct SyncService {
     local_check: Instant,
     reviewed: Option<Value>,
     reporter: crate::reports::Reporter,
+    session_counts: Option<fn(bool, bool) -> Option<SessionCounts>>,
 }
 impl SyncService {
     pub fn new(app: &'static str) -> Self {
@@ -449,7 +466,12 @@ impl SyncService {
             local_check: Instant::now(),
             reviewed: None,
             reporter: Default::default(),
+            session_counts: None,
         }
+    }
+    pub fn with_session_counts(mut self, adapter: fn(bool, bool) -> Option<SessionCounts>) -> Self {
+        self.session_counts = Some(adapter);
+        self
     }
     pub fn command(&mut self, input: String) -> String {
         let input = Zeroizing::new(input);
@@ -480,7 +502,16 @@ impl SyncService {
                     };
                     diagnostics::configure(level, std::path::Path::new(&request.path))?;
                 }
-                self.reviewed = Some(diagnostics::report());
+                let mut snapshot = diagnostics::report();
+                if let Some(counts) = self.session_counts {
+                    let enabled = request.session_stats && snapshot["level"] != "Off";
+                    if let Some(sample) = counts(enabled, request.action == "clearReport") {
+                        if enabled && sample.valid() {
+                            snapshot["sessions"] = json!(sample);
+                        }
+                    }
+                }
+                self.reviewed = Some(snapshot);
                 return Ok(json!({"diagnostics":self.reviewed}));
             }
             "reportDestination" => return Ok(self.reporter.view()),

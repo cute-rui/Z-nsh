@@ -2,6 +2,8 @@ package org.znsh.galleryfixture;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.content.Context;
+import org.json.JSONObject;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -27,9 +29,35 @@ public final class SeedGallery extends Instrumentation {
         return null;
     }
 
+    private void verifySessionPrivacy() throws Exception {
+        Context app=getTargetContext();
+        java.lang.reflect.Method command=app.getClassLoader().loadClass("org.znsh.radio.CameraRadio")
+            .getMethod("command",Context.class,String.class);
+        JSONObject request=new JSONObject().put("operation","sessionHealth")
+            .put("enabled",true).put("clear",true);
+        command.invoke(null,app,request.toString());
+        request.put("clear",false);
+        JSONObject totals=new JSONObject();
+        for(int attempt=0;attempt<50&&totals.length()==0;attempt++){
+            Thread.sleep(50);
+            totals=new JSONObject((String)command.invoke(null,app,request.toString()));
+        }
+        if(totals.length()!=4)throw new IOException("Unexpected process details");
+        for(String key:new String[]{"known","crashes","anrs","missing"})
+            if(totals.getInt(key)!=0)throw new IOException("Counted a running process");
+        request.put("enabled",false);
+        if(!"{}".equals(command.invoke(null,app,request.toString())))throw new IOException("Still reporting");
+        for(int i=0;i<50;i++){
+            if(app.getSharedPreferences("znsh-exits-v1",Context.MODE_PRIVATE).getAll().isEmpty())return;
+            Thread.sleep(50);
+        }
+        throw new IOException("Process records not removed");
+    }
+
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            verifySessionPrivacy();
             File root = find(getTargetContext().getFilesDir(), 4);
             if (root == null) throw new IOException("No indexed library");
             File folder = new File(root,"PR gallery");

@@ -292,3 +292,9 @@ pub fn scan(action: &str) -> String {
     });
     result.unwrap_or_else(|_| json!({"error":true}).to_string())
 }
+
+pub fn session_counts(enabled: bool, clear: bool) -> Option<nx_sync::SessionCounts> {
+    let data =
+        invoke(&json!({"operation":"sessionHealth","enabled":enabled,"clear":clear})).ok()?;
+    serde_json::from_value(data).ok()
+}

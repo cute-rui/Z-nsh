@@ -145,6 +145,7 @@ public final class CameraRadio {
             if (data.getString("operation").startsWith("usb")) return UsbHost.command(context, data);
             ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
             switch (data.getString("operation")) {
+                case "sessionHealth":return SessionHealth.read(context,data.getBoolean("enabled"),data.getBoolean("clear"));
                 case "externalList":return ExternalVideo.devices(context).toString();
                 case "externalStart":
                     try { ExternalVideo.start(context,data.getString("id"),data.getInt("edge"));return "{}"; }

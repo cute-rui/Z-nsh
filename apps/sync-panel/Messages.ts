@@ -4,6 +4,11 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Known exits / crashes / ANRs / unknown":["已知退出 / 崩溃 / 无响应 / 未知", "確認済み終了 / クラッシュ / ANR / 不明"],
+  "Crash-free":["无崩溃比例", "クラッシュなし"],
+  "Android 11+ can count process exits. Only totals appear in reviewed reports. Restart summaries exclude them. Turning this off clears local counts.":["Android 11 及以上可统计进程退出原因。手动审核的报告仅列总数，重启摘要不包含此项。关闭后清除本地统计。", "Android 11 以降でプロセス終了を集計できます。手動確認するレポートに合計のみを含め、再起動時の要約からは除外します。オフにすると端末の集計を消去します。"],
+  "Count crashes and ANRs":["统计崩溃与无响应", "クラッシュと ANR を集計"],
+  "Refresh to see available exit records.":["刷新以查看可用的退出记录。", "更新して利用可能な終了記録を表示します。"],
   "Before uninstalling":["卸载前", "アンインストール前に"],
   "Keep a separate copy of local photos, videos and voice memos. Download online-only originals first. Back up your recovery key separately.":["单独保留本地照片、视频和语音备忘。请先下载仅在线的原片，另行备份恢复密钥。", "端末の写真、動画、音声メモを別に保存します。オンラインのみの原本を先にダウンロードし、復旧キーを別途保管してください。"],
   "Keep media outside this app":["将媒体复制到应用外", "アプリの外にメディアを保存"],

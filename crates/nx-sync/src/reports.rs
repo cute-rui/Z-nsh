@@ -97,7 +97,7 @@ mod tests {
     #[test]
     fn startup_summary_excludes_events_and_rejects_redirects() -> Result<()> {
         let raw = json!({"schema":1,"level":"Activity","platform":"android","architecture":"aarch64",
-            "lastWorkerPanic":1234,"events":[{"operation":"connect","ms":13}]});
+            "lastWorkerPanic":1234,"sessions":{"known":5,"crashes":1,"anrs":0,"missing":2},"events":[{"operation":"connect","ms":13}]});
         let body = payload(&raw, true)?;
         assert_eq!(payload(&raw, false)?, raw);
         assert_eq!(

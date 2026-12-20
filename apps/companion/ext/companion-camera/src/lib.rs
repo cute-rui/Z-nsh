@@ -76,14 +76,15 @@ impl CloudSync {
         };
         #[cfg(not(target_os = "android"))]
         let source = None;
-        Self {
-            service: nx_sync::SyncService::with_installed_package(
-                "companion",
-                include_str!("../../../nsh.json"),
-                installer,
-                source,
-            ),
-        }
+        let service = nx_sync::SyncService::with_installed_package(
+            "companion",
+            include_str!("../../../nsh.json"),
+            installer,
+            source,
+        );
+        #[cfg(target_os = "android")]
+        let service = service.with_session_counts(android::session_counts);
+        Self { service }
     }
 
     /// Enqueue an operation or read the most recent public status.

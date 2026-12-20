@@ -1115,7 +1115,7 @@ function App() {
   return <View style={{flex: 1, backgroundColor: palette().background, paddingTop: insets().top,
       paddingBottom: keyboardFrame().height > 0 ? 0 : insets().bottom,
       paddingLeft: insets().left, paddingRight: insets().right}}>
-    <ReleaseGate bridge={cloud} render={()=><SyncPanel scanner={platform.android} bridge={cloud} saveReport={report => camera.command(JSON.stringify({action:"radio", operation:"report",report}))}><Companion /></SyncPanel>}/>
+    <ReleaseGate bridge={cloud} render={()=><SyncPanel android={platform.android} scanner={platform.android} bridge={cloud} saveReport={report => camera.command(JSON.stringify({action:"radio", operation:"report",report}))}><Companion /></SyncPanel>}/>
   </View>;
 }
 mount(App);
