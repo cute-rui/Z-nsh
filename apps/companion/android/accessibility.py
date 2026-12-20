@@ -67,6 +67,13 @@ def wait_for(name):
 
 # Exercise the JNI bridge from the packaged application without granting
 # Bluetooth, location, notification or media access.
+tap("Cloud sync")
+wait_for("Check system keyring")
+tap("Check system keyring")
+wait_for("Keyring check passed")
+print("Android Keystore and encrypted preferences passed write, reopen, read and removal")
+tap("Back to library")
+wait_for("Nearby")
 tap("Nearby")
 wait_for("Use the current Wi-Fi network")
 # Decline the nearby group. A location dialog would be a regression on API 35.

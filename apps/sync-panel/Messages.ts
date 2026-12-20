@@ -4,6 +4,10 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Check system keyring":["检查系统密钥库", "システムの鍵保管庫を確認"],
+  "Keyring check passed":["密钥库检查通过", "鍵保管庫の確認が完了しました"],
+  "Checking secure storage…":["正在检查安全存储…", "安全な保存領域を確認中…"],
+  "Unlock your system keyring and try again.":["请解锁系统密钥库后重试。", "システムの鍵保管庫を解除して再試行してください。"],
   "Work email":["工作邮箱", "勤務先メールアドレス"],
   "Work phone":["工作电话", "勤務先の電話番号"],
   "Website":["网站", "ウェブサイト"],

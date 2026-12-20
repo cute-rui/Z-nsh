@@ -203,6 +203,7 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
   }
   const confirm = signal("");
   const document = signal("");
+  const keyringCheck = signal("");
   const current = signal<Status>({ state: "Idle" });
   const previous = signal<Status>({ state: "Idle" });
   const command = (action: string, args: Record<string, unknown> = {}): Status =>
@@ -361,6 +362,7 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
       }
     }
     if(sendingReport())checkDelivery(command("reportDestination",{report_region:reportRegion()}));
+    if(keyringCheck()==="Checking")keyringCheck.set(command("keyringStatus").state);
     send("poll",{known:previous().revision||""});
   }, 2000);
   cleanup(() => {clearInterval(timer);if(props.android)cloudSource.set(null);});
@@ -409,6 +411,7 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
       <View style={{ ...row, paddingHorizontal: 14, paddingVertical: 9, justifyContent: "space-between" }}>
         <Action text={opened() ? "Back to library" : "Cloud sync"} active press={() => {
           privacy.set(false);
+          keyringCheck.set("");
           if (opened() && previous().root) libraryRevision.set(libraryRevision() + 1);
           clearSecrets(); removing.set(false); setup.set(false); opened.set(!opened());
         }} />
@@ -481,6 +484,14 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
             <View style={card()}>
               <Text style={{ color: palette().text, fontSize: 23, fontWeight: "600" }}>{t("Private library")}</Text>
               <Text style={note()}>{t("Encrypted edits, ratings, albums, presets and settings · original files are off by default.")}</Text>
+              <View style={row}>
+                <Action text={keyringCheck()==="Verified"?"Keyring check passed":
+                  keyringCheck()==="Checking"?"Checking secure storage…":"Check system keyring"}
+                  press={()=>keyringCheck.set(command("checkKeyring").state)}/>
+                {keyringCheck()&&!["Verified","Checking"].includes(keyringCheck())?<Text style={{...note(),color:palette().danger}}>
+                  {t(keyringCheck()==="Locked"?"Library is busy. Retry shortly.":"Unlock your system keyring and try again.")}
+                </Text>:null}
+              </View>
               {previous().root ? <Text style={note()}>{previous().root} · {previous().media}</Text> : null}
               {previous().report ? (
                 <View style={{gap:6}}>

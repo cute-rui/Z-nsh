@@ -15,16 +15,42 @@ use std::{
 use zeroize::Zeroizing;
 
 #[cfg(not(target_os = "android"))]
-use keyring::Entry;
+use keyring::{Entry, Error as KeyError};
 #[cfg(target_os = "android")]
-use keyring_core::Entry;
+use keyring_core::{Entry, Error as KeyError};
 
-pub(crate) fn keyring(app: &str) -> Result<Entry> {
+fn credential(service: &str, app: &str) -> Result<Entry> {
     #[cfg(target_os = "android")]
     keyring_core::set_default_store(
         android_native_keyring_store::Store::new().map_err(|_| Error::Keyring)?,
     );
-    Entry::new("org.z-nsh.sync", app).map_err(|_| Error::Keyring)
+    Entry::new(service, app).map_err(|_| Error::Keyring)
+}
+
+pub(crate) fn keyring(app: &str) -> Result<Entry> {
+    credential("org.z-nsh.sync", app)
+}
+
+/// Verify fresh handles can read and remove a disposable value. Never
+/// load or overwrite a sync, OAuth or delivery profile during the check.
+fn probe_keyring() -> Result<()> {
+    let account = crate::id();
+    let open = || credential("org.z-nsh.storage-check", &account);
+    let entry = open()?;
+    let value = Zeroizing::new(crate::id());
+    entry.set_password(&value).map_err(|_| Error::Keyring)?;
+    let read = open().and_then(|fresh| {
+        fresh
+            .get_password()
+            .map(Zeroizing::new)
+            .map_err(|_| Error::Keyring)
+    });
+    entry.delete_credential().map_err(|_| Error::Keyring)?;
+    if read?.as_str() != value.as_str() || !matches!(open()?.get_password(), Err(KeyError::NoEntry))
+    {
+        return Err(Error::Keyring);
+    }
+    Ok(())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -415,6 +441,7 @@ pub struct SyncService {
     delivery: crate::delivery::Delivery,
     releases: crate::releases::Releases,
     tx: mpsc::SyncSender<Request>,
+    keyring_check: Status,
     status: Status,
     link: Link,
     next: Instant,
@@ -443,6 +470,8 @@ impl SyncService {
         let (tx, rx) = mpsc::sync_channel::<Request>(8);
         let status = Arc::new(Mutex::new(json!({"state":"Idle"})));
         let shared = status.clone();
+        let keyring_check = Arc::new(Mutex::new(json!({"state":"Idle"})));
+        let checked = keyring_check.clone();
         let link: Link = Arc::new(Mutex::new(None));
         let ready = link.clone();
         std::thread::spawn(move || {
@@ -450,6 +479,11 @@ impl SyncService {
             let mut revision = None;
             let mut pending = None;
             while let Ok(mut request) = rx.recv() {
+                if request.action == "checkKeyring" {
+                    let ok = probe_keyring().is_ok();
+                    *checked.lock().unwrap() = json!({"state":if ok {"Verified"} else {"Keyring"}});
+                    continue;
+                }
                 if request.action == "watch" {
                     let root = shared.lock().unwrap()["root"].as_str().map(PathBuf::from);
                     let Some(root) = root else { continue };
@@ -486,6 +520,7 @@ impl SyncService {
             delivery: crate::delivery::Delivery::new(app),
             releases: crate::releases::Releases::new(meta, installer, installed),
             tx,
+            keyring_check,
             status,
             link,
             next: Instant::now(),
@@ -512,6 +547,14 @@ impl SyncService {
         }
         if request.action.starts_with("delivery.") || request.action.starts_with("account.") {
             return self.delivery.call(input);
+        }
+        if matches!(request.action.as_str(), "checkKeyring" | "keyringStatus") {
+            let mut check = self.keyring_check.lock().unwrap();
+            if request.action == "checkKeyring" && check["state"] != "Checking" {
+                self.tx.try_send(request).map_err(|_| Error::Locked)?;
+                *check = json!({"state":"Checking"});
+            }
+            return Ok(check.clone());
         }
         request.control = self.control.clone();
         if self.wifi_only

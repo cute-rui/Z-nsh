@@ -37,7 +37,11 @@ function Invoke-WorkstationButton([string]$Name) {
     }
 }
 
-[void](Wait-WorkstationButton "Cloud sync")
+Invoke-WorkstationButton "Cloud sync"
+Invoke-WorkstationButton "Check system keyring"
+[void](Wait-WorkstationButton "Keyring check passed")
+Invoke-WorkstationButton "Back to library"
+Write-Host "Verified an isolated write, reopen, read and removal through the installed workstation."
 [void](Wait-WorkstationButton "Privacy")
 Invoke-WorkstationButton "Search"
 [void](Wait-WorkstationButton "Find")

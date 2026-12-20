@@ -108,7 +108,7 @@ Both file services accept a relative destination folder. Use `{name}` for the so
 
 ## Connect a private library
 
-1. Open **Cloud sync → Connect storage**. Select a dedicated local library folder. Enter the HTTPS URL of a private Git repository, a username and a repository-scoped access token with read and write access. Reserve an unused branch such as `znsh-sync`.
+1. Open **Cloud sync**. **Check system keyring** writes a temporary random value, reads it back and checks removal without using your account. Choose **Connect storage**. Select a dedicated local library folder. Enter the HTTPS URL of a private Git repository, a username and a repository-scoped access token with read and write access. Reserve an unused branch such as `znsh-sync`.
 2. Leave original storage off, or configure a private S3 bucket or WebDAV folder. Use the same endpoint, bucket and prefix on every device. S3 accepts both path and virtual-host addressing.
 3. On the first device, generate a recovery key. Save it privately before creating the library. On another device, enter the key, read a QR image or scan the code on Android, then connect to the existing branch. Credentials stay in the system keyring. Unlock Secret Service on Linux before connecting.
 4. Edit a relative photo path in the library panel. Same-directory RAW and JPEG pairs share one XMP sidecar. Labels are integers from 0 through 9. The sync worker also picks up `.nxa` presets and JSON documents under `albums/`, `settings/` and `presets/`.

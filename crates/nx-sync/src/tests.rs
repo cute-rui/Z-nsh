@@ -811,6 +811,22 @@ fn credential_service_round_trip() -> Result<()> {
         json!({"action":"poll","known":ready["revision"]}),
     );
     assert!(brief.get("report").is_none());
+    let probe = service_command(&mut first, json!({"action":"checkKeyring"}));
+    assert_eq!(probe["state"], "Checking");
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let state = service_command(&mut first, json!({"action":"keyringStatus"}));
+        if state["state"] != "Checking" {
+            assert_eq!(state, json!({"state":"Verified"}));
+            break;
+        }
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        service_command(&mut first, json!({"action":"status"})),
+        ready
+    );
     // A new repository and a different vault encrypted with the same
     // recovery key must both leave the working keyring profile untouched.
     let candidate = git_fixture()?;
