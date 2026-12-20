@@ -1,3 +1,4 @@
+import { dimensions,stroke } from "./Develop";
 import { bindings } from "./Shortcuts";
 import { expect, open, test } from "nsh/test";
 
@@ -86,4 +87,19 @@ test("delivery targets are opt-in and distinguish resumable from single-object u
   expect(app.texts()).not.toContain("Password");
   await app.press("text:Explicit FTPS");
   expect(app.texts()).toContain("Use unique names");
+});
+
+test("image and pointer geometry use the same scale in fit and pixel views", async () => {
+  const frame={width:6000,height:4000,src:""};
+  const [w,h]=dimensions(frame,"Fit",300);
+  expect(w).toBe(300);
+  expect(h).toBe(200);
+  expect(dimensions(frame,"200%",300)[0]).toBe(12000);
+  const mark=stroke("gradient",[[0.25,0.5],[0.75,0.5]],w,h,0.1,0.5,0.75);
+  expect(mark.geometry.x).toBe(0.25);
+  expect(mark.geometry.radius).toBe(0.75);
+  expect(mark.geometry.dx).toBe(1);
+  expect(mark.geometry.dy).toBe(0);
+  const next=stroke("gradient",[[0.25,0.5],[0.75,0.5]],6000,4000,0.1,0.5,0.75);
+  expect(next.geometry.radius).toBe(mark.geometry.radius);
 });

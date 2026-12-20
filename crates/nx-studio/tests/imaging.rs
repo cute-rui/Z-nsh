@@ -157,3 +157,75 @@ fn automatic_edits_are_reversible_and_rank_edges_above_a_uniform_field() -> Resu
     assert_eq!(image::open(&path)?.into_rgb16(), uniform);
     Ok(())
 }
+
+#[test]
+fn sampler_undo_and_channel_mixer_use_linear_working_values() -> Result<()> {
+    use nx_studio::catalog::{Catalog, Filter};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("gray.tif");
+    let source = ImageBuffer::from_fn(40, 36, |x, y| {
+        if x < 6 || y < 6 {
+            Rgb([65535u16, 0, 0])
+        } else {
+            Rgb([36000, 31000, 24000])
+        }
+    });
+    source.save(&path)?;
+    let base = json!({"schema":2,"editor":"Z/2"});
+    let frame = render(dir.path(), &path, &base, &Output::default())?;
+    assert!(frame.sample_white(-0.01, 0.2).is_err());
+    assert!(frame.sample_white(0., 0.).is_err());
+    let patch = frame.sample_white(0.5, 0.5)?;
+    let mut session = Catalog::open(dir.path())?;
+    session.scan(|_| true)?;
+    let names = ["gray.tif".to_owned()];
+    session.edit(&names, &patch, "edit")?;
+    let doc = session.page(&Filter::default())?["files"][0]["edits"].clone();
+    let image = render(dir.path(), &path, &doc, &Output::default())?;
+    let pixel = image.pixels[(20, 18)].0;
+    assert!(pixel.iter().all(|c| c.abs_diff(pixel[0]) <= 1));
+    session.edit(&names, &serde_json::Value::Null, "undo")?;
+    let original = session.page(&Filter::default())?["files"][0]["edits"].clone();
+    assert_eq!(
+        render(dir.path(), &path, &original, &Output::default())?.pixels,
+        source
+    );
+    let mut adjust =
+        json!({"schema":2,"editor":"Z/2","adjust":{"monochrome":{"weights":[0,100,0],"tone":0}}});
+    let mono = render(dir.path(), &path, &adjust, &Output::default())?;
+    assert_eq!(mono.pixels[(20, 18)].0, [31000; 3]);
+    adjust["adjust"]["monochrome"]["weights"] = json!([0, 0, 0]);
+    assert!(render(dir.path(), &path, &adjust, &Output::default()).is_err());
+    Ok(())
+}
+
+#[test]
+fn masks_replay_on_export_and_respect_bypass_and_boundaries() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("original.tif");
+    let source = ImageBuffer::from_pixel(80, 40, Rgb([32000u16, 8000, 8000]));
+    source.save(&path)?;
+    let mut doc = json!({"schema":2,"editor":"Z/2","adjust":{"local":[
+        {"type":"brush","geometry":{"unit":"short","points":[[0.1,0.5],[0.9,0.5]],"radius":0.15},"params":{"exposure":1.0,"opacity":0.8}},
+        {"type":"redEye","geometry":{"unit":"short","x":0.5,"y":0.5,"radius":0.10},"params":{"opacity":1.0}}
+    ]}});
+    let settings = Output {
+        format: "tiff16".into(),
+        ..Output::default()
+    };
+    let preview = render(dir.path(), &path, &doc, &settings)?;
+    assert_eq!(preview.pixels[(0, 0)].0, source[(0, 0)].0);
+    assert_eq!(preview.pixels[(40, 20)][0], preview.pixels[(40, 20)][1]);
+    assert!(preview.pixels[(18, 20)][0] > 32000);
+    let copy = dir.path().join("export.tif");
+    export(dir.path(), &path, &doc, &settings, &copy)?;
+    assert_eq!(image::open(copy)?.into_rgb16(), preview.pixels);
+    for layer in doc["adjust"]["local"].as_array_mut().unwrap() {
+        layer["params"]["bypass"] = json!(true)
+    }
+    assert_eq!(render(dir.path(), &path, &doc, &settings)?.pixels, source);
+    doc["adjust"]["local"][0]["params"]["bypass"] = json!(false);
+    doc["adjust"]["local"][0]["geometry"]["points"] = json!([[1.1, 0.2]]);
+    assert!(render(dir.path(), &path, &doc, &settings).is_err());
+    Ok(())
+}

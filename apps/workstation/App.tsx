@@ -1,3 +1,4 @@
+import { DevelopCanvas, automatic, temperatures } from "./Develop";
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
 import { Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CloudSync, Workstation } from "workstation-render";
@@ -136,6 +137,47 @@ function Studio() {
     }
   }
   const section = signal("Light");
+  const mark=signal("");
+  const radius=signal(10);
+  const strength=signal(0.5);
+  const opacity=signal(100);
+  const layers=():Fields[]=>edits().adjust?.local||[];
+  const white=()=>edits().adjust?.wb||{};
+  function markPhoto(name:string){
+    if(mark()===name){mark.set("");return;}
+    if(selected().length!==1){failure.set("Select one photo to sample or paint");return;}
+    scope.set("Selection");before.set(false);mark.set(name);view();
+  }
+  function applyWhite(mode:string){
+    const [temp,tint]=temperatures[mode]||[null,null];
+    edit({adjust:{wb:{mode,temp,tint,gains:null,amber:null,green:null}}});
+  }
+  function maskChange(index:number,patch:Fields){
+    edit({adjust:{local:layers().map((l,i)=>i===index?{...l,params:{...l.params,...patch}}:l)}});
+  }
+  function fine(axis:string,d:number){
+    const n=Math.max(-6,Math.min(6,(white()[axis]||0)+d));
+    edit({adjust:{wb:{[axis]:n}}});
+  }
+  function mixer(){
+    const parseVector=(field:string,defaults:string)=> (lookup(field)||defaults).split(",").map(Number);
+    const balance=parseVector("balance","0,0,0");
+    const weights=parseVector("weights","21,72,7");
+    const tone=Number(lookup("tintMono")||0);
+    if(balance.length!==3 || weights.length!==3 || ![...balance,...weights,tone].every(Number.isFinite)
+       || balance.some(n=>Math.abs(n)>100)||weights.some(n=>n<0||n>100)||Math.abs(tone)>100||!weights.some(n=>n>0)){
+      failure.set("Check RGB values, channel weights and tint");return;
+    }
+    edit({adjust:{balance,monochrome:mono()?{weights,tone}:null}});
+  }
+  const mono=signal(false);
+  function readMixer(){
+    const a=edits().adjust||{};
+    mono.set(!!a.monochrome);
+    change("balance",(a.balance||[0,0,0]).join(","));
+    change("weights",(a.monochrome?.weights||[21,72,7]).join(","));
+    change("tintMono",String(a.monochrome?.tone||0));
+  }
   const mode = signal("rgb");
   const proof = signal("Off");
   const output = signal<Fields>({space: "Source", format: "jpeg", quality: 4, size: "original", keep_icc: true});
@@ -157,6 +199,7 @@ function Studio() {
       start: frame ? time() : Number(lookup("in")), end: Number(lookup("out"))}});
   }
   function stopViewing() {
+    mark.set("");
     playing.set(false); media.set(""); viewer.set([]);
   }
   function slide() {
@@ -320,8 +363,10 @@ function Studio() {
     filter({folder, album: ""});
   }
   function select(path: string) {
+    mark.set("");
     scope.set("Selection");
     selected.set(multi() ? (selected().includes(path) ? selected().filter(s => s !== path) : [...selected(), path]) : [path]);
+    if(section()==="Color")readMixer();
     if (viewer().length) view();
   }
   function view() {
@@ -348,7 +393,7 @@ function Studio() {
     if (!Number.isFinite(n)) { failure.set("Enter a number"); return; }
     const [top, child] = name.split(".");
     const patch: Fields = child ? {[child]: n} : {};
-    if (top === "wb" && edits().adjust?.wb?.gains) patch.gains = null;
+    if (top === "wb") {patch.gains = null;patch.mode="Custom";}
     edit({adjust: {[top]: child ? patch : n}});
   }
   function value(name: string) {
@@ -553,9 +598,14 @@ function Studio() {
             <View style={{flexDirection: "row", gap: 8}}>
               {viewer().map(item => <View style={{gap: 8}}>
                 <Text style={{color: "#ffffff"}}>{item.name + "  ·  " + item.frame.width + " × " + item.frame.height}</Text>
-                <Image src={item.frame.src} style={{objectFit: "contain",
-                  width: zoom() === "Fit" ? (viewer().length === 1 ? (expanded() ? 960 : 580) : 300) : item.frame.width * parseInt(zoom()) / 100,
-                  height: zoom() === "Fit" ? 520 : item.frame.height * parseInt(zoom()) / 100 }} />
+                <DevelopCanvas frame={item.frame} zoom={zoom()} fitWidth={viewer().length===1?(expanded()?960:580):300}
+                  mode={selected().length===1 && selected()[0]===item.name && !before() && right()==="Edit" && scope()==="Selection" ? mark() : ""}
+                  radius={radius()/100} exposure={strength()} opacity={opacity()/100}
+                  sample={(x,y)=>{mark.set("");apply("gray",{patch:{x,y}});}}
+                  paint={layer=>{
+                    if(layers().length>=64){failure.set("At most 64 masks per photo");return;}
+                    edit({adjust:{local:[...layers(),layer]}});
+                  }}/>
                 {extra() ? <Text style={{color: "#d2e5e2"}}>{JSON.stringify(page().files.find(a => a.path === item.name)?.exif)}</Text> : null}
               </View>)}
             </View>
@@ -622,7 +672,7 @@ function Studio() {
             </View>
             {renderable() ? <View style={{gap: 10}}>
               <Button text="Auto contrast and white balance" press={() => apply("auto")} />
-              <Choices values={["Light", "Detail", "Geometry", "Color", "Presets", "Advanced"]} value={section()} choose={s => section.set(s)} />
+              <Choices values={["Light", "Detail", "Geometry", "White balance", "Masks", "Color", "Presets", "Advanced"]} value={section()} choose={s => {mark.set("");section.set(s);if(s==="Color")readMixer();}} />
               {section() === "Light" || section() === "Detail" ? (section() === "Light" ? tone : details).map(k =>
                 <View style={row}>
                   <View style={{flex: 1}}><Text style={small}>{k}</Text></View>
@@ -638,7 +688,61 @@ function Studio() {
                 <Button text="Apply crop" press={() => edit({crop: lookup("crop") || null})} />
                 <Button text="Reset geometry" press={() => edit({crop: null, orientation: null})} />
               </View> : null}
+              {section()==="White balance"?<View style={{gap:8}}>
+                <View style={row}>
+                  <Button text="Sample gray" active={mark()==="sample"} press={()=>markPhoto("sample")}/>
+                  <Button text="As shot" active={!edits().adjust?.wb} press={()=>{mark.set("");edit({adjust:{wb:null}});}}/>
+                </View>
+                {mark()==="sample"?<Text style={small}>{t("Click a neutral area in the photo.")}</Text>:null}
+                {white().gains?<Text style={small}>{"RGB   "+white().gains.map((v:number)=>v.toFixed(3)).join(" / ")}</Text>:null}
+                <Choices values={automatic} value={white().mode} choose={applyWhite}/>
+                <Text style={small}>{t("Approximate temperature presets")}</Text>
+                <Choices values={Object.keys(temperatures)} value={white().mode} choose={applyWhite}/>
+                {["amber","green"].map(axis=><View style={row}>
+                  <Text style={small}>{t(axis==="amber"?"Blue / amber":"Magenta / green")}</Text>
+                  <Button text="−" press={()=>fine(axis,-1)}/>
+                  <Text style={title}>{String(white()[axis]||0)}</Text>
+                  <Button text="+" press={()=>fine(axis,1)}/>
+                </View>)}
+                {["wb.temp","wb.tint"].map(k=><View style={row}>
+                  <Text style={small}>{k}</Text>
+                  <Button text="−" press={()=>adjust(k,value(k)-step(k))}/>
+                  <Text style={title}>{String(value(k))}</Text>
+                  <Button text="+" press={()=>adjust(k,value(k)+step(k))}/>
+                </View>)}
+              </View>:null}
+              {section()==="Masks"?<View style={{gap:8}}>
+                <Text style={small}>{t("Choose a tool and drag on the photo. Choose it again to pan.")}</Text>
+                <Choices values={["point","radial","gradient","brush","redEye"]} value={mark()} choose={markPhoto}/>
+                <View style={row}>{[1,3,5,10,20,40].map(n=><Button text={n+"%"} active={radius()===n} press={()=>radius.set(n)}/>)}</View>
+                <Text style={small}>{t("Radius · percent of the shorter edge")}</Text>
+                <View style={row}>
+                  <Button text="−" press={()=>strength.set(Math.max(-5,strength()-0.25))}/>
+                  <Text style={title}>{strength().toFixed(2)+" EV"}</Text>
+                  <Button text="+" press={()=>strength.set(Math.min(5,strength()+0.25))}/>
+                </View>
+                <Text style={small}>{t("Opacity")}</Text>
+                <View style={row}>{[25,50,75,100].map(n=><Button text={n+"%"} active={opacity()===n} press={()=>opacity.set(n)}/>)}</View>
+                {layers().map((layer,i)=><View style={{padding:8,gap:6,backgroundColor:"#eef5f2"}}>
+                  <Text style={title}>{(i+1)+"  ·  "+t(layer.type)+"  ·  "+Math.round((layer.params.opacity??1)*100)+"%"}</Text>
+                  <View style={row}>
+                    <Button text="Apply values" press={()=>maskChange(i,{exposure:strength(),opacity:opacity()/100})}/>
+                    <Button text={layer.params.bypass?"Enable":"Bypass"} press={()=>maskChange(i,{bypass:!layer.params.bypass})}/>
+                    <Button text="Remove" press={()=>edit({adjust:{local:layers().filter((_,j)=>i!==j)}})}/>
+                  </View>
+                </View>)}
+              </View>:null}
               {section() === "Color" ? <View style={{gap: 9}}>
+                {field("balance","RGB offsets · −100 to 100")}
+                <Button text="Monochrome" active={mono()} press={()=>mono.set(!mono())}/>
+                {mono()?<View style={{gap:6}}>
+                  {field("weights","RGB weights · default 21,72,7")}
+                  {field("tintMono","Cool / warm · −100 to 100")}
+                </View>:null}
+                <View style={row}>
+                  <Button text="Apply mixer" press={mixer}/>
+                  <Button text="Reset mixer" press={()=>{mono.set(false);edit({adjust:{monochrome:null,balance:null}});}}/>
+                </View>
                 <Text style={small}>{t("Assign source profile")}</Text>
                 <Choices values={["Embedded", ...spaces]} value={edits().adjust?.assignIcc || "Embedded"}
                   choose={s => edit({adjust: {assignIcc: s === "Embedded" ? null : s}})} />

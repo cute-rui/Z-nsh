@@ -119,6 +119,32 @@ impl Worker {
                 paths,
                 (request.action == "smart").then(|| filter.clone()),
             )?,
+            "gray" => {
+                ensure!(paths.len() == 1, "Select one photo to sample");
+                let path = selected()?;
+                let (_, mut doc) = session.asset(path)?;
+                let mut adjust = json!({});
+                for key in ["lens", "assignIcc"] {
+                    if let Some(v) = doc["adjust"].get(key) {
+                        adjust[key] = v.clone();
+                    }
+                }
+                doc["adjust"] = adjust;
+                let frame = imaging::render(
+                    &session.root,
+                    &relative(&session.root, path)?,
+                    &doc,
+                    &Output {
+                        size: "long".into(),
+                        length: 2048,
+                        ..Default::default()
+                    },
+                )?;
+                let point = |k: &str| request.patch[k].as_f64().context("Choose a neutral area");
+                let patch = frame.sample_white(point("x")?, point("y")?)?;
+                session.edit(paths, &patch, "edit")?;
+                message = "White balance sampled".into();
+            }
             "auto" | "rank" => {
                 ensure!(!paths.is_empty(), "Select photos first");
                 let rank = request.action == "rank";

@@ -314,7 +314,7 @@ fn curve(t: f64, points: &[CurvePoint]) -> f64 {
     }
     points.last().unwrap().y
 }
-fn decode(v: f64) -> f64 {
+pub(crate) fn decode(v: f64) -> f64 {
     if v <= 0.04045 {
         v / 12.92
     } else {
@@ -351,16 +351,8 @@ fn grade(pixels: &mut Frame, a: &Adjust, profile: Option<&ProfileLut>) -> Result
         .unwrap_or(0.)
         .clamp(-100., 100.)
         / 100.;
-    let gains = if let Some(wb) = &a.wb {
-        let t = (wb.temp.unwrap_or(6500.).clamp(1800., 15000.) / 6500.).sqrt();
-        wb.gains.unwrap_or([
-            t,
-            2f64.powf(-wb.tint.unwrap_or(0.).clamp(-100., 100.) / 200.),
-            1. / t,
-        ])
-    } else {
-        [1.; 3]
-    };
+    let gains = crate::chroma::gains(pixels, a)?;
+    let mixer = crate::chroma::Mixer::new(a)?;
     let (w, h) = pixels.dimensions();
     let multipliers = gains.map(|k| k * 2f64.powf(ev));
     let channels = ["redCurve", "greenCurve", "blueCurve"].map(|key| {
@@ -373,31 +365,13 @@ fn grade(pixels: &mut Frame, a: &Adjust, profile: Option<&ProfileLut>) -> Result
     });
     let [red, green, blue] = channels;
     let curves = [red?, green?, blue?];
+    let masks = crate::local::Masks::new(a, w, h)?;
     for (x, y, pixel) in pixels.enumerate_pixels_mut() {
-        let input = profile.map_or(pixel.0, |p| p.sample16(pixel.0));
+        let mut input = profile.map_or(pixel.0, |p| p.sample16(pixel.0));
         let nx = (x as f64 + 0.5) / w as f64;
         let ny = (y as f64 + 0.5) / h as f64;
         let radius = 2. * ((nx - 0.5).powi(2) + (ny - 0.5).powi(2));
-        let mut gain = 1. + vignette * radius;
-        for area in &a.local {
-            let coord = |key: &str, d: f64| area.geometry[key].as_f64().unwrap_or(d);
-            let (dx, dy) = (nx - coord("x", 0.5), ny - coord("y", 0.5));
-            let radius = coord("radius", 0.2).max(0.0001);
-            let mask = match area.kind.as_str() {
-                "gradient" => (dx * coord("dx", 1.) + dy * coord("dy", 0.)) / radius + 0.5,
-                "radial" | "point" | "brush" => 1. - dx.hypot(dy) / radius,
-                _ => continue,
-            }
-            .clamp(0., 1.)
-                * area.params["opacity"].as_f64().unwrap_or(1.).clamp(0., 1.);
-            gain *= 2f64.powf(
-                area.params["exposure"]
-                    .as_f64()
-                    .unwrap_or(0.)
-                    .clamp(-5., 5.)
-                    * mask,
-            );
-        }
+        let gain = (1. + vignette * radius) * masks.apply(nx, ny, &mut input);
         let mut rgb = [0.; 3];
         for channel in 0..3 {
             let mut t =
@@ -415,7 +389,7 @@ fn grade(pixels: &mut Frame, a: &Adjust, profile: Option<&ProfileLut>) -> Result
         let r = (rgb[0] + rgb[1] - 2. * rgb[2]) / 6f64.sqrt();
         let u = (cos * q - sin * r) * saturation / 2f64.sqrt();
         let v = (sin * q + cos * r) * saturation / 6f64.sqrt();
-        *pixel = Rgb([p + u + v, p - u + v, p - 2. * v].map(code));
+        *pixel = Rgb(mixer.apply([p + u + v, p - u + v, p - 2. * v]).map(code));
     }
     if let Some(nr) = &a.nr {
         let l = nr.luma.unwrap_or(0.).clamp(0., 100.) / 100.;
@@ -521,7 +495,7 @@ impl Rendered {
                 1.
             }
         });
-        serde_json::json!({"adjust":{"blackPoint":black.round(),"whitePoint":white.round(),"wb":{"gains":gains}}})
+        serde_json::json!({"adjust":{"blackPoint":black.round(),"whitePoint":white.round(),"wb":{"mode":"automatic","gains":gains,"tint":null,"temp":null,"amber":null,"green":null}}})
     }
 
     /// Variance of the discrete Laplacian. Compare matching frames at the

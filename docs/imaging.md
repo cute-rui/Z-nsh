@@ -16,6 +16,12 @@ A sequence contains at least two distinct sidecars in one folder. The index uses
 
 The automatic correction analyzes a preview up to 1024 pixels on the long edge. It estimates black and white points from the first and last percentiles and uses the linear-light channel averages of unclipped midtones for white balance. It ignores the previous grade and keeps the crop. The estimates are editable and reversible. The sharpness score uses Laplacian variance at the same preview size. Noise and differences in subject matter can affect the result.
 
+## White balance and masks
+
+In **Edit → White balance**, choose **Sample gray** and select a neutral part of one photo. The five-pixel square is sampled in working RGB after the input profile and geometry. Clipped pixels are excluded. The estimate uses linear light. The point itself is temporary. The sidecar stores the resulting gains. Automatic modes use a neutral-weighted estimate with different strengths. The temperature choices are approximate starting points for rendered RGB. Camera-specific behavior requires a measured profile.
+
+**Masks** works on one image. Drag to place a point, a radial correction, a linear gradient, a brush stroke or a red-eye correction. Dragging a gradient sets its direction and transition width. Choose the tool again to resume navigation. Radii are percentages of the shorter image edge. The red-eye correction suppresses excess red in the chosen region. Adjust exposure and opacity and choose **Apply values** on a mask, or bypass individual masks. The renderer accepts 64 masks and up to 2,048 stored stroke points per photo. The color mixer normalizes monochrome channel weights and applies warm or cool toning around the midtones.
+
 ## Print and video
 
 The contact sheet preview and PDF share paper size, orientation, gutters, margins, grid and profile settings. To preserve physical dimensions, select actual size in the system print dialog. Device paper handling and measured printer output still require independent checks.

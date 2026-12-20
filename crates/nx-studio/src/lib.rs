@@ -2,6 +2,8 @@
 
 pub mod calibration;
 mod color;
+mod chroma;
+mod local;
 mod develop;
 
 use anyhow::{ensure, Result};
