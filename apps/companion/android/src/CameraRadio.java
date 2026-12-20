@@ -172,6 +172,16 @@ public final class CameraRadio {
                     context.startActivity(new Intent(context, RequestAccess.class)
                         .putExtra("purpose", data.getString("purpose")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     break;
+                case "keepMedia":
+                    if(Build.VERSION.SDK_INT<26)return new JSONObject().put("error","Requires Android 8 or later").toString();
+                    context.startActivity(new Intent(context,KeepMedia.class)
+                        .putExtra("root",data.getString("root")).putExtra("language",data.optString("language"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return "{}";
+                case "storageSettings":
+                    context.startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package",context.getPackageName(),null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return "{}";
                 case "report":
                     String report = data.getString("report");
                     if (report.length() > 128000) throw new IllegalArgumentException();

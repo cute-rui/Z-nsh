@@ -24,6 +24,9 @@
     <uses-permission android:name="android.permission.NFC"/>
     <uses-feature android:name="android.hardware.nfc" android:required="false"/>
     <application>
+        <activity android:name="org.znsh.radio.KeepMedia" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode|fontScale|locale|layoutDirection"
+            android:theme="@android:style/Theme.Material.NoActionBar"/>
         <activity android:name="org.znsh.radio.CodeReader" android:exported="false"
             android:excludeFromRecents="true" android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode|fontScale|locale|layoutDirection"

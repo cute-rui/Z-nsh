@@ -39,6 +39,8 @@ Both home screens now operate on selected libraries. Android camera actions requ
 
 Areas without implementation evidence above remain open, including external integrations, production update distribution, device firmware installation, direct UVC on phones without a Camera2 provider and provider-specific account flows. The review groups below retain the complete scope.
 
+Android N6 offers a one-time [system folder grant](https://developer.android.com/training/data-storage/shared/documents-files) for media retention before the user clears private storage. It skips hidden state, symbolic links and settings, caps the plan at 100,000 files and verifies every copy by reading it back. An interrupted copy never triggers uninstall. Verify the target document provider, app-data removal and key revocation on a device.
+
 ## Review groups
 
 Read each row as a suggested vertical slice. Combine related rows when one implementation serves them. Each slice includes the data contract, both applicable user entry points, bounded branch tests and evidence from CI. The group numbers organize the backlog and carry no completion claim.

@@ -62,6 +62,8 @@ A version 1 pack can specify a name, the Sea, Indigo or Amber accent, partial tr
 
 In desktop views, use a touchpad pinch or Control plus wheel to magnify around the pointer. Two-finger scrolling pans the image. The comparison views share the same motion. Active brush and point tools reserve the pointer for placing marks.
 
+On Android 8 and later, open the indexed library and go to **Settings → Before uninstalling → Keep media outside this app**. Download any online-only items first. Review the count and size, then select a trusted destination with the system folder picker. Copies include embedded location data. The app reads the copies back and checks their SHA-256 digests. Hidden folders, trash, sidecars, presets and connection details are excluded. Back up the recovery key separately. Check the completion count before clearing app storage or uninstalling. Interrupted copies may leave a partial folder.
+
 ## Protect and restore files
 
 In **Library** on Android or **Edit** on desktop, select one original and choose **Move to local trash**. Confirm its path. Protection applies to both members of a shared pair. The other original and shared sidecar remain in place. **Local trash** restores the verified file to its original path when free. A local move keeps the bytes in the library and does not send a remote deletion. Offline media policies may download another copy. Use **Cloud sync → Move to trash** to propagate a recoverable deletion across devices.

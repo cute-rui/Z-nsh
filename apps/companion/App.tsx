@@ -1093,6 +1093,14 @@ function Companion() {
             <Text style={note()}>{t("Update hints / refreshes / errors")+"   "+news().hints+" / "+news().refreshes+" / "+news().failures}</Text>
             {news().build?<Text style={title()}>{t("Check for an available update")}</Text>:null}
           </View>:null}
+          {platform.android?<View style={{gap:8}}>
+            <Text style={title()}>{t("Before uninstalling")}</Text>
+            <Text style={note()}>{t("Keep a separate copy of local photos, videos and voice memos. Download online-only originals first. Back up your recovery key separately.")}</Text>
+            {currentRoot()&&currentRoot()===page().root?<Button text="Keep media outside this app"
+              press={()=>radio("keepMedia",{root:currentRoot(),language:language()})}/>:null}
+            <Text style={note()}>{t("Clearing app storage removes private media and connections. Check your copy first.")}</Text>
+            <Button text="Open Android app settings" press={()=>radio("storageSettings")}/>
+          </View>:null}
           <Button text="Allow transfer notifications" press={() => radio("permissions", {purpose: "notifications"})} />
         </View> : null}
       </View>

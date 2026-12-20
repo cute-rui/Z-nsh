@@ -7,6 +7,10 @@ root = Path(os.environ["RUNNER_TEMP"])
 manifest = ET.parse(root / "manifest.xml").getroot()
 android = "{http://schemas.android.com/apk/res/android}"
 application = manifest.find("application")
+assert application.get(android+"allowBackup") == "false"
+activities = {node.get(android+"name"):node for node in application.findall("activity")}
+for internal in ["CodeReader", "KeepMedia", "OpenTransfers", "SaveReport"]:
+    assert activities["org.znsh.radio."+internal].get(android+"exported")=="false", internal
 launcher = []
 for component in application:
     if component.tag not in {"activity", "activity-alias", "receiver", "service", "provider"}:

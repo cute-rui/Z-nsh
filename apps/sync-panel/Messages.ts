@@ -4,6 +4,11 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Before uninstalling":["卸载前", "アンインストール前に"],
+  "Keep a separate copy of local photos, videos and voice memos. Download online-only originals first. Back up your recovery key separately.":["单独保留本地照片、视频和语音备忘。请先下载仅在线的原片，另行备份恢复密钥。", "端末の写真、動画、音声メモを別に保存します。オンラインのみの原本を先にダウンロードし、復旧キーを別途保管してください。"],
+  "Keep media outside this app":["将媒体复制到应用外", "アプリの外にメディアを保存"],
+  "Clearing app storage removes private media and connections. Check your copy first.":["清空应用存储会移除私有媒体和连接，请先检查副本。", "ストレージを消去するとアプリ内のメディアと接続設定が失われます。先にコピーを確認してください。"],
+  "Open Android app settings":["打开 Android 应用设置", "Android のアプリ設定を開く"],
   "Unmount card":["卸载存储卡", "カードを取り外す"],
   "Unmount only after every file is copied. Skipped or failed items leave the card mounted.":["仅在全部文件复制成功后卸载。若有跳过或失败的项目，将保持挂载。", "全ファイルのコピー成功後のみ取り外します。スキップや失敗がある場合は接続を維持します。"],
   "Keep the current installer for rollback":["保留当前安装包以便回滚", "復元用に現行インストーラーを保存"],
