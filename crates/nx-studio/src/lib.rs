@@ -9,6 +9,7 @@ mod chroma;
 mod local;
 mod locations;
 mod memo;
+mod detail;
 mod develop;
 pub use develop::register_still_decoder;
 

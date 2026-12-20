@@ -82,3 +82,11 @@ Slow preview reads reduce thumbnail quality and cap live display copies at a 720
 Select one photo and choose Record voice memo in the Android library. The private recorder requests microphone access on demand, captures mono PCM at 16 kHz for at most 60 seconds and discards an interrupted recording. Stop and confirm the destination to create a WAV in the photo directory. Moving a memo into local trash makes room for a new recording. Restore from Local trash when the destination is free.
 
 Both clients find WAV files by folder and case-insensitive ASCII stem, including a camera's own WAV. Linked RAW and JPEG photos show the same memo. The WAV is a separate local file and is excluded from automatic media sync. When moving a photo to another directory or computer, move its WAV as well.
+
+## Detail and repair
+
+Start with a 100% preview to inspect isolated colored hot pixels, edge-preserving noise reduction, chroma moiré, skin smoothing and grain. Grain is repeatable at a given output size. Skin smoothing uses a warm-color heuristic. Use the local soften brush to limit it to the areas you paint. The heal brush interpolates neighboring samples across a stroke. For fine scratches choose a small radius. The repair radius is capped at 64 output pixels.
+
+Dust correction takes a library-relative flat-field JPEG, TIFF or PNG of the same dimensions and orientation as the source before cropping. It identifies local dark spots against a bright surround. Supply this reference on each device that develops the photo. Camera-specific dust files and absolute paths are unsupported. Removal rates on physical sensors remain unmeasured.
+
+The renderer processes sharpening and noise reduction in overlapping strips. Adjacent strips see the original pixels across their boundary. Decoding, geometry and color conversion still require full-frame buffers.

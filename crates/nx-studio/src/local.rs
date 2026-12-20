@@ -3,13 +3,13 @@
 use anyhow::{ensure, Result};
 use nx_contract::Adjust;
 
-struct Brush {
+pub(crate) struct Brush {
     w: usize,
     h: usize,
     map: Vec<f32>,
 }
 impl Brush {
-    fn new(w: usize, h: usize, points: &[[f64; 2]], r: f64) -> Self {
+    pub(crate) fn new(w: usize, h: usize, points: &[[f64; 2]], r: f64) -> Self {
         let scale = 768.0 / (w.max(h) as f64);
         let (w, h) = (
             ((w as f64 * scale).round() as usize).max(2),
@@ -39,7 +39,7 @@ impl Brush {
         }
         Self { w, h, map }
     }
-    fn value(&self, x: f64, y: f64) -> f64 {
+    pub(crate) fn value(&self, x: f64, y: f64) -> f64 {
         let (x, y) = (x * (self.w - 1) as f64, y * (self.h - 1) as f64);
         let (u, v) = (x.fract(), y.fract());
         let index = y as usize * self.w + x as usize;

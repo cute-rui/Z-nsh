@@ -174,7 +174,10 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
         None
     };
     let path = raw.as_ref().map(|r| r.image.as_path()).unwrap_or(path);
-    let edge = if settings.size == "long" && document["crop"].is_null() {
+    let edge = if settings.size == "long"
+        && document["crop"].is_null()
+        && document["adjust"]["dustReference"].is_null()
+    {
         settings.length
     } else {
         0
@@ -214,6 +217,7 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
     };
     let mut pixels = original.into_rgb16();
     let a = sidecar.adjust.unwrap_or_default();
+    crate::detail::dust(root, &mut pixels, &a)?;
     if let Some(crop) = sidecar.crop {
         ensure!(
             crop.x >= 0.
@@ -272,8 +276,10 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
     } else {
         None
     };
+    crate::detail::texture(&mut pixels, &a)?;
     grade(&mut pixels, &a, profile.as_ref())?;
     crate::color::layers(root, &mut pixels, &a)?;
+    crate::detail::grain(&mut pixels, &a);
     if let Some(mark) = &settings.credit {
         mark.draw(root, &mut pixels)?;
     }
@@ -407,38 +413,38 @@ fn grade(pixels: &mut Frame, a: &Adjust, profile: Option<&ProfileLut>) -> Result
     if let Some(nr) = &a.nr {
         let l = nr.luma.unwrap_or(0.).clamp(0., 100.) / 100.;
         let c = nr.chroma.unwrap_or(0.).clamp(0., 100.) / 100.;
-        let blur = imageops::blur(
-            pixels,
-            match nr.method.as_deref() {
-                Some("fast") => 0.7,
-                Some("hq") => 1.4,
-                Some("hq2013") => 2.,
-                _ => 1.,
-            },
-        );
-        for (pixel, soft) in pixels.pixels_mut().zip(blur.pixels()) {
-            let delta: [f64; 3] = std::array::from_fn(|j| soft[j] as f64 - pixel[j] as f64);
-            let mean = delta.iter().sum::<f64>() / 3.;
-            let edge = 1. / (1. + (mean / 4096.).powi(2));
-            for j in 0..3 {
-                pixel[j] =
-                    (pixel[j] as f64 + edge * (mean * l + (delta[j] - mean) * c)).round() as u16;
-            }
+        let sigma = match nr.method.as_deref() {
+            Some("fast") => 0.7,
+            Some("hq") => 1.4,
+            Some("hq2013") => 2.,
+            _ => 1.,
+        };
+        if l + c > 0. {
+            crate::detail::blur(pixels, sigma, |pixel, soft| {
+                let delta: [f64; 3] = std::array::from_fn(|j| soft[j] as f64 - pixel[j] as f64);
+                let mean = delta.iter().sum::<f64>() / 3.;
+                let edge = 1. / (1. + (mean / 4096.).powi(2));
+                for j in 0..3 {
+                    pixel[j] = (pixel[j] as f64 + edge * (mean * l + (delta[j] - mean) * c)).round()
+                        as u16;
+                }
+            });
         }
     }
     if let Some(sharp) = &a.sharpen {
         let amount = sharp.amount.unwrap_or(0.).clamp(0., 500.) / 100.;
         let radius = sharp.radius.unwrap_or(1.).clamp(0.2, 12.) as f32;
         let threshold = sharp.threshold.unwrap_or(0.).clamp(0., 255.) * 257.;
-        let blur = imageops::blur(pixels, radius);
-        for (pixel, soft) in pixels.pixels_mut().zip(blur.pixels()) {
-            for j in 0..3 {
-                let v = pixel[j] as f64;
-                let detail = v - soft[j] as f64;
-                if detail.abs() >= threshold {
-                    pixel[j] = (v + detail * amount).round() as u16;
+        if amount > 0. {
+            crate::detail::blur(pixels, radius, |pixel, soft| {
+                for j in 0..3 {
+                    let v = pixel[j] as f64;
+                    let detail = v - soft[j] as f64;
+                    if detail.abs() >= threshold {
+                        pixel[j] = (v + detail * amount).round() as u16;
+                    }
                 }
-            }
+            });
         }
     }
     Ok(())

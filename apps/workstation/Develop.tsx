@@ -31,7 +31,7 @@ export function stroke(type:string,path:Point[],width:number,height:number,radiu
     geometry.dy=distance>1?dy/distance:0;
     if(distance>1)geometry.radius=Math.min(2,distance/Math.min(width,height));
   }
-  if(type==="brush")geometry.points=path;
+  if(["brush","heal","soften"].includes(type))geometry.points=path;
   return {type,geometry,params:{exposure,opacity}};
 }
 
@@ -49,7 +49,7 @@ export function DevelopCanvas(props:{
     const previous=path();
     if(!previous.length)return;
     const p=point(e);
-    if(props.mode==="brush"){
+    if(["brush","heal","soften"].includes(props.mode)){
       const last=previous[previous.length-1];
       if(Math.hypot((last[0]-p[0])*w(),(last[1]-p[1])*h())<2)return;
       const kept=previous.length>=128?previous.filter((_,i)=>i%2===0):previous;

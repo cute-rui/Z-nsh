@@ -294,3 +294,85 @@ fn text_and_logo_only_change_the_export_copy() -> Result<()> {
     assert_eq!(std::fs::read(file)?, before);
     Ok(())
 }
+
+#[test]
+fn sensor_noise_dust_and_brush_repairs_are_independent_and_repeatable() -> Result<()> {
+    let library = tempfile::tempdir()?;
+    let root = library.path();
+    let source = root.join("studio.tif");
+    let baseline = Rgb([22000u16; 3]);
+    let mut photo = ImageBuffer::from_pixel(41, 41, baseline);
+    photo[(6, 6)] = Rgb([64000, 22000, 22000]);
+    photo[(9, 9)] = Rgb([61000; 3]);
+    photo[(20, 20)] = Rgb([600; 3]);
+    photo.save(&source)?;
+    let before = std::fs::read(&source)?;
+    let apply = |knobs| {
+        render(
+            root,
+            &source,
+            &json!({"schema":2,"editor":"Z/2","adjust":knobs}),
+            &Output::default(),
+        )
+    };
+    let night = apply(json!({"hotPixels":100}))?;
+    assert_eq!(night.pixels[(6, 6)], baseline);
+    assert_eq!(night.pixels[(9, 9)], photo[(9, 9)]);
+    assert_eq!(night.pixels[(20, 20)], photo[(20, 20)]);
+    let mut flat = ImageBuffer::from_pixel(41, 41, Rgb([58000u16; 3]));
+    flat[(20, 20)] = Rgb([29000; 3]);
+    flat.save(root.join("flat.tif"))?;
+    let fixed = apply(json!({"dustReference":"flat.tif"}))?;
+    assert_eq!(fixed.pixels[(20, 20)], baseline);
+    assert_eq!(fixed.pixels[(6, 6)], photo[(6, 6)]);
+    assert!(apply(json!({"dustReference":"../flat.tif"})).is_err());
+    let mut stroke = json!({"local":[{"type":"heal","geometry":{"points":[[0.38,0.5],[0.6,0.5]],"radius":0.075},"params":{"opacity":1}}]});
+    let healed = apply(stroke.clone())?;
+    assert_eq!(healed.pixels[(20, 20)], baseline);
+    stroke["local"][0]["params"]["bypass"] = json!(true);
+    assert_eq!(apply(stroke)?.pixels, photo);
+    let film = json!({"grain":55,"grainSize":"Medium"});
+    let a = apply(film.clone())?;
+    assert_eq!(apply(film)?.pixels, a.pixels);
+    assert_ne!(a.pixels, photo);
+    assert_ne!(
+        a.pixels,
+        apply(json!({"grain":55,"grainSize":"Large"}))?.pixels
+    );
+    assert_eq!(std::fs::read(source)?, before);
+    Ok(())
+}
+
+#[test]
+fn texture_corrections_retain_luma_and_avoid_crossing_strong_edges() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("fabric.tif");
+    let mut data = ImageBuffer::from_fn(40, 32, |x, y| {
+        if x > 19 {
+            Rgb([63000u16; 3])
+        } else if (x + y) % 2 == 0 {
+            Rgb([33000, 30000, 27000])
+        } else {
+            Rgb([27000, 30000, 33000])
+        }
+    });
+    data.save(&path)?;
+    let apply = |a| {
+        render(
+            root.path(),
+            &path,
+            &json!({"schema":2,"editor":"Z/2","adjust":a}),
+            &Output::default(),
+        )
+    };
+    let corrected = apply(json!({"moire":100}))?;
+    assert_eq!(corrected.pixels[(10, 10)], Rgb([30000; 3]));
+    let clean = apply(json!({"edgeNoise":100}))?;
+    assert!(clean.pixels[(20, 10)][0] > 62500);
+    data[(10, 10)] = Rgb([42000, 32000, 27000]);
+    data.save(&path)?;
+    let skin = apply(json!({"skin":100}))?;
+    assert!(skin.pixels[(10, 10)][0] < 42000);
+    assert_eq!(skin.pixels[(11, 10)], data[(11, 10)]);
+    Ok(())
+}

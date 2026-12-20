@@ -891,6 +891,9 @@ impl Catalog {
             document = empty_document();
         }
         let mut dependencies = Vec::new();
+        if let Some(file) = document["adjust"]["dustReference"].as_str() {
+            dependencies.push(file.to_owned());
+        }
         if let Some(style) = document["styleId"].as_str() {
             dependencies.push(format!("color-profiles/{style}.json"));
         }

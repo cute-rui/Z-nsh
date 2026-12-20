@@ -198,7 +198,7 @@ function Studio() {
   function markPhoto(name:string){
     if(mark()===name){mark.set("");return;}
     if(selected().length!==1){failure.set("Select one photo to sample or paint");return;}
-    scope.set("Selection");before.set(false);mark.set(name);view();
+    scope.set("Selection");paired.set(false);before.set(false);mark.set(name);if(name==="heal")radius.set(1);view();
   }
   function applyWhite(mode:string){
     const [temp,tint]=temperatures[mode]||[null,null];
@@ -843,6 +843,24 @@ function Studio() {
                   <Button text="+" press={() => adjust(k, +(value(k) + step(k)).toFixed(2))} />
                 </View>
               ) : null}
+              {section()==="Detail"?<View style={{gap:8}}>
+                <Text style={title()}>{t("Noise reduction")}</Text>
+                <Choices values={["fast","hq","hq2013"]} value={edits().adjust?.nr?.method||""}
+                  choose={method=>edit({adjust:{nr:{method}}})}/>
+                {["hotPixels","edgeNoise","moire","skin","grain"].map(key=><View style={{gap:4}}>
+                  <Text style={small()}>{t(key)}</Text>
+                  <View style={row}>{[0,25,50,75,100].map(n=>
+                    <Button text={String(n)} active={value(key)===n} press={()=>edit({adjust:{[key]:n||null}})}/>)}</View>
+                </View>)}
+                <Text style={small()}>{t("Grain size")}</Text>
+                <Choices values={["Small","Medium","Large"]} value={edits().adjust?.grainSize||"Small"}
+                  choose={grainSize=>edit({adjust:{grainSize}})}/>
+                <Text style={title()}>{t("Dust correction")}</Text>
+                <Text style={small()}>{edits().adjust?.dustReference||t("Choose a flat-field image of the same size.")}</Text>
+                {field("dust","Reference path in library")}
+                <Button text="Apply reference" press={()=>edit({adjust:{dustReference:lookup("dust")||null}})}/>
+                <Button text="Clear reference" press={()=>edit({adjust:{dustReference:null}})}/>
+              </View>:null}
               {section() === "Geometry" ? <View style={{gap: 9}}>
                 <Choices values={["Rotate90", "Rotate180", "Rotate270", "FlipHorizontal", "FlipVertical"]} value={edits().orientation}
                   choose={v => edit({orientation: v === edits().orientation ? null : v})} />
@@ -875,8 +893,8 @@ function Studio() {
               </View>:null}
               {section()==="Masks"?<View style={{gap:8}}>
                 <Text style={small()}>{t("Choose a tool and drag on the photo. Choose it again to pan.")}</Text>
-                <Choices values={["point","radial","gradient","brush","redEye"]} value={mark()} choose={markPhoto}/>
-                <View style={row}>{[1,3,5,10,20,40].map(n=><Button text={n+"%"} active={radius()===n} press={()=>radius.set(n)}/>)}</View>
+                <Choices values={["point","radial","gradient","brush","redEye","heal","soften"]} value={mark()} choose={markPhoto}/>
+                <View style={row}>{(mark()==="heal"?[0.2,0.5,1,2,3]:[1,3,5,10,20,40]).map(n=><Button text={n+"%"} active={radius()===n} press={()=>radius.set(n)}/>)}</View>
                 <Text style={small()}>{t("Radius · percent of the shorter edge")}</Text>
                 <View style={row}>
                   <Button text="−" press={()=>strength.set(Math.max(-5,strength()-0.25))}/>
