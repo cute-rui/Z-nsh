@@ -197,3 +197,10 @@ Open a movie with **View / Compare**. The timeline shows elapsed time to the mil
 
 Supply a trusted FFmpeg path to save a frame to a new PNG or copy a clip into a new MP4. Indexed frame export uses the original presentation time. Stream copy can start at an earlier keyframe. Indexing runs on the library worker, can be stopped and is limited to two million frames and 30 minutes. It rejects missing or non-increasing timestamps. Rebuild the index after a change in file size or modification time. The index stays in memory until another media file or library opens or the application closes.
 
+
+## Recovering a queued edit on desktop
+
+While an import or another library operation is running, a separate thread stages queued metadata changes, ratings, rotations, adjustments, pasted settings and resets in `.znsh/edit-inbox`. Each local draft holds relative paths, scope and changes in plain JSON. It can include location and personal data. Protect the library directory and its backups. The sync service excludes this internal directory. The desktop retires drafts after the library worker responds or the user removes a waiting task. The normal sidecar journal takes over after the database transaction.
+
+After an unexpected exit, open the library and choose **Review interrupted edit**. Review the files and parameters in **Tasks**. The oldest available draft appears first. Use **Apply recovered edits** or **Discard draft** and confirm. Restore missing sources and rescan if necessary. The review checks the current file sizes, modification times and sidecar values again before applying a change. There is no automatic replay. Drafts can include changes saved just before the interruption. A crash before the independent writer finishes can still lose the last request. Undo, redo, file moves and imports do not use this inbox. Export jobs use the separate database queue.
+

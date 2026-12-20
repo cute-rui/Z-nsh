@@ -21,6 +21,8 @@ use std::{
 
 #[path = "activity.rs"]
 mod activity;
+#[path = "edit_inbox.rs"]
+mod edit_inbox;
 use activity::Activity;
 
 #[derive(Default, Deserialize)]
@@ -28,6 +30,9 @@ use activity::Activity;
 struct Request {
     #[serde(skip)]
     task: u64,
+    #[serde(skip)]
+    ticket: Option<edit_inbox::Ticket>,
+    durable: bool,
     action: String,
     root: PathBuf,
     filter: Filter,
@@ -52,6 +57,7 @@ struct Request {
 struct Worker {
     timeline: Option<crate::frame_times::FrameTimes>,
     activity: Activity,
+    inbox: edit_inbox::Writer,
     previews: crate::previews::Previews,
     exports: crate::background::Exports,
     session: Option<Catalog>,
@@ -75,7 +81,16 @@ impl Worker {
         Ok(())
     }
 
-    fn execute(&mut self, request: Request) -> Result<()> {
+    fn execute(&mut self, mut request: Request) -> Result<()> {
+        if let Some(ticket) = request.ticket.take() {
+            ticket.wait()?;
+            ensure!(
+                self.session
+                    .as_ref()
+                    .is_some_and(|s| s.root == request.root),
+                "Choose the original library"
+            );
+        }
         if self.due.is_some_and(|deadline| {
             std::time::Instant::now() >= deadline
                 || !matches!(request.action.as_str(), "edit" | "list" | "view")
@@ -109,6 +124,13 @@ impl Worker {
             }
             self.reviewed_tool = Value::Null;
             self.timeline = None;
+            self.inbox.opened(&catalog.root);
+            if request.durable {
+                match edit_inbox::oldest(&catalog.root) {
+                    Ok(event) => self.send(event),
+                    Err(e) => self.send(json!({"error":e.to_string()})),
+                }
+            }
             self.session = Some(catalog);
         }
         let activity = self.activity.clone();
@@ -366,6 +388,14 @@ impl Worker {
             "flushEdits" => {
                 session.flush_edits()?;
                 message = "Sidecars saved".into();
+            }
+            "reviewDraft" | "applyDraft" | "discardDraft" => {
+                let event = edit_inbox::recover(session, &request)?;
+                let _ = events.send(event.to_string());
+                if request.action != "applyDraft" {
+                    return Ok(());
+                }
+                message = "Saved recovered edits".into();
             }
             "acknowledgeRecovery" => session.acknowledge_recovery(name)?,
             "edit" | "reset" | "paste" | "undo" | "redo" => {
@@ -862,6 +892,7 @@ impl Worker {
 /// Bounded queues provide backpressure when a large catalog is open in a hidden tab.
 pub struct Studio {
     activity: Activity,
+    inbox: edit_inbox::Writer,
     requests: mpsc::SyncSender<Request>,
     events: mpsc::Receiver<String>,
     cancel: Arc<AtomicBool>,
@@ -874,7 +905,9 @@ impl Studio {
         let previews = crate::previews::Previews::start(tx.clone());
         let exports = crate::background::Exports::start(tx.clone());
         let activity = Activity::default();
+        let inbox = edit_inbox::Writer::start(tx.clone());
         let mut worker = Worker {
+            inbox: inbox.clone(),
             timeline: None,
             activity: activity.clone(),
             exports,
@@ -914,7 +947,11 @@ impl Studio {
             }
             worker.cancel.store(false, Ordering::Release);
             let op = Operation::start(Area::Library, &request.action);
+            let staged = request.ticket.is_some();
             let result = worker.execute(request);
+            if staged {
+                worker.inbox.retire(task);
+            }
             op.finish(result.is_ok());
             worker
                 .activity
@@ -925,6 +962,7 @@ impl Studio {
             worker.send(json!({"idle":true}));
         });
         Self {
+            inbox,
             activity,
             requests,
             events,
@@ -937,6 +975,7 @@ impl Studio {
             .and_then(|n| n.parse::<u64>().ok())
         {
             return if self.activity.remove(id) {
+                self.inbox.retire(id);
                 String::new()
             } else {
                 "This task has already started".into()
@@ -979,9 +1018,13 @@ impl Studio {
             request.paths.len(),
         );
         request.task = task;
+        let stage = self.inbox.prepare(&mut request);
         if self.requests.try_send(request).is_err() {
             self.activity.remove(task);
             return "Task queue is busy".into();
+        }
+        if let Some(stage) = stage {
+            stage();
         }
         String::new()
     }

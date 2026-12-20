@@ -471,3 +471,79 @@ fn phone_settings_are_reviewable_bounded_and_survive_desktop_saves() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn queued_edit_survives_process_exit_and_requires_explicit_recovery() -> Result<()> {
+    if let Some(path) = std::env::var_os("NX_CI_DRAFT_CHILD") {
+        let root = std::path::PathBuf::from(path);
+        let worker = Studio::start();
+        receive(
+            &worker,
+            json!({"action":"open","root":root,"durable":true}),
+            "page",
+        )?;
+        // Hold the sole SQLite writer to keep the catalog thread busy.
+        let _lock = rusqlite::Connection::open(root.join(".znsh/library.db"))?;
+        _lock.execute_batch("BEGIN IMMEDIATE")?;
+        assert_eq!(
+            worker.command(
+                &json!({"action":"edit","paths":["still.jpg"],"patch":{"rating":5}}).to_string()
+            ),
+            ""
+        );
+        assert_eq!(worker.command(&json!({"action":"edit","root":root,"durable":true,"paths":["still.jpg"],"patch":{"label":9}}).to_string()),"");
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            let mut inbox = fs::read_dir(root.join(".znsh/edit-inbox"))?;
+            if inbox.any(|file| {
+                file.unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|e| e == "json")
+            }) {
+                // Skip normal shutdown and all destructors, including the DB lock.
+                std::process::exit(42);
+            }
+            ensure!(Instant::now() < deadline, "Edit was not staged");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().canonicalize()?;
+    let path = root.join("still.jpg");
+    image::RgbImage::new(12, 12).save(&path)?;
+    let before = fs::read(&path)?;
+    let result = std::process::Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "queued_edit_survives_process_exit_and_requires_explicit_recovery",
+        ])
+        .env("NX_CI_DRAFT_CHILD", &root)
+        .status()?;
+    assert_eq!(result.code(), Some(42));
+    let worker = Studio::start();
+    let name = receive(
+        &worker,
+        json!({"action":"open","root":root,"durable":true}),
+        "pendingDraft",
+    )?;
+    assert!(!name.as_str().unwrap().is_empty());
+    let review = receive(
+        &worker,
+        json!({"action":"reviewDraft","root":root,"name":name}),
+        "draftReview",
+    )?;
+    assert_eq!(review["count"], 1);
+    assert!(!root.join("still.nxs").exists());
+    let next = receive(
+        &worker,
+        json!({"action":"applyDraft","root":root,"name":name,"token":review["token"]}),
+        "pendingDraft",
+    )?;
+    assert_eq!(next, "");
+    let page = receive(&worker, json!({"action":"list"}), "page")?;
+    assert_eq!(page["files"][0]["edits"]["label"], 9);
+    assert_ne!(page["files"][0]["edits"]["rating"], 5);
+    assert_eq!(fs::read(&path)?, before);
+    Ok(())
+}

@@ -167,6 +167,15 @@ function Studio() {
   const thumbnail = signal<Record<string, string>>({});
   const batch=signal<{root:string,active:boolean,summary:string}>({root:'',active:false,summary:''});
   const jobs = signal<Job[]>([]);
+  const draft=signal<Fields>({});
+  const draftReview=signal<Fields|null>(null);
+  const discardDraft=signal(false);
+  const draftReady=()=>draft().pendingDraft && draft().draftRoot===page().root;
+  function draftAction(action:string,id=0){
+    if(!draftReady())return;
+    submit(action,{root:page().root,name:draft().pendingDraft,id,
+      token:action==="discardDraft"?draftReview()?.digest:draftReview()?.token});
+  }
   const libraryJobs=signal<Fields[]>([]);
   let lastJobs="",nextJobs=0;
   function readJobs(){
@@ -512,7 +521,7 @@ function Studio() {
   function submit(action: string, options: Fields = {}) {
     failure.set("");
     if (!["open","directories","locate"].includes(action) && !page().root) { failure.set("Open a library first"); return; }
-    const error = backend.command(JSON.stringify({action, filter: filters(), paths: selected(), ...options}));
+    const error = backend.command(JSON.stringify({action, durable:true,root:page().root,filter:filters(),paths:selected(),...options}));
     if (error) failure.set(error);
     else pending.set(pending() + 1);
   }
@@ -527,6 +536,12 @@ function Studio() {
       const event = JSON.parse(raw);
       if ((event.exportRoot && event.exportRoot!==page().root) || (event.cacheRoot && event.cacheRoot!==page().root)) continue;
       if (event.revision && event.revision!==page().revision) continue;
+      if(event.pendingDraft!==undefined){
+        draft.set(event);draftReview.set(null);discardDraft.set(false);
+      }
+      if(event.draftReview && event.draftRoot===page().root && event.draftReview.name===draft().pendingDraft){
+        discardDraft.set(false);draftReview.set(event.draftReview);
+      }
       if (event.recoveryChanged) submit("list");
       if(event.openedLibrary && event.openedLibrary!==page().root)camera.release();
       if(event.openedLibrary && reopen())Storage.setItem("startup-library",event.openedLibrary).catch(()=>failure.set("Could not save the library location"));
@@ -1514,6 +1529,25 @@ function Studio() {
           </View> : null}
           {right() === "Tasks" ? <View style={{gap: 10}}>
             <Text style={title()}>{t("Library tasks")}</Text>
+            {draftReady()?<View style={{backgroundColor:palette().background,gap:8,padding:10}}>
+              <Text style={title()}>{t("Interrupted edit")}</Text>
+              <Text style={small()}>{t("Review these changes against the current files. They may already have been saved.")}</Text>
+              <Button text="Review interrupted edit" press={()=>draftAction("reviewDraft")}/>
+              {draftReview()?<View style={{gap:7}}>
+                {draftReview()!.unavailable?<Text style={small()}>{t("Cannot read this draft or its source files. Restore missing files and refresh the library before trying again.")}</Text>:<View style={{gap:7}}>
+                  <Text style={small()}>{draftReview()!.text}</Text>
+                  <View style={row}>
+                    {draftReview()!.from?<Button text="Previous" press={()=>draftAction("reviewDraft",draftReview()!.from-1400)}/>:null}
+                    {draftReview()!.more?<Button text="Next" press={()=>draftAction("reviewDraft",draftReview()!.from+1400)}/>:
+                      <Button literal text={t("Apply recovered edits")+" · "+draftReview()!.count} press={()=>draftAction("applyDraft")}/>}
+                  </View>
+                </View>}
+                {discardDraft()?<View style={row}>
+                  <Button text="Confirm discard" press={()=>draftAction("discardDraft")}/>
+                  <Button text="Cancel" press={()=>discardDraft.set(false)}/>
+                </View>:<Button text="Discard draft" press={()=>discardDraft.set(true)}/>}
+              </View>:null}
+            </View>:null}
             {libraryJobs().length?<View style={{gap:6}}>
               {libraryJobs().map(job=><View style={{padding:8,backgroundColor:palette().background,gap:4}}>
                 <Text style={title()}>{"#"+job.id+" · "+t(job.name)}</Text>
@@ -1553,6 +1587,9 @@ function Studio() {
         </View></Scroll>
       </View> : null}
     </View>
+    {draftReady()&&right()!=="Tasks"?<View style={{...row,padding:8,backgroundColor:palette().surface}}>
+      <Button text="Review interrupted edit" press={()=>{expanded.set(false);right.set("Tasks");draftAction("reviewDraft");}}/>
+    </View>:null}
     {page().recovered ? <View style={{...row,padding:10,backgroundColor:palette().surface}}>
       <Text style={{...small(),flex:1,color:palette().danger}}>{t("External edits kept. Your draft is saved separately.")+" "+page().recovered}</Text>
       <Button text="Dismiss" press={()=>submit("acknowledgeRecovery",{name:page().recovered})}/>

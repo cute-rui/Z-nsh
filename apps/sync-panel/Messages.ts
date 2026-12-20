@@ -4,6 +4,16 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Interrupted edit":["上次中断的编辑", "中断された編集"],
+  "Review these changes against the current files. They may already have been saved.":["请对照当前文件检查这些更改。部分更改可能已保存。", "現在のファイルと変更内容を照合してください。変更がすでに保存されている場合があります。"],
+  "Review interrupted edit":["检查中断的编辑", "中断された編集を確認"],
+  "Cannot read this draft or its source files. Restore missing files and refresh the library before trying again.":["无法读取草稿或源文件。请恢复缺失文件，刷新图库后重试。", "下書きまたは元ファイルを読み込めません。失われたファイルを復元し、ライブラリを更新してから再試行してください。"],
+  "Apply recovered edits":["应用恢复的编辑", "復元した編集を適用"],
+  "Confirm discard":["确认丢弃", "破棄を確定"],
+  "Discard draft":["丢弃草稿", "下書きを破棄"],
+  "Review this edit again":["请重新检查此编辑", "編集内容をもう一度確認してください"],
+  "Saved recovered edits":["已保存恢复的编辑", "復元した編集を保存しました"],
+  "Could not remove an edit draft. Review it after reopening.":["无法移除草稿。重新打开后请先检查。", "下書きを削除できません。再度開いて確認してください。"],
   "Group entire card":["全卡分组", "カード全体をグループ化"],
   "Scanning camera card":["正在扫描相机存储卡", "カメラのカードをスキャン中"],
   "Showing groups across all pages":["已按全卡匹配分组", "全ページのグループを表示中"],
