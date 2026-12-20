@@ -6,11 +6,61 @@ import getpass
 import hashlib
 import json
 from pathlib import Path
+import sys
 import time
+import zipfile
 from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_pem_private_key
+
+
+def blocks(path):
+    """Align blocks at ZIP entries so unchanged APK assets can move."""
+    size = path.stat().st_size
+    if not 0 < size <= 2**31:
+        raise ValueError("Base and target must be between one byte and two GiB")
+    ends = [size]
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as archive:
+            ends = sorted({entry.header_offset for entry in archive.infolist()
+                           if 0 < entry.header_offset < size} | {size})
+    with path.open("rb") as source:
+        for end in ends:
+            while source.tell() < end:
+                offset = source.tell()
+                data = source.read(min(65536, end - offset))
+                if not data:
+                    raise ValueError("File changed while generating reuse map")
+                yield offset, data
+
+
+def reuse_map(base, target):
+    digest = hashlib.sha256()
+    lookup = {}
+    for offset, data in blocks(base):
+        digest.update(data)
+        if len(data) >= 256:
+            lookup.setdefault(hashlib.sha256(data).digest(), offset)
+    spans = []
+    with base.open("rb") as previous:
+        for offset, data in blocks(target):
+            pos = lookup.get(hashlib.sha256(data).digest())
+            if pos is None:
+                continue
+            previous.seek(pos)
+            if previous.read(len(data)) != data:
+                continue
+            if spans and spans[-1][0] + spans[-1][2] == offset and spans[-1][1] + spans[-1][2] == pos:
+                spans[-1][2] += len(data)
+            else:
+                spans.append([offset, pos, len(data)])
+    spans = sorted((span for span in spans if span[2] >= 32768),
+                   key=lambda span: -span[2])[:1024]
+    if not spans:
+        raise ValueError("No reusable ranges found. Remove the base field for a full download")
+    print(f"{target.name} can reuse {sum(s[2] for s in spans) * 100 / target.stat().st_size:.1f}%", file=sys.stderr)
+    return dict(sha256=digest.hexdigest(), size=base.stat().st_size, spans=sorted(spans))
 
 
 def main():
@@ -31,7 +81,7 @@ def main():
         parser.error("Supply 1 to 512 entries")
     seen = set()
     for e in entries:
-        if set(e) - {"rollout"} != {"platform", "product", "version", "build", "notes", "url", "file"}:
+        if set(e) - {"rollout", "base"} != {"platform", "product", "version", "build", "notes", "url", "file"}:
             parser.error("Check the entry fields against docs/updates.md")
         url = urlsplit(e["url"])
         if (url.scheme != "https" or not url.hostname or url.username is not None or
@@ -64,6 +114,10 @@ def main():
         if not 0 < size <= 2**31:
             parser.error("Artifact must be between one byte and two GiB")
         e.update(size=size, sha256=digest.hexdigest())
+        if "base" in e:
+            if e["platform"] == "firmware":
+                parser.error("Firmware requires a complete download")
+            e["reuse"] = reuse_map(args.catalog.parent / e.pop("base"), source)
     payload = dict(schema=1, expires=int(time.time()) + args.days * 86400, entries=entries)
     if args.features:
         features = json.loads(args.features.read_text(encoding="utf-8"))

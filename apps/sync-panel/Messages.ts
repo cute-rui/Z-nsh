@@ -3,6 +3,7 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Reused from previous package":["复用旧版本数据", "前のパッケージから再利用"],
   "Import from a Wi-Fi camera":["从无线相机导入", "Wi-Fi カメラから取り込む"],
   "Enable PTP/IP on a trusted network. Selected originals go to Pictures/Z-nsh in this library.":["在受信任的网络启用 PTP/IP。所选原片保存在当前图库的 Pictures/Z-nsh。", "信頼できるネットワークで PTP/IP を有効にします。選択した原本はこのライブラリの Pictures/Z-nsh に保存されます。"],
   "Camera name":["相机名称", "カメラ名"],

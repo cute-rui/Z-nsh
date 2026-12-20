@@ -764,7 +764,7 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
   </View>;
 }
 
-type Release = {state:string,required?:boolean,expires?:number,error?:string,product?:string,model?:string,version?:string,notes?:string,
+type Release = {state:string,reused?:number,required?:boolean,expires?:number,error?:string,product?:string,model?:string,version?:string,notes?:string,
   path?:string,install?:boolean,message?:string,received?:number,size?:number};
 // Keep the library and camera controls unmounted while an authenticated
 // minimum-build policy is in force. An unconfigured build opens immediately.
@@ -835,6 +835,7 @@ export function Updates(props:{bridge:Bridge,model?:string,firmware?:string}) {
         {result().model?<Text style={note()}>{t("Download only. Follow the manufacturer's upgrade instructions.")}</Text>:null}
         {result().state==="Available"?<Action text="Download and verify" active press={()=>request("download")}/>:null}
         {result().state==="Verified"?<View style={{gap:7}}>
+          {result().reused?<Text style={note()}>{t("Reused from previous package")+"  "+byteSize(result().reused||0)}</Text>:null}
           <Text style={note()}>{t("Verified file")+"  "+result().path}</Text>
           {result().install?<Action text="Install" active press={()=>request("install")}/>:null}
           {result().message?<Text style={note()}>{t(result().message||"")}</Text>:null}

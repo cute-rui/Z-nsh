@@ -146,3 +146,11 @@ Both apps can measure and clear the 256 and 2048 pixel levels separately. The ne
 With the [nxheif component](../tools/heif/README.md), **Export** offers `heif-hlg` and `heif-pq` for images up to 50 megapixels. Each creates a new 10-bit HEVC still with BT.2020 primaries and explicit NCLX signaling. The [BT.2100 transfer functions](https://www.itu.int/rec/R-REC-BT.2100) map the SDR working white to 75% HLG signal or 203 cd/m² in PQ. The copy omits original EXIF, XMP and ICC. A new transfer function cannot reconstruct clipped highlights.
 
 Desktop import uses the primary image, decodes recognized color tags and compresses highlights to the bounded sRGB working space. Auxiliary gain maps, embedded HEIF ICC profiles, alternate images and HDR surface presentation are outside this path. Android keeps using the system decoder.
+
+## Curves and agency metadata
+
+**Edit → Curves** displays separate RGB, red, green and blue channels on a 0–255 grid. Tap to add a point or use **Add point** to subdivide the widest interval. Previous and Next select a point for fine adjustments. The curve stays in memory while dragging and commits once on release. The shared adjustment set keeps up to sixteen normalized pairs for each channel. Composite correction runs before individual channel correction. **Reset channel** clears just the visible curve.
+
+Catalog schema 5 refreshes EXIF capture, metering, lens and rendering values on the next scan. Missing vendor tags remain absent. In **Info** choose a custom field order or return to the grouped defaults. Saving preferences stores that order with the other portable library settings.
+
+The shared XMP writer follows the [IPTC photo metadata specification](https://www.iptc.org/std/photometadata/specification/IPTC-PhotoMetadata) for title, headline, keywords, description, creator, rights, contact email, sublocation, city, province, country, event and scene codes. Supply six-digit scene codes separated by commas. The editor stores these as a single extension string and emits one RDF bag entry per code. Extra contact fields and multiple description subjects are rejected to prevent losing unsupported data on save. Check the selected metadata before including XMP in exported photographs.

@@ -391,6 +391,14 @@ impl SyncService {
         meta: &'static str,
         installer: Option<crate::Installer>,
     ) -> Self {
+        Self::with_installed_package(app, meta, installer, None)
+    }
+    pub fn with_installed_package(
+        app: &'static str,
+        meta: &'static str,
+        installer: Option<crate::Installer>,
+        installed: Option<PathBuf>,
+    ) -> Self {
         let (tx, rx) = mpsc::sync_channel::<Request>(8);
         let status = Arc::new(Mutex::new(json!({"state":"Idle"})));
         let shared = status.clone();
@@ -433,7 +441,7 @@ impl SyncService {
         });
         Self {
             delivery: crate::delivery::Delivery::new(app),
-            releases: crate::releases::Releases::new(meta, installer),
+            releases: crate::releases::Releases::new(meta, installer, installed),
             tx,
             status,
             link,

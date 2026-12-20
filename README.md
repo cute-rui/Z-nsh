@@ -6,7 +6,7 @@ The Android camera companion and desktop imaging workstation share Rust library 
 
 The PR builds include Windows x64, Linux x64 and macOS for Apple silicon. Keep the helpers together with the application. The macOS CI build uses ad hoc signatures for testing. Distribution requires a publisher identity and notarization.
 
-Open an existing folder by absolute path. **Refresh** indexes changes made outside the app. Choose **Import → Find mounted cards** or enter a folder. The import plan accepts a verified backup volume, folder tokens `{date}`, `{camera}` and `{card}`, a filename template and an optional initial adjustment set. Originals with the same base name share one sequence number.
+Use **Folders → Browse…** or enter an existing folder by absolute path. [Opening files and pairing devices](docs/device-entry.md) covers Windows Explorer, COM automation and direct camera import. **Refresh** indexes changes made outside the app. Choose **Import → Find mounted cards** or enter a folder. The import plan accepts a verified backup volume, folder tokens `{date}`, `{camera}` and `{card}`, a filename template and an optional initial adjustment set. Originals with the same base name share one sequence number.
 
 Matching content is skipped. A different file at the same path receives a suffix by default. **Skip** skips the entire group. **Replace** requires confirmation, a verified staged copy and an indexed original. It moves the previous original to local trash. Protection, conflicting sidecars and backup collisions prevent replacement. You can open the first imported folder or review uploads in groups of 32. Save a copy of the latest import report to a new JSON file.
 
@@ -15,6 +15,8 @@ Matching content is skipped. A different file at the same path receives a suffix
 **Cache → Prepare library previews** fills both preview sizes while you browse. The current page has priority. Stop preparation at any time. A later run reuses cached images within the configured limit. Unsupported files are counted as skipped.
 
 **Multi-select** applies ratings, color labels, protection, adjustments or metadata to the selection. Same-directory RAW and JPEG pairs share one edit history. **View / Compare** shows up to four pictures. The viewer and batch exporter use the same RGB16 renderer. JPEG, TIFF, PNG, BMP and WebP support development. Desktop packages include the [nxraw process](crates/nx-raw/README.md) for supported RAW files. Other indexed formats may only have metadata. Continue browsing during batch export. Each desktop job sends its own settings snapshot to the bundled nxexport process. **Tasks** shows the destination, progress and throughput. Cancel a batch, resume queued files after restart, retry a failed file or save the failure list. Android renders on a background thread in the app.
+
+**Edit → Curves** offers up to 16 movable points on each of the composite, red, green and blue curves. Use the input and output controls for single-step changes. Save the result under **Presets**. **Info** groups EXIF by camera, optics, exposure, rendering and location. Choose visible fields, arrange them and save the settings for this library.
 
 **Export → Batch recipes** saves adjustments and style from one photo with the filename template and output options. Choose selected photos or all matching files across pages, up to 10,000 at a time. Review the count, destination, metadata and first and last filenames before starting. The recipe replaces the adjustment and style settings on the exported copies. Each photo keeps its own orientation, crop and metadata. Recipes sync as presets. The destination directory stays on this device.
 
@@ -29,6 +31,8 @@ The hidden `.znsh/` directory contains the local index, preview cache, job recor
 ## Camera companion
 
 Choose a writable folder in **Settings**. On Android the initial location is the app's Library directory. **Nearby** can list BLE cameras, read device information, request a camera Wi-Fi network or resolve PTP services. Allow the requested permissions only for the features you use. For manual connection, enable network control on the camera, join its Wi-Fi and enter its IP address and PTP port in **Cameras**. Confirm the device on the camera when required.
+
+Exchange local camera addresses in **Nearby** with a [camera QR code or NFC tag](docs/device-entry.md#android). Verify the suggested values before connecting.
 
 For a wired session, attach a camera in PTP mode to a USB host-capable phone. Choose **Nearby → Refresh USB**, grant access to the selected camera, refresh and choose **Connect USB**. After reattaching a cable, select the device again if its USB address changed. The **Wi-Fi only** rule excludes USB transfers. Switch it off for automatic downloads over USB.
 
@@ -86,7 +90,7 @@ Both file services accept a relative destination folder. Use `{name}` for the so
 
 1. Open **Cloud sync → Connect storage**. Select a dedicated local library folder. Enter the HTTPS URL of a private Git repository, a username and a repository-scoped access token with read and write access. Reserve an unused branch such as `znsh-sync`.
 2. Leave original storage off, or configure a private S3 bucket or WebDAV folder. Use the same endpoint, bucket and prefix on every device. S3 accepts both path and virtual-host addressing.
-3. On the first device, generate a recovery key. Save it privately before creating the library. On another device, enter the key or select its QR image, then connect to the existing branch. Credentials stay in the system keyring. Unlock Secret Service on Linux before connecting.
+3. On the first device, generate a recovery key. Save it privately before creating the library. On another device, enter the key, read a QR image or scan the code on Android, then connect to the existing branch. Credentials stay in the system keyring. Unlock Secret Service on Linux before connecting.
 4. Edit a relative photo path in the library panel. Same-directory RAW and JPEG pairs share one XMP sidecar. Labels are integers from 0 through 9. The sync worker also picks up `.nxa` presets and JSON documents under `albums/`, `settings/` and `presets/`.
 5. Choose **On demand** or **Always offline** for each folder that should upload originals. Leaving the folder blank applies the choice to the whole library. New devices receive catalog entries first and can download individual files. Android starts media transfers on Wi-Fi.
 

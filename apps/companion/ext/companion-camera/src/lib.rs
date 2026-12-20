@@ -68,11 +68,20 @@ impl CloudSync {
             };
         #[cfg(not(target_os = "android"))]
         let installer = None;
+        #[cfg(target_os = "android")]
+        let source = if option_env!("ZNSH_UPDATE_FEED").is_some() {
+            android::package_path()
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "android"))]
+        let source = None;
         Self {
-            service: nx_sync::SyncService::with_releases(
+            service: nx_sync::SyncService::with_installed_package(
                 "companion",
                 include_str!("../../../nsh.json"),
                 installer,
+                source,
             ),
         }
     }

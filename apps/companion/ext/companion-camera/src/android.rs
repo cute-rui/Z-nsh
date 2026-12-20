@@ -195,6 +195,23 @@ impl SocketFactory for Wifi {
 }
 
 /// Only the signed release worker can call this operation.
+/// Only use the package manager's local, read-only base APK for range reuse.
+pub fn package_path() -> Option<std::path::PathBuf> {
+    with_radio(|env, application, _| {
+        let path = JString::from(
+            env.call_method(
+                application,
+                "getPackageCodePath",
+                "()Ljava/lang/String;",
+                &[],
+            )?
+            .l()?,
+        );
+        let text: String = env.get_string(&path)?.into();
+        Ok(std::path::PathBuf::from(text))
+    })
+    .ok()
+}
 pub fn install(path: &std::path::Path, digest: &str, build: u64) -> nx_sync::Result<String> {
     let answer =
         invoke(&json!({"operation":"installRelease","path":path,"build":build,"digest":digest}))

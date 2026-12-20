@@ -1,0 +1,50 @@
+# Opening libraries and connecting devices
+
+## Desktop
+
+From **Folders**, choose **Browse…**. The first page uses your home directory. **Up** navigates to its parent. Choose **Open this directory** to create or reopen the index in the selected folder. Hidden entries and symbolic links are omitted. An absolute path also works.
+
+A local process can start the installed application with `--znsh-open` followed by one directory or up to 48 supported files in a single directory. The workstation indexes that directory and selects the matching files. **Show entire folder** clears this filter. A second launch asks before switching an open library. Only use this option on trusted writable folders. It can create a local catalog and caches.
+
+### Windows installation
+
+The per-user Windows x64 installer accepts the [Inno Setup unattended switches](https://jrsoftware.org/ishelp/topic_setupcmdline.htm). For a new installation without integrations, run this command from a terminal and wait for the installer to finish.
+
+```powershell
+Start-Process .\workstation-setup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /TASKS=""' -Wait
+```
+
+Set `/DIR="C:\Users\Alex\Imaging workstation"` to choose a location. Both optional tasks are unchecked on first install. The zip distribution leaves the registry alone.
+
+- `explorer` adds a directory and an image context menu. Default handlers are unchanged. Thumbnails depend on the codecs installed in Explorer.
+- `automation` registers an [out-of-process COM server](https://learn.microsoft.com/en-us/dotnet/api/system.runtime.interopservices.registrationservices.registertypeforcomclients?view=netframework-4.8.1) for the current Windows user. An existing third-party `NxView.Application` registration prevents installation of this task.
+
+To enable both from an unattended installer, include `/TASKS="explorer,automation"`. Close any automation clients before uninstalling. The server exits after the last object is released and an idle interval. The uninstaller removes the owned registrations and shortcuts. It preserves photo directories, library databases and unrelated files in the install folder.
+
+A local Windows PowerShell client can use either of the following calls. Check that these paths exist before trying them.
+
+```powershell
+$studio = New-Object -ComObject NxView.Application
+$studio.OpenFolder('C:\Photos\Trip')
+$studio.SelectItems(@('C:\Photos\Trip\Bay.NEF', 'C:\Photos\Trip\Bay.jpg'))
+```
+
+### Camera import
+
+Choose **Import → Import from a Wi-Fi camera**. Enable PTP/IP on a trusted network. **Find on Wi-Fi** browses `_ptp._tcp.local.` for six seconds. Select a service to fill the form, or enter the address on the camera and the PTP port. Check these values before pressing **Connect camera**. Discovery results are unauthenticated hints. PTP/IP traffic can expose the transferred photographs to others on the network.
+
+A page covers up to 24 object handles. The card count includes folder handles, which are omitted from selection. Select files and verify the selected byte total and free space reserve. **Download selection** saves originals in `Pictures/Z-nsh` and refreshes the catalog when the queue drains. Closing the panel leaves transfers running. Reconnecting a saved device can resume interrupted work. **Forget** removes the saved connection and its local queue. The private desktop registry uses `.znsh-camera-desktop`. Only the mobile registry uses `.znsh-camera`.
+
+To apply a naming template or verify a simultaneous second backup, use the mounted card import path. Direct camera transfers leave the card unchanged.
+
+## Android
+
+A saved Wi-Fi camera can display **Camera QR code**. From **Nearby**, choose **Scan camera QR** and point the rear camera at the code. **Read NFC tag** uses Android's [foreground reader mode](https://developer.android.com/reference/android/nfc/NfcAdapter#enableReaderMode(android.app.Activity,%20android.nfc.NfcAdapter.ReaderCallback,%20int,%20android.os.Bundle)) to read one NDEF MIME record of type `application/vnd.znsh.camera+json`. The same UTF-8 payload works in a QR code.
+
+```json
+{"znshCamera":1,"address":"192.168.1.2:15740","name":"Studio camera"}
+```
+
+The payload is limited to 512 bytes with a private or link-local IPv4 address. Extra fields, passwords, hostnames and public addresses are rejected. Check the camera's displayed address, tap **Use camera address**, then connect from **Cameras**. This is a Z-nsh address exchange. Manufacturer NFC messages and authenticated BLE provisioning need compatible protocol documentation.
+
+In **Cloud sync → Connect storage**, **Scan recovery key** uses a separate reader. The rear camera runs only during the scan. Frames are decoded in memory. The result is delivered once to the current setup form. **Read QR image** and manual entry are also available. Keep the recovery image private.

@@ -1,5 +1,6 @@
 //! The release channel is fixed when packaging. Runtime requests can choose
 //! an installed product or camera model, never a verification key or URL.
+mod reuse;
 mod watch;
 use crate::{client, endpoint, engine::guard_link, now, read_limited, Error, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -50,6 +51,8 @@ struct Entry {
     notes: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rollout: Option<Rollout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reuse: Option<reuse::Reuse>,
 }
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -172,7 +175,8 @@ fn verify(envelope: &[u8], key: &str) -> Result<Catalog> {
     }
     for e in &manifest.entries {
         endpoint(&e.url)?;
-        if e.rollout.as_ref().is_some_and(|r| !r.valid(e))
+        if e.reuse.as_ref().is_some_and(|r| !r.valid(e))
+            || e.rollout.as_ref().is_some_and(|r| !r.valid(e))
             || e.size == 0
             || e.size > MAX
             || e.build == 0
@@ -268,7 +272,13 @@ fn check_file(path: &Path, e: &Entry) -> Result<()> {
     }
     Ok(())
 }
-fn stage(dir: &Path, e: &Entry, stop: &AtomicBool, status: &View) -> Result<PathBuf> {
+fn stage(
+    dir: &Path,
+    e: &Entry,
+    stop: &AtomicBool,
+    status: &View,
+    installed: Option<&Path>,
+) -> Result<(PathBuf, u64)> {
     let ext = match e.platform.as_str() {
         "android" => "apk",
         "windows" => "exe",
@@ -284,7 +294,7 @@ fn stage(dir: &Path, e: &Entry, stop: &AtomicBool, status: &View) -> Result<Path
     guard_link(&path)?;
     if path.try_exists()? {
         check_file(&path, e)?;
-        return Ok(path);
+        return Ok((path, 0));
     }
     let agent = client();
     let mut out = OpenOptions::new().create(true).append(true).open(&tmp)?;
@@ -296,11 +306,25 @@ fn stage(dir: &Path, e: &Entry, stop: &AtomicBool, status: &View) -> Result<Path
     if fs2::available_space(dir)? < e.size - offset + (64 << 20) {
         return Err(Error::Quota);
     }
+    let mut local = reuse::Source::find(e, dir, ext, installed);
+    let mut reused = 0;
     while offset < e.size {
         if stop.load(Ordering::Acquire) {
             return Err(Error::Paused);
         }
-        let end = (offset + BLOCK).min(e.size) - 1;
+        let mut limit = (offset + BLOCK).min(e.size);
+        if let Some(source) = &mut local {
+            let (next, count) = source.next(offset, limit, &mut out)?;
+            if count > 0 {
+                offset += count;
+                reused += count;
+                *status.lock().unwrap() =
+                    json!({"state":"Downloading","received":offset,"size":e.size,"reused":reused});
+                continue;
+            }
+            limit = next;
+        }
+        let end = limit - 1;
         let response = agent
             .get(&e.url)
             .set("Accept-Encoding", "identity")
@@ -313,6 +337,7 @@ fn stage(dir: &Path, e: &Entry, stop: &AtomicBool, status: &View) -> Result<Path
                 end + 1 - offset
             }
             200 => {
+                reused = 0;
                 if offset > 0 {
                     out.set_len(0)?;
                     offset = 0
@@ -346,16 +371,18 @@ fn stage(dir: &Path, e: &Entry, stop: &AtomicBool, status: &View) -> Result<Path
         }
         out.sync_all()?;
     }
+    out.sync_all()?;
     drop(out);
     if let Err(err) = check_file(&tmp, e) {
         fs::remove_file(&tmp)?;
         return Err(err);
     }
     fs::rename(&tmp, &path)?;
-    Ok(path)
+    Ok((path, reused))
 }
 
 struct Offer {
+    reused: u64,
     required: bool,
     entry: Entry,
     expires: u64,
@@ -368,7 +395,7 @@ impl Offer {
         json!({"state":if self.verified.is_some(){"Verified"}else{"Available"},
             "required":self.required,"expires":self.expires,"model":if e.platform=="firmware"{e.product.as_str()}else{""},
             "product":e.product,"version":e.version,"size":e.size,"notes":e.notes,
-            "path":self.verified,"install":install&&self.verified.is_some()&&e.platform=="android"})
+            "path":self.verified,"reused":self.reused,"install":install&&self.verified.is_some()&&e.platform=="android"})
     }
 }
 pub struct Releases {
@@ -379,7 +406,11 @@ pub struct Releases {
     busy: Arc<AtomicBool>,
 }
 impl Releases {
-    pub fn new(meta: &'static str, installer: Option<Installer>) -> Self {
+    pub fn new(
+        meta: &'static str,
+        installer: Option<Installer>,
+        installed_file: Option<PathBuf>,
+    ) -> Self {
         let key = option_env!("ZNSH_UPDATE_PUBLIC_KEY").unwrap_or("");
         let feed = option_env!("ZNSH_UPDATE_FEED").unwrap_or("");
         let configured = !key.is_empty() && !feed.is_empty();
@@ -427,6 +458,7 @@ impl Releases {
                             return Ok(json!({"state":"Current"}));
                         };
                         offer = Some(Offer {
+                            reused: 0,
                             required: entry
                                 .rollout
                                 .as_ref()
@@ -444,7 +476,14 @@ impl Releases {
                     match r.action.as_str() {
                         "release.check" | "release.start" => (),
                         "release.download" => {
-                            let path = stage(&selected.dir, &selected.entry, &stopping, &shared)?;
+                            let (path, reused) = stage(
+                                &selected.dir,
+                                &selected.entry,
+                                &stopping,
+                                &shared,
+                                installed_file.as_deref(),
+                            )?;
+                            selected.reused = reused;
                             selected.verified = Some(path);
                         }
                         "release.install" if selected.entry.platform == "android" => {
@@ -525,6 +564,7 @@ mod tests {
             version: "1.2".into(),
             notes: "Stable".into(),
             rollout: None,
+            reuse: None,
             size: 6,
             sha256: format!("{:x}", Sha256::digest(b"abcdef")),
             url: "https://updates.example.org/pkg".into(),
@@ -721,9 +761,12 @@ mod tests {
         fs::write(dir.path().join(format!("{}.part", e.sha256)), b"abc")?;
         let stop = AtomicBool::new(true);
         let view = Arc::new(Mutex::new(json!({})));
-        assert_eq!(stage(dir.path(), &e, &stop, &view), Err(Error::Paused));
+        assert_eq!(
+            stage(dir.path(), &e, &stop, &view, None),
+            Err(Error::Paused)
+        );
         stop.store(false, Ordering::Release);
-        let path = stage(dir.path(), &e, &stop, &view)?;
+        let (path, _) = stage(dir.path(), &e, &stop, &view, None)?;
         server.join().unwrap();
         assert_eq!(fs::read(&path)?, b"abcdef");
         fs::write(&path, b"abcdex")?;
@@ -739,6 +782,40 @@ mod tests {
         let envelope = fs::read(std::env::var_os("NX_RELEASE_MANIFEST").unwrap())?;
         let c = verify(&envelope, &key)?;
         assert_eq!(c.entries.len(), 2);
+        let mut e = c.entries[1].clone();
+        let map = e.reuse.as_ref().unwrap();
+        assert_eq!(map.spans, vec![[0, 196608, 131072], [196608, 0, 131072]]);
+        let fixture = PathBuf::from(std::env::var_os("NX_RELEASE_PAYLOAD").unwrap());
+        let old = fixture.with_file_name("base.apk");
+        let new = fixture.with_file_name("target.apk");
+        let dir = tempfile::tempdir()?;
+        let stop = AtomicBool::new(false);
+        let view = Arc::new(Mutex::new(Value::Null));
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        e.url = format!("http://{}/file", listener.local_addr()?);
+        let peer = thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut headers = String::new();
+            let mut input = BufReader::new(&s);
+            while !headers.ends_with("\r\n\r\n") {
+                assert_ne!(input.read_line(&mut headers).unwrap(), 0);
+            }
+            assert!(headers
+                .to_lowercase()
+                .contains("range: bytes=131072-196607"));
+            s.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 65536\r\nContent-Range: bytes 131072-196607/327680\r\nConnection: close\r\n\r\n").unwrap();
+            s.write_all(&vec![b'X'; 65536]).unwrap();
+        });
+        let (path, reused) = stage(dir.path(), &e, &stop, &view, Some(&old))?;
+        peer.join().unwrap();
+        assert_eq!(fs::read(path)?, fs::read(&new)?);
+        assert_eq!(reused * 100 / e.size, 80);
+        assert!(reuse::Source::find(&e, dir.path(), "apk", Some(&new)).is_none());
+        let mut broken = e.clone();
+        broken.reuse.as_mut().unwrap().spans[1][0] = 1;
+        assert!(!broken.reuse.as_ref().unwrap().valid(&broken));
+        broken.reuse.as_mut().unwrap().spans[0][1] = u64::MAX;
+        assert!(!broken.reuse.as_ref().unwrap().valid(&broken));
         let mut notices = watch::Notices::default();
         let mut installed = Installed {
             id: "org.example.camera".into(),
