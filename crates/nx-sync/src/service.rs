@@ -104,12 +104,12 @@ type Link = Arc<Mutex<Option<(String, Instant, Zeroizing<String>)>>>;
 
 /// Never put a recovery secret in the shared worker status or a log.
 fn generate(recovery: Recovery) -> Result<Value> {
+    let key = recovery.expose();
     let png = Zeroizing::new(qr_png(&key)?);
     Ok(json!({"key":key.as_str(),"qr":format!("data:image/png;base64,{}",png.as_str())}))
 }
 fn qr_png(key: &str) -> Result<String> {
     // A raster image is accepted by the same importer on every platform.
-    let key = recovery.expose();
     let code = qrcode::QrCode::new(key.as_bytes()).map_err(|_| Error::InvalidConfig)?;
     let side = code.width() as u32;
     let pixels = image::GrayImage::from_fn((side + 8) * 8, (side + 8) * 8, |x, y| {
