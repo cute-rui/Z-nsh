@@ -1,3 +1,5 @@
+import { language, t } from "./Messages";
+export { language, t };
 import process from "process";
 import { cleanup, Image, network, Picker, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
@@ -42,10 +44,10 @@ const heading = { color: ink, fontSize: 17, fontWeight: "600" as const };
 function Action(props: { text: string, press: () => void, active?: boolean, danger?: boolean }) {
   return (
     <View role="button" onPress={props.press} style={{
-      paddingHorizontal: 13, paddingVertical: 10, borderRadius: 9,
+      minHeight: 48, justifyContent: "center", paddingHorizontal: 13, paddingVertical: 10, borderRadius: 9,
       backgroundColor: props.danger ? "#ffe5dc" : props.active ? accent : "#e3efeb",
     }}>
-      <Text style={{ fontSize: 14, color: props.danger ? "#932e12" : props.active ? "white" : accent }}>{props.text}</Text>
+      <Text style={{ fontSize: 14, color: props.danger ? "#932e12" : props.active ? "white" : accent }}>{t(props.text)}</Text>
     </View>
   );
 }
@@ -53,7 +55,7 @@ function Action(props: { text: string, press: () => void, active?: boolean, dang
 function Field(props: { label: string, value: string, set: (value: string) => void, secret?: boolean }) {
   return (
     <View style={{ gap: 4 }}>
-      <Text style={note}>{props.label}</Text>
+      <Text style={note}>{t(props.label)}</Text>
       <Input value={props.value} masked={!!props.secret} autoCorrect={false} autoCapitalize="none"
         onChange={({ value }) => props.set(value)}
         style={{ color: ink, backgroundColor: "#f4f8f6", borderRadius: 7, padding: 10, fontSize: 15 }} />
@@ -139,14 +141,14 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
           clearSecrets(); setup.set(false); opened.set(!opened());
         }} />
         {opened() || previous().root || !["Idle", "Keyring"].includes(current().state) ?
-          <Text style={{ ...note, flexShrink: 1 }}>{messages[current().state] || current().state}</Text> : null}
+          <Text style={{ ...note, flexShrink: 1 }}>{t(messages[current().state] || current().state)}</Text> : null}
       </View>
       {!opened() ? props.children : (
         <Scroll style={{ flex: 1 }}>
           <View style={{ padding: 14, gap: 14, maxWidth: 760, width: "100%", alignSelf: "center" }}>
             <View style={card}>
-              <Text style={{ color: ink, fontSize: 23, fontWeight: "600" }}>Private library</Text>
-              <Text style={note}>Encrypted edits, ratings, albums, presets and settings · original files are off by default.</Text>
+              <Text style={{ color: ink, fontSize: 23, fontWeight: "600" }}>{t("Private library")}</Text>
+              <Text style={note}>{t("Encrypted edits, ratings, albums, presets and settings · original files are off by default.")}</Text>
               {previous().root ? <Text style={note}>{previous().root} · {previous().media}</Text> : null}
               {previous().report ? (
                 <Text style={note}>{String(previous().report?.items.length)} items · {String(previous().report?.uploaded)} uploaded · {String(previous().report?.downloaded)} downloaded</Text>
@@ -159,13 +161,13 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
             </View>
             {setup() ? (
               <View style={card}>
-                <Text style={heading}>Private Git · HTTPS</Text>
+                <Text style={heading}>{t("Private Git · HTTPS")}</Text>
                 <Field label="Local library · absolute path" value={root()} set={root.set} />
                 <Field label="Private repository URL" value={git()} set={git.set} />
                 <Field label="Dedicated branch" value={branch()} set={branch.set} />
                 <Field label="Git username" value={user()} set={user.set} />
                 <Field label="Access token" secret value={token()} set={token.set} />
-                <Text style={heading}>Originals</Text>
+                <Text style={heading}>{t("Originals")}</Text>
                 <View style={row}>
                   {["Git", "S3", "WebDAV"].map((kind) =>
                     <Action text={kind === "Git" ? "Off" : kind} active={media() === kind} press={() => media.set(kind)} />
@@ -173,7 +175,7 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
                 </View>
                 {media() === "Git" ? null : (
                   <View style={{ gap: 9 }}>
-                    <Text style={{ color: "#983717" }}>Originals are stored unencrypted, including EXIF and GPS. Use private storage. Android transfers originals on Wi-Fi.</Text>
+                    <Text style={{ color: "#983717" }}>{t("Originals are stored unencrypted, including EXIF and GPS. Use private storage. Android transfers originals on Wi-Fi.")}</Text>
                     <Field label="HTTPS endpoint" value={endpoint()} set={endpoint.set} />
                     <Field label="Folder prefix · optional" value={prefix()} set={prefix.set} />
                     {media() === "S3" ? (
@@ -187,8 +189,8 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
                     <Field label={media() === "S3" ? "Secret access key" : "App password"} secret value={password()} set={password.set} />
                   </View>
                 )}
-                <Text style={heading}>Recovery key</Text>
-                <Text style={note}>Keep an offline copy. Anyone with this key and repository access can read your library.</Text>
+                <Text style={heading}>{t("Recovery key")}</Text>
+                <Text style={note}>{t("Keep an offline copy. Anyone with this key and repository access can read your library.")}</Text>
                 <View style={row}>
                   <Action text="Generate new key" press={() => {
                     const generated = command("generate");
@@ -206,8 +208,8 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
               </View>
             ) : null}
             <View style={card}>
-              <Text style={heading}>Folder availability</Text>
-              <Text style={note}>Choose a relative folder. A blank field selects the entire library. Enabling originals uploads existing files in this folder in plaintext.</Text>
+              <Text style={heading}>{t("Folder availability")}</Text>
+              <Text style={note}>{t("Choose a relative folder. A blank field selects the entire library. Enabling originals uploads existing files in this folder in plaintext.")}</Text>
               <Field label="Folder" value={folder()} set={folder.set} />
               <View style={row}>
                 {["Off", "OnDemand", "Offline"].map((policy) =>
@@ -221,8 +223,8 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
               )}
             </View>
             <View style={card}>
-              <Text style={heading}>Library and trash</Text>
-              <Text style={note}>Same-name RAW and JPEG in one folder share ratings, labels and adjustments. Editing either changes both.</Text>
+              <Text style={heading}>{t("Library and trash")}</Text>
+              <Text style={note}>{t("Same-name RAW and JPEG in one folder share ratings, labels and adjustments. Editing either changes both.")}</Text>
               <Field label="Relative file path" value={item()} set={select} />
               <View style={row}>
                 <Action text="Download" press={() => onItem("download")} />
@@ -234,22 +236,22 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
               </View>
               {confirm() ? (
                 <View style={{ gap: 8 }}>
-                  <Text style={note}>{confirm() === "purge" ? "Permanently remove the managed object. Encrypted history remains in Git." : confirm() === "evict" ? "Remove only the verified local copy." : "Move to recoverable trash on all connected devices."}</Text>
+                  <Text style={note}>{t(confirm() === "purge" ? "Permanently remove the managed object. Encrypted history remains in Git." : confirm() === "evict" ? "Remove only the verified local copy." : "Move to recoverable trash on all connected devices.")}</Text>
                   <Action danger text={"Confirm " + confirm() + " · " + item()} press={() => onItem(confirm())} />
                   <Action text="Cancel" press={() => confirm.set("")} />
                 </View>
               ) : null}
-              <Text style={note}>Rating</Text>
+              <Text style={note}>{t("Rating")}</Text>
               <View style={row}>{[0,1,2,3,4,5].map(n => <Action text={String(n) + " ★"} press={() => onItem("rating", n)} />)}</View>
-              <Text style={note}>Color label</Text>
+              <Text style={note}>{t("Color label")}</Text>
               <View style={row}>{[0,1,2,3,4,5,6,7,8,9].map(n => <Action text={String(n)} press={() => onItem("label", n)} />)}</View>
               <Field label="Adjustment set · JSON" value={adjust()} set={adjust.set} />
               <Action text="Apply adjustments" press={() => onItem("adjust")} />
-              <Text style={note}>Albums, presets and settings use relative paths such as albums/trip.json, presets/film.nxa and settings/editor.json. Leave passwords and device paths out.</Text>
+              <Text style={note}>{t("Albums, presets and settings use relative paths such as albums/trip.json, presets/film.nxa and settings/editor.json. Leave passwords and device paths out.")}</Text>
               <Field label="Library document · JSON" value={document()} set={document.set} />
               <Action text="Save document at selected path" press={() => send("save", {path: item(), text: document()})} />
               {Object.entries(previous().report?.deferred || {}).map(([path, reason]) =>
-                <Action text={path + " · " + (messages[reason] || reason)} press={() => select(path)} />
+                <Action text={path + " · " + t(messages[reason] || reason)} press={() => select(path)} />
               )}
               {(previous().report?.trash || []).map(path => <Action text={"Trash · " + path} press={() => select(path)} />)}
               {(previous().report?.conflicts || []).map(path => <Action text={"Conflict · " + path} press={() => select(path)} />)}

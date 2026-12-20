@@ -40,3 +40,18 @@ test("shortcut editor rejects a collision with a default command", async () => {
   expect(rejected).toBe(true);
   expect(bindings(commands, {"Next photo":"shift+ctrl+N"}).get("ctrl+shift+n")?.action).toBe("Next photo");
 });
+
+test("switches the app and the private library together", async () => {
+  const app = await open("./App.tsx", {height: 960, width: 1280, platform:"linux"});
+  await app.press("text:Settings");
+  await app.press("text:中文");
+  expect(app.texts()).toContain("保存设置");
+  expect(app.texts()).toContain("云同步");
+  await app.press("text:日本語");
+  expect(app.texts()).toContain("設定を保存");
+  await app.press("text:クラウド同期");
+  expect(app.texts()).toContain("フォルダの同期設定");
+  await app.press("text:ライブラリに戻る");
+  await app.press("text:English");
+  expect(app.texts()).toContain("Settings");
+});

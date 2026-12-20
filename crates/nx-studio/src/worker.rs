@@ -131,6 +131,13 @@ impl Worker {
                     session.edit(paths, &patch, "preset")?;
                 }
             }
+            "language" => {
+                let mut prefs = session.preferences()?;
+                prefs.language.clone_from(name);
+                session.save_preferences(&prefs, None)?;
+                self.send(json!({"preferences":prefs,"message":"Settings saved"}));
+                return Ok(());
+            }
             "preferences" | "settingsExport" | "settingsImport" => {
                 if request.action == "settingsImport" {
                     ensure!(request.target.is_absolute(), "Choose a settings file");
@@ -152,7 +159,8 @@ impl Worker {
                 return Ok(());
             }
             "previewMetadata" => {
-                self.send(json!({"metadata":session.metadata_template(name)?}));
+                let metadata = session.metadata_template(name)?;
+                self.send(json!({"metadata":metadata}));
                 return Ok(());
             }
             "table" => {

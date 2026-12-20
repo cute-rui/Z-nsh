@@ -25,3 +25,18 @@ test("private sync exposes storage choices and the linked editing notice", async
   expect(app.texts()).toContain("S3");
   expect(app.texts()).toContain("WebDAV");
 });
+
+test("switches the app and the private library together", async () => {
+  const app = await open("./App.tsx", {height: 960, width: 1280, platform:"android"});
+  await app.press("text:Settings");
+  await app.press("text:中文");
+  expect(app.texts()).toContain("保存设置");
+  expect(app.texts()).toContain("云同步");
+  await app.press("text:日本語");
+  expect(app.texts()).toContain("設定を保存");
+  await app.press("text:クラウド同期");
+  expect(app.texts()).toContain("フォルダの同期設定");
+  await app.press("text:ライブラリに戻る");
+  await app.press("text:English");
+  expect(app.texts()).toContain("Settings");
+});
