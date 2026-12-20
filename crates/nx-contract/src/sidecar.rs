@@ -282,6 +282,11 @@ pub struct Sidecar {
 }
 
 impl Sidecar {
+    /// XMP sidecars and adjustment-set documents have separate release numbers.
+    pub fn is_read_only(&self) -> bool {
+        self.schema.value() > 2
+    }
+
     pub fn gps(&self) -> Result<Option<Gps>, Error> {
         match self.extra.get(Gps::KEY) {
             None => Ok(None),

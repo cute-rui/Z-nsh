@@ -848,9 +848,12 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
         if is_nxs(&path) && entry.file_type()?.is_file() {
             let key = file_stem_key(&entry.file_name().to_string_lossy())
                 .ok_or(ErrorKind::InvalidData)?;
-            if sidecars.insert(key, path).is_some() {
-                return Err(ErrorKind::InvalidData.into());
-            }
+            // Orphan sidecars do not constitute files in the library. Only
+            // flag ambiguity when a photo actually requests this stem.
+            sidecars
+                .entry(key)
+                .and_modify(|v| *v = None)
+                .or_insert(Some(path));
         }
     }
     for entry in entries {
@@ -868,7 +871,8 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
                 match file_stem_key(&entry.file_name().to_string_lossy())
                     .and_then(|k| sidecars.get(&k))
                 {
-                    Some(sidecar) => jpeg_fields(sidecar)?,
+                    Some(Some(sidecar)) => jpeg_fields(sidecar)?,
+                    Some(None) => return Err(ErrorKind::InvalidData.into()),
                     None => JpegFields::default(),
                 }
             } else {

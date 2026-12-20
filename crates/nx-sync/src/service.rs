@@ -217,7 +217,7 @@ fn run(
     *status.lock().unwrap() = json!({"state":"Syncing","root":profile.root});
     let report = library.sync(git, media, create)?;
     Ok(
-        json!({"state":if wifi_wait{"WaitingForWifi"}else{"Synced"},"root":profile.root,"media":profile.media,
+        json!({"state":if !report.deferred.is_empty(){"Deferred"}else if wifi_wait{"WaitingForWifi"}else{"Synced"},"root":profile.root,"media":profile.media,
         "git":profile.git,"report":report,"folders":library.policies(),"time":crate::now()}),
     )
 }
@@ -228,6 +228,7 @@ pub struct SyncService {
     tx: mpsc::SyncSender<Request>,
     status: Status,
     next: Instant,
+    local_check: Instant,
 }
 impl SyncService {
     pub fn new(app: &'static str) -> Self {
@@ -236,10 +237,36 @@ impl SyncService {
         let shared = status.clone();
         std::thread::spawn(move || {
             let mut cache = None;
-            while let Ok(request) = rx.recv() {
+            let mut revision = None;
+            let mut pending = None;
+            while let Ok(mut request) = rx.recv() {
+                if request.action == "watch" {
+                    let current = shared.lock().unwrap().clone();
+                    let Some(root) = current["root"].as_str() else {
+                        continue;
+                    };
+                    let Ok(version) = crate::engine::local_revision(std::path::Path::new(root))
+                    else {
+                        continue;
+                    };
+                    if revision == Some(version) {
+                        pending = None;
+                        continue;
+                    }
+                    // A second identical reading avoids uploading a file still being written.
+                    if pending != Some(version) {
+                        pending = Some(version);
+                        continue;
+                    }
+                    request.action = "sync".into();
+                }
                 *shared.lock().unwrap() = json!({"state":"Connecting"});
                 let result = run(app, request, &shared, &mut cache)
                     .unwrap_or_else(|e| json!({"state":e.to_string()}));
+                revision = result["root"]
+                    .as_str()
+                    .and_then(|r| crate::engine::local_revision(std::path::Path::new(r)).ok());
+                pending = None;
                 *shared.lock().unwrap() = result;
             }
         });
@@ -247,6 +274,7 @@ impl SyncService {
             tx,
             status,
             next: Instant::now(),
+            local_check: Instant::now(),
         }
     }
     pub fn command(&mut self, input: String) -> String {
@@ -263,12 +291,19 @@ impl SyncService {
             "status" => return Ok(self.status.lock().unwrap().clone()),
             "poll" => {
                 let current = self.status.lock().unwrap().clone();
-                if Instant::now() < self.next
-                    || matches!(
-                        current["state"].as_str(),
-                        Some("Connecting" | "Syncing" | "Paused" | "Keyring")
-                    )
-                {
+                if matches!(
+                    current["state"].as_str(),
+                    Some("Connecting" | "Syncing" | "Paused" | "Keyring")
+                ) {
+                    return Ok(current);
+                }
+                let wifi_resumed = request.wifi && current["state"] == "WaitingForWifi";
+                if !wifi_resumed && Instant::now() < self.next {
+                    if Instant::now() >= self.local_check && current.get("root").is_some() {
+                        self.local_check = Instant::now() + Duration::from_secs(10);
+                        request.action = "watch".into();
+                        let _ = self.tx.try_send(request);
+                    }
                     return Ok(current);
                 }
                 request.action = "sync".into();

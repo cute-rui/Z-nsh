@@ -135,33 +135,49 @@ fn credential_key(key: &str) -> bool {
         .filter(|ch| *ch != '_' && *ch != '-')
         .map(|ch| ch.to_ascii_lowercase())
         .collect();
-    matches!(
-        folded.as_str(),
-        "password"
-            | "recovery"
-            | "recoverykey"
-            | "gittoken"
-            | "mediasecret"
-            | "passphrase"
-            | "passwd"
-            | "secret"
-            | "token"
-            | "credential"
-            | "credentials"
-            | "apikey"
-            | "authorization"
-            | "authtoken"
-            | "accesstoken"
-            | "accesskey"
-            | "privatekey"
-            | "secretkey"
-    )
+    [
+        "password",
+        "token",
+        "secret",
+        "credential",
+        "privatekey",
+        "recoverykey",
+        "accesskeyid",
+        "signature",
+    ]
+    .iter()
+    .any(|suffix| folded.ends_with(suffix))
+        || matches!(
+            folded.as_str(),
+            "password"
+                | "recovery"
+                | "recoverykey"
+                | "gittoken"
+                | "mediasecret"
+                | "passphrase"
+                | "passwd"
+                | "secret"
+                | "token"
+                | "credential"
+                | "credentials"
+                | "apikey"
+                | "authorization"
+                | "authtoken"
+                | "accesstoken"
+                | "accesskey"
+                | "privatekey"
+                | "secretkey"
+        )
 }
 
 fn credential_value(text: &str) -> bool {
     let trimmed = text.trim();
     let lower = trimmed.to_ascii_lowercase();
-    if lower.contains("age-secret-key-")
+    if lower.contains("x-amz-signature=")
+        || lower
+            .split_once("://")
+            .is_some_and(|(_, tail)| tail.split('/').next().is_some_and(|v| v.contains('@')))
+        || lower.contains("age-secret-key-")
         || lower.contains("ghp_")
         || lower.contains("github_pat_")
         || lower.contains("glpat-")

@@ -5,7 +5,7 @@ import { Input } from "nsh/base";
 type Bridge = { command(request: string): string };
 type Report = {
   items: string[], conflicts: string[], trash: string[], online: string[],
-  uploaded: number, downloaded: number,
+  uploaded: number, downloaded: number, deferred: Record<string, string>,
 };
 type Status = {
   state: string, report?: Report, root?: string, media?: string,
@@ -16,7 +16,7 @@ const messages: Record<string, string> = {
   Idle: "Choose a library to start",
   Connecting: "Connecting…", Syncing: "Checking edits and originals…",
   Synced: "Up to date", WaitingForWifi: "Edits synced · originals waiting for Wi-Fi",
-  Paused: "Automatic sync paused", Locked: "Library is busy. Retry shortly.",
+  Paused: "Automatic sync paused", Deferred: "Edits synced · retry pending media", Locked: "Library is busy. Retry shortly.",
   Keyring: "Connect a library or unlock your system keyring.",
   WrongKey: "Check the recovery key or QR image.",
   VaultMismatch: "Check the sync branch. Create only on a new branch.",
@@ -247,6 +247,9 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
               <Text style={note}>Albums, presets and settings use relative paths such as albums/trip.json, presets/film.nxa and settings/editor.json. Leave passwords and device paths out.</Text>
               <Field label="Library document · JSON" value={document()} set={document.set} />
               <Action text="Save document at selected path" press={() => send("save", {path: item(), text: document()})} />
+              {Object.entries(previous().report?.deferred || {}).map(([path, reason]) =>
+                <Action text={path + " · " + (messages[reason] || reason)} press={() => select(path)} />
+              )}
               {(previous().report?.trash || []).map(path => <Action text={"Trash · " + path} press={() => select(path)} />)}
               {(previous().report?.conflicts || []).map(path => <Action text={"Conflict · " + path} press={() => select(path)} />)}
               {(previous().report?.items || []).filter(path => path.includes(item())).slice(0, 60).map(path =>

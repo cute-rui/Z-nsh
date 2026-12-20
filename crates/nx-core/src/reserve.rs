@@ -19,13 +19,26 @@ pub fn escape_arg(arg: &str) -> String {
 }
 
 pub fn redact_secrets(text: &str) -> String {
-    const KEYS: [&str; 2] = ["password=", "token="];
+    const KEYS: [&str; 11] = [
+        "password=",
+        "token=",
+        "secret=",
+        "passphrase=",
+        "authorization: ",
+        "x-amz-signature=",
+        "recovery=",
+        "bearer ",
+        "basic ",
+        "age-secret-key-",
+        "private_key=",
+    ];
     let mut redacted = String::with_capacity(text.len());
     let mut rest = text;
     loop {
         let mut found: Option<(usize, &str)> = None;
+        let lower = rest.to_ascii_lowercase();
         for key in KEYS {
-            if let Some(at) = rest.find(key) {
+            if let Some(at) = lower.find(key) {
                 match found {
                     Some((pos, _)) if at < pos => found = Some((at, key)),
                     None => found = Some((at, key)),
@@ -37,10 +50,15 @@ pub fn redact_secrets(text: &str) -> String {
             break;
         };
         redacted.push_str(&rest[..at]);
-        redacted.push_str(key);
+        redacted.push_str(&rest[at..at + key.len()]);
         redacted.push_str("***");
         let after_key = &rest[at + key.len()..];
-        let value_end = after_key.find(' ').unwrap_or(after_key.len());
+        let value_end = if key == "authorization: " {
+            after_key.find(['\r', '\n'])
+        } else {
+            after_key.find(char::is_whitespace)
+        }
+        .unwrap_or(after_key.len());
         rest = &after_key[value_end..];
     }
     redacted.push_str(rest);
@@ -68,9 +86,15 @@ mod tests {
     fn redact_secrets_hides_password_and_token() {
         let cases = [
             ("password=secret", "password=***"),
+            ("Authorization: Bearer value", "Authorization: ***"),
+            ("X-Amz-Signature=secret", "X-Amz-Signature=***"),
+            ("AGE-SECRET-KEY-1ABC", "AGE-SECRET-KEY-***"),
             ("token=abc more", "token=*** more"),
             ("plain", "plain"),
-            ("password=secret token=abc more", "password=*** token=*** more"),
+            (
+                "password=secret token=abc more",
+                "password=*** token=*** more",
+            ),
         ];
         for (text, want) in cases {
             assert_eq!(redact_secrets(text), want, "text={text}");

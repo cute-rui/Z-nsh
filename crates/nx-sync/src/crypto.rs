@@ -1,5 +1,5 @@
 use crate::{Error, Result};
-use age::{secrecy::ExposeSecret, x25519::Identity};
+use age::{pq::Identity, secrecy::ExposeSecret};
 use zeroize::Zeroizing;
 
 pub struct Recovery(Identity);

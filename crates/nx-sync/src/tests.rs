@@ -421,3 +421,58 @@ fn multipart_upload_retries_only_missing_parts() -> Result<()> {
     server.join().unwrap();
     Ok(())
 }
+
+#[test]
+fn media_outage_does_not_block_portable_documents() -> Result<()> {
+    struct Offline;
+    impl MediaStore for Offline {
+        fn put(&self, _: &str, _: &Path, _: &Path) -> Result<()> {
+            Err(Error::Network)
+        }
+        fn get(&self, _: &str, _: &Path, _: u64) -> Result<()> {
+            Err(Error::Network)
+        }
+        fn remove(&self, _: &str) -> Result<()> {
+            Err(Error::Network)
+        }
+    }
+    let first = tempfile::tempdir()?;
+    let second = tempfile::tempdir()?;
+    let mut git = Memory::default();
+    let key = Recovery::generate();
+    let mut b = LibrarySync::open(second.path(), Recovery::import(&key.expose())?)?;
+    let mut a = LibrarySync::open(first.path(), key)?;
+    a.save_document(
+        "albums/trip.json",
+        r#"{"name":"Trip","members":["photo.NEF"]}"#,
+    )?;
+    a.save_document(
+        "presets/day.nxa",
+        r#"{"schema":1,"name":"day","adjust":{"exposure":1}}"#,
+    )?;
+    a.save_document("settings/editor.json", r#"{"theme":"light"}"#)?;
+    assert_eq!(
+        a.save_document("settings/account.json", r#"{"refreshToken":"secret"}"#),
+        Err(Error::InvalidDocument)
+    );
+    let file = first.path().join("photo.NEF");
+    fs::write(&file, b"original")?;
+    nx_library::Library::set_label(&file, 9).unwrap();
+    a.policy("", Policy::OnDemand)?;
+    let result = a.sync(&mut git, Some(&Offline), true)?;
+    assert_eq!(result.deferred["photo.NEF"], "Network");
+    let result = b.sync(&mut git, None, false)?;
+    assert_eq!(result.items.len(), 4);
+    assert_eq!(
+        nx_core::read_sidecar(&second.path().join("photo.nxs"))
+            .unwrap()
+            .label
+            .unwrap()
+            .value(),
+        9
+    );
+    let media = Media::default();
+    assert_eq!(a.sync(&mut git, Some(&media), false)?.uploaded, 1);
+    assert_eq!(b.sync(&mut git, None, false)?.online, vec!["photo.NEF"]);
+    Ok(())
+}

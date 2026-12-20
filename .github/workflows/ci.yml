@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
       - run: cargo build --workspace --locked
 
   companion:
@@ -52,6 +52,10 @@ jobs:
           dirname "$(find "$RUNNER_TEMP" -type f -path '*/bin/nsh' -print -quit)" >> "$GITHUB_PATH"
       - name: Build native extensions and run UI tests
         working-directory: apps/${{ matrix.app }}
+        env:
+          # NSH optimizes its entire dependency graph in dev by default.
+          # Keep the headless test runner cheap on cold PR runners.
+          RUSTFLAGS: "-C opt-level=0 -C debuginfo=0"
         run: nsh test App.test.tsx
 
   android-check:

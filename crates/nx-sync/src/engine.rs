@@ -152,6 +152,7 @@ pub struct Report {
     pub online: Vec<String>,
     pub downloaded: usize,
     pub uploaded: usize,
+    pub deferred: BTreeMap<String, String>,
     pub published: bool,
 }
 
@@ -533,6 +534,17 @@ impl LibrarySync {
                                 }
                                 fs::remove_file(verify)?;
                             }
+                            Err(
+                                error @ (Error::Network
+                                | Error::Auth
+                                | Error::Quota
+                                | Error::RateLimit
+                                | Error::Unsupported
+                                | Error::NotFound),
+                            ) => {
+                                report.deferred.insert(path.clone(), error.to_string());
+                                continue;
+                            }
                             result => result?,
                         }
                         if digest(&p)? != asset.sha {
@@ -585,6 +597,14 @@ impl LibrarySync {
             }
             let current = local.as_ref().ok_or(Error::LocalIo)?;
             let merged = reconcile(&self.state.base, current, &remote)?;
+            if report
+                .deferred
+                .keys()
+                .any(|path| merged.get(path) != self.state.base.get(path))
+            {
+                // Do not advance the common ancestor past a pending local edit.
+                return Err(Error::Conflict);
+            }
             let mut names = BTreeSet::new();
             for path in merged.keys() {
                 if !names.insert(path.to_lowercase()) {
@@ -672,7 +692,9 @@ impl LibrarySync {
             self.state.vault = Some(vault);
             self.state.base = merged;
             self.state.pending.clear();
-            self.state.uploads.clear();
+            self.state
+                .uploads
+                .retain(|path, _| report.deferred.contains_key(path) || media.is_none());
             self.save()?;
             for (path, item) in &self.state.base {
                 if item.deleted.is_some() {
@@ -688,8 +710,13 @@ impl LibrarySync {
                 if item.media.is_some() && !self.path(path)?.exists() {
                     fs::create_dir_all(self.path(path)?.parent().ok_or(Error::InvalidPath)?)?;
                     if self.mode(path) == Policy::Offline && media.is_some() {
-                        self.download(path, media.ok_or(Error::NeedsMedia)?)?;
-                        report.downloaded += 1;
+                        match self.download(path, media.ok_or(Error::NeedsMedia)?) {
+                            Ok(()) => report.downloaded += 1,
+                            Err(error) => {
+                                report.deferred.insert(path.clone(), error.to_string());
+                                report.online.push(path.clone());
+                            }
+                        }
                     } else {
                         report.online.push(path.clone());
                     }
@@ -832,4 +859,23 @@ impl LibrarySync {
         fs::create_dir_all(file.parent().ok_or(Error::InvalidPath)?)?;
         Ok(file)
     }
+}
+
+/// Check local changes without opening files or making a network request.
+pub(crate) fn local_revision(root: &Path) -> Result<[u8; 32]> {
+    let mut paths = vec![];
+    walk(root, root, &mut paths)?;
+    paths.sort_unstable();
+    let mut hash = Sha256::new();
+    for path in paths {
+        let m = root.join(&path).metadata()?;
+        hash.update(path.as_bytes());
+        hash.update(m.len().to_le_bytes());
+        let modified = m
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        hash.update(modified.as_nanos().to_le_bytes());
+    }
+    Ok(hash.finalize().into())
 }
