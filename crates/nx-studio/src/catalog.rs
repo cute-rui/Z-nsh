@@ -903,7 +903,11 @@ fn merge(document: &mut Value, patch: &Value) -> Result<()> {
                 .as_object_mut()
                 .context("Expected object")?
                 .remove(key);
-        } else if value.is_object() && document[key].is_object() {
+        } else if value.is_object() {
+            // Merge patches use null to remove a key even on first edit.
+            if !document[key].is_object() {
+                document[key] = json!({});
+            }
             merge(&mut document[key], value)?
         } else {
             document[key] = value.clone()

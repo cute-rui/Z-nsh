@@ -59,10 +59,8 @@ if not any(label(n) == "Refresh USB" for n in nodes):
 wait_for("Refresh USB")
 tap("Refresh USB")
 wait_for("No USB camera found")
+# Tab changes must reset content offsets in the application itself.
 tap("Settings")
-time.sleep(0.6)
-subprocess.run(["adb","shell","input","swipe",str(width//2),str(height*2//5),
-                str(width//2),str(height*4//5),"300"],check=True)
 wait_for("Language")
 tap("中文")
 wait_for("云同步")

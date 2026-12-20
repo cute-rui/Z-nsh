@@ -2,7 +2,7 @@ import { PhotoDialog, type PhotoFrame } from "./PhotoDialog";
 import process from "process";
 import { Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CameraLink, CloudSync, Gallery } from "companion-camera";
-import { cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, signal, Storage, Text, View } from "nsh";
+import { cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, type ScrollRef, signal, Storage, Text, View } from "nsh";
 import { Input } from "nsh/base";
 
 const cloud = new CloudSync();
@@ -43,6 +43,7 @@ function toggle<T>(list: T[], value: T) { return list.includes(value) ? list.fil
 
 function Companion() {
   const tab = signal("Cameras");
+  let body!: ScrollRef;
   const frame = signal<Data|null>(null);
   const grid = signal(false);
   const frameWidth = signal(240);
@@ -241,6 +242,7 @@ function Companion() {
   function switchTab(name: string) {
     if (state().recording && name!=="Remote") {error.set(t("Stop recording before leaving Remote"));return;}
     if (name!=="Remote" && state().live) doCamera("live",{on:false});
+    if(tab()!==name)body?.scrollTo({y:0,animated:false});
     error.set(""); tab.set(name); confirm.set(""); password.set("");
     fixId=0; fixSelection=""; fix.set({});
     if (name === "Library" && currentRoot()) local("scan");
@@ -273,7 +275,7 @@ function Companion() {
         <Button text={s} active={tab() === s} press={() => switchTab(s)} />)}
     </View>
     {error() ? <Text style={{fontSize: 14, color: "#9c340b"}}>{error()}</Text> : null}
-    <Scroll style={{flex: 1}}>
+    <Scroll ref={body} style={{flex: 1}}>
       <View style={{gap: 12, paddingBottom: 26}}>
         {tab() === "Cameras" ? <View style={{gap: 12}}>
           <View style={card}>
@@ -457,7 +459,7 @@ function Companion() {
             <Button text="Select page" press={() => handles.set(state().files.map((f: Data) => f.handle))} />
             <Button text="JPEG only" press={() => handles.set(state().files.filter((f: Data) => /\.jpe?g$/i.test(f.name)).map((f: Data) => f.handle))} />
             <Button text={"Download " + handles().length} active press={() => {
-              doCamera("download", {ids: handles(), reserve: Number(get("reserve"))}); tab.set("Tasks");
+              doCamera("download", {ids: handles(), reserve: Number(get("reserve"))}); switchTab("Tasks");
             }} />
           </View>
           <View style={row}>
@@ -617,7 +619,7 @@ function Companion() {
             <View style={row}>{[1,2,3,4,5].map(n => <Button text={String(n)} active={quality()===n} press={() => quality.set(n)} />)}</View>
             <Button text="Export selection" active press={() => {
               local("export",{target:get("destination"), name:get("filename"), output:{format:"jpeg",quality:quality(),space:"sRGB",keep_icc:true}});
-              tab.set("Tasks");
+              switchTab("Tasks");
             }} />
             <Text style={note}>{localMessage()}</Text>
             <Text style={title}>{t("EXIF")}</Text>
