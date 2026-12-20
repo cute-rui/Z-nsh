@@ -397,7 +397,7 @@ impl Worker {
                 message = "Recovered library task".into();
             }
             "acknowledgeRecovery" => session.acknowledge_recovery(name)?,
-            "edit" | "reset" | "paste" | "undo" | "redo" => {
+            "edit" | "reset" | "paste" | "undo" | "redo" | "saveVersion" | "restoreVersion" => {
                 let n = session.edit_reporting(
                     &targets()?,
                     &request.patch,
@@ -407,7 +407,9 @@ impl Worker {
                         !cancel.load(Ordering::Acquire)
                     },
                 )?;
-                if request.action == "edit" && session.deferred()? {
+                if request.action == "saveVersion" {
+                    message = format!("Saved {n} local versions");
+                } else if request.action == "edit" && session.deferred()? {
                     self.due =
                         Some(std::time::Instant::now() + std::time::Duration::from_millis(900));
                     message = format!("Staged {n} sidecars");

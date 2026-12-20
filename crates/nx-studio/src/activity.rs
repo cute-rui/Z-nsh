@@ -38,6 +38,8 @@ impl Activity {
             "edit" if patch.get("orientation").is_some() => "Rotate",
             "edit" if patch.get("adjust").is_some() => "Save adjustments",
             "edit" => "Update metadata",
+            "saveVersion" => "Save version",
+            "restoreVersion" => "Restore version",
             "reset" => "Reset adjustments",
             "paste" | "applyPreset" => "Apply adjustments",
             "table" => "Export metadata",

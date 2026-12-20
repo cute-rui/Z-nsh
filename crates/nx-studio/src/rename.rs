@@ -351,7 +351,8 @@ impl Catalog {
             for (side, next) in &plan.sides {
                 ensure!(
                     !tx.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM history WHERE sidecar=? COLLATE NOCASE)",
+                        "SELECT EXISTS(SELECT 1 FROM history WHERE sidecar=?1 COLLATE NOCASE)
+                            OR EXISTS(SELECT 1 FROM saved_version WHERE sidecar=?1 COLLATE NOCASE)",
                         [next],
                         |r| r.get::<_, bool>(0)
                     )?,
@@ -360,6 +361,10 @@ impl Catalog {
                 if placement.copy() {
                     continue;
                 }
+                tx.execute(
+                    "UPDATE saved_version SET sidecar=? WHERE sidecar=?",
+                    params![next, side],
+                )?;
                 tx.execute(
                     "UPDATE history SET sidecar=? WHERE sidecar=?",
                     params![next, side],

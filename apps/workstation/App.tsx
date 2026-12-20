@@ -17,7 +17,7 @@ import { Application, Window, displays } from "nsh/desktop";
 const cloud = new CloudSync();
 const backend = new Workstation();
 type Fields = Record<string, any>;
-type Asset = { path: string, name: string, bytes: number, format: string, location?:{gps?:string,heading?:number}, voice?:{path:string,url:string}, problem?: string, linked: boolean, sequence?: number, cover?: boolean, edits: Fields, exif: Fields };
+type Asset = { path: string, name: string, bytes: number, format: string, location?:{gps?:string,heading?:number}, voice?:{path:string,url:string}, problem?: string, linked: boolean, savedVersion?: boolean, sequence?: number, cover?: boolean, edits: Fields, exif: Fields };
 type Page = {
   cacheLimit?: number, cacheDirectory?:string, deferred?: boolean, recovered?: string | null,
   root: string, revision?: number, raw?: boolean, heif?:boolean, folders: {path: string, favorite: boolean}[], albums: string[],
@@ -1178,6 +1178,11 @@ function Studio() {
             </View>
           </View> : null}
           {right() === "Edit" ? <View style={{gap: 9}}>
+            <View style={row}>
+              <Button text={active()?.savedVersion ? "Replace saved version" : "Save version"} press={()=>apply("saveVersion")} />
+              <Button text="Restore version" press={()=>apply("restoreVersion")} />
+            </View>
+            <Text style={small()}>{t("Save keeps one local version per photo group. Restore and reset affect only adjustments, crop, rotation and style. Both can be undone.")}</Text>
             <Text style={small()}>{t("Rating · 0–5 stars")}</Text>
             <View style={row}>{stars.map(n => <Button text={String(n)} active={edits().rating === n} press={() => edit({rating: n})} />)}</View>
             <Text style={small()}>{t("Color label · 0–9")}</Text>

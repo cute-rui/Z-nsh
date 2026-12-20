@@ -1191,7 +1191,7 @@ function Companion() {
             {field("filename","Template · {stem}, {date}, {seq}")}
             <Watermark value={credit()} set={credit.set} request={requestStamp} preview={sample().token===stampToken()?sample().src:""}/>
             {page().files.some((file:Data)=>file.format==="RAW"&&paths().includes(file.path))?
-              <Text style={{color:palette().warning}}>{t("RAW conversion uses the device decoder. Some cameras provide only an embedded preview. The JPEG will use those pixels.")}</Text>:null}
+              <Text style={{color:palette().warning}}>{t("RAW conversion tries the device decoder first. It may use an embedded preview. Some uncompressed DNGs can also be developed here.")}</Text>:null}
             <Text style={note()}>{t("Maximum long edge")}</Text>
             <View style={row}>
               {[0,3072,2048].map(edge=><Button literal text={edge?edge+" px":t("Original size")} active={exportEdge()===edge} press={()=>exportEdge.set(edge)}/>)}

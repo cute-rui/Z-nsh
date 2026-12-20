@@ -371,7 +371,12 @@ fn rename_moves_one_complete_group_and_preserves_manual_membership_and_undo() ->
     catalog.scan(|_| true)?;
     let selected = vec!["Trip/Port.jpg".to_owned()];
     let pair = vec!["Trip/port.NEF".to_owned(), "Trip/Port.jpg".to_owned()];
-    catalog.edit(&selected, &json!({"rating":5,"label":9}), "edit")?;
+    catalog.edit(
+        &selected,
+        &json!({"rating":5,"label":9,"adjust":{"exposure":1}}),
+        "edit",
+    )?;
+    assert_eq!(catalog.edit(&pair, &Value::Null, "saveVersion")?, 1);
     catalog.album("Favorites", &pair, None)?;
     let pattern = "Card-{seq}";
     let preview = catalog.review_names(&selected, pattern)?;
@@ -401,6 +406,10 @@ fn rename_moves_one_complete_group_and_preserves_manual_membership_and_undo() ->
     let changed = vec!["Trip/Card-1_2.NEF".to_owned()];
     catalog.edit(&changed, &Value::Null, "undo")?;
     assert_ne!(nx_core::sidecar_value(&fs::read(&side)?)?["label"], 9);
+    catalog.edit(&changed, &Value::Null, "restoreVersion")?;
+    let restored = nx_core::sidecar_value(&fs::read(&side)?)?;
+    assert!(restored["label"].is_null());
+    assert_eq!(restored["adjust"]["exposure"], 1);
     for invalid in ["../other", "{unexpected}", "CON", "a:b", "/volume"] {
         assert!(catalog.review_names(&changed, invalid).is_err());
     }
@@ -408,6 +417,67 @@ fn rename_moves_one_complete_group_and_preserves_manual_membership_and_undo() ->
     assert!(catalog
         .review_names(&changed, "{camera}-{date}-{stem}")
         .is_err());
+    Ok(())
+}
+
+#[test]
+fn restore_version_preserves_later_metadata_and_requires_every_group() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let side = root.join("Port.nxs");
+    let files = [
+        "Port.jpg".to_string(),
+        "port.NEF".to_string(),
+        "Other.jpg".to_string(),
+    ];
+    for p in &files {
+        fs::write(root.join(p), p.as_bytes())?;
+    }
+    let mut catalog = Catalog::open(root)?;
+    catalog.scan(|_| true)?;
+    catalog.save_mode(true)?;
+    catalog.edit(&files[..1], &json!({"adjust":{"exposure":1}}), "edit")?;
+    catalog.edit(&files[..1], &Value::Null, "saveVersion")?;
+    catalog.edit(&files[..1], &json!({"adjust":{"exposure":2}}), "edit")?;
+    assert_eq!(catalog.edit(&files[..2], &Value::Null, "saveVersion")?, 1);
+    catalog.edit(
+        &files[1..2],
+        &json!({"adjust":{"exposure":0},"rating":3,"headline":"New"}),
+        "edit",
+    )?;
+    drop(catalog);
+
+    let mut catalog = Catalog::open(root)?;
+    let before = fs::read(&side)?;
+    assert!(catalog
+        .edit(&files, &Value::Null, "restoreVersion")
+        .is_err());
+    assert_eq!(fs::read(&side)?, before);
+    assert_eq!(
+        catalog.edit(&files[1..2], &Value::Null, "restoreVersion")?,
+        1
+    );
+    let current = || -> Result<Value> { Ok(nx_core::sidecar_value(&fs::read(&side)?)?) };
+    let restored = current()?;
+    assert_eq!(restored["adjust"]["exposure"], 2);
+    assert_eq!(restored["rating"], 3);
+    assert_eq!(restored["headline"], "New");
+    catalog.edit(&files[..2], &Value::Null, "undo")?;
+    assert_eq!(current()?, nx_core::sidecar_value(&before)?);
+    catalog.edit(&files[..1], &Value::Null, "redo")?;
+    assert_eq!(current()?, restored);
+    catalog.edit(&files[..1], &Value::Null, "reset")?;
+    assert!(current()?["adjust"].is_null());
+    assert_eq!(current()?["headline"], "New");
+    fs::write(root.join(&files[1]), b"another raw")?;
+    assert!(catalog
+        .edit(&files[..1], &Value::Null, "restoreVersion")
+        .is_err());
+    catalog.scan(|_| true)?;
+    assert!(catalog
+        .edit(&files[..1], &Value::Null, "restoreVersion")
+        .is_err());
+    assert!(current()?["adjust"].is_null());
     Ok(())
 }
 

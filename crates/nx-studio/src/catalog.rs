@@ -225,6 +225,8 @@ impl Catalog {
         }
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS recovered(id INTEGER PRIMARY KEY, path TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS saved_version(
+                sidecar TEXT PRIMARY KEY, originals TEXT NOT NULL, settings TEXT NOT NULL);
             UPDATE event_log SET path=NULL WHERE path IS NOT NULL;
             DELETE FROM event_log WHERE id <= (SELECT coalesce(max(id),0)-256 FROM event_log);
             CREATE TRIGGER IF NOT EXISTS trim_event_log AFTER INSERT ON event_log
@@ -644,7 +646,8 @@ impl Catalog {
         let offset = filter.offset.min(total.saturating_sub(1) / 48 * 48);
         let sql=format!("SELECT f.path,f.name,f.size,f.format,f.document,f.exif,f.problem,EXISTS(SELECT 1 FROM relation WHERE kind='raw-jpeg' AND (a_id=f.id OR b_id=f.id)),
             (SELECT members FROM stack WHERE sidecar=f.sidecar),EXISTS(SELECT 1 FROM stack WHERE sidecar=f.sidecar AND cover=f.sidecar),
-            (SELECT m.path FROM file m WHERE m.folder_id=f.folder_id AND m.stem=f.stem AND m.format='Audio' AND f.format NOT IN ('Video','Audio') ORDER BY m.path LIMIT 1)
+            (SELECT m.path FROM file m WHERE m.folder_id=f.folder_id AND m.stem=f.stem AND m.format='Audio' AND f.format NOT IN ('Video','Audio') ORDER BY m.path LIMIT 1),
+            EXISTS(SELECT 1 FROM saved_version WHERE sidecar=f.sidecar)
             {conditions} ORDER BY {order} LIMIT 48 OFFSET {offset}");
         let mut statement = self.db.prepare(&sql)?;
         let mut cursor = statement.query(args)?;
@@ -664,7 +667,8 @@ impl Catalog {
                 "path":row.get::<_,String>(0)?,"name":row.get::<_,String>(1)?,"bytes":row.get::<_,u64>(2)?,
                 "format":row.get::<_,String>(3)?,"edits":doc,"location":location,
                 "exif":exif,"problem":problem,"linked":row.get::<_,bool>(7)?,
-                "sequence":row.get::<_,Option<usize>>(8)?, "cover":row.get::<_,bool>(9)?,"voice":voice
+                "sequence":row.get::<_,Option<usize>>(8)?, "cover":row.get::<_,bool>(9)?,"voice":voice,
+                "savedVersion":row.get::<_,bool>(11)?
             }));
         }
         let folders = self
@@ -770,6 +774,32 @@ impl Catalog {
         self.apply_changes(paths, patch, "edit", false, |_, _| true)
     }
 
+    // A saved version belongs to the original group. Include every image so
+    // a replaced RAW cannot silently inherit the companion JPEG's settings.
+    fn version_sources(&self, side: &str) -> Result<String> {
+        let mut statement = self.db.prepare_cached(
+            "SELECT path,format,size,mtime,sha1_head FROM file
+             WHERE sidecar=? AND format NOT IN ('Video','Audio')
+             ORDER BY format,size,mtime,sha1_head",
+        )?;
+        let mut cursor = statement.query([side])?;
+        let mut sources = Vec::new();
+        while let Some(row) = cursor.next()? {
+            let path = relative(&self.root, &row.get::<_, String>(0)?)?;
+            let kind: String = row.get(1)?;
+            let size: u64 = row.get(2)?;
+            let modified: i64 = row.get(3)?;
+            let head: String = row.get(4)?;
+            ensure!(
+                path.is_file() && stamp(&path)? == modified && path.metadata()?.len() == size,
+                "An original changed. Refresh the library."
+            );
+            sources.push((kind, size, modified, head));
+        }
+        ensure!(!sources.is_empty(), "Select a photo");
+        Ok(serde_json::to_string(&sources)?)
+    }
+
     fn apply_changes(
         &self,
         paths: &[String],
@@ -782,19 +812,56 @@ impl Catalog {
         if !batch {
             self.recover()?;
         }
+        const FIELDS: [&str; 4] = ["adjust", "crop", "orientation", "styleId"];
         let mut changes = BTreeMap::new();
+        let mut versions = BTreeMap::new();
         for (i, path) in paths.iter().enumerate() {
             ensure!(progress(i, paths.len()), "Cancelled");
             let (side, before) = self.asset(path)?;
-            if changes.contains_key(&side) {
+            if changes.contains_key(&side) || versions.contains_key(&side) {
                 continue;
             }
             let mut after = before.clone();
             let mut history_id = None;
             match action {
-                "reset" => {
-                    for field in ["adjust", "crop", "orientation", "styleId"] {
-                        after.as_object_mut().unwrap().remove(field);
+                "saveVersion" => {
+                    let mut settings = json!({});
+                    for field in FIELDS {
+                        if let Some(value) = before.get(field) {
+                            settings[field] = value.clone();
+                        }
+                    }
+                    let sources = self.version_sources(&side)?;
+                    versions.insert(side, (sources, settings.to_string()));
+                    continue;
+                }
+                "reset" | "restoreVersion" => {
+                    let settings = if action == "restoreVersion" {
+                        let (sources, settings): (String, String) = self
+                            .db
+                            .query_row(
+                                "SELECT originals,settings FROM saved_version WHERE sidecar=?",
+                                [&side],
+                                |r| Ok((r.get(0)?, r.get(1)?)),
+                            )
+                            .optional()?
+                            .context("Save a version for each selected photo first")?;
+                        ensure!(
+                            sources == self.version_sources(&side)?,
+                            "The original photo group changed"
+                        );
+                        let saved: Value = serde_json::from_str(&settings)?;
+                        ensure!(saved.is_object(), "Invalid saved version");
+                        saved
+                    } else {
+                        json!({})
+                    };
+                    for field in FIELDS {
+                        if let Some(value) = settings.get(field) {
+                            after[field] = value.clone();
+                        } else {
+                            after.as_object_mut().unwrap().remove(field);
+                        }
                     }
                 }
                 "edit" => {
@@ -845,6 +912,14 @@ impl Catalog {
         // Do not interrupt the journal between commit and recovery.
         ensure!(progress(paths.len(), paths.len()), "Cancelled");
         let tx = self.db.unchecked_transaction()?;
+        if action == "saveVersion" {
+            for (side, (sources, settings)) in &versions {
+                tx.execute("INSERT OR REPLACE INTO saved_version(sidecar,originals,settings) VALUES(?,?,?)",
+                    params![side,sources,settings])?;
+            }
+            tx.commit()?;
+            return Ok(versions.len());
+        }
         for (side, (before, after, id)) in &changes {
             if batch {
                 // Keep the original on-disk precondition while the current

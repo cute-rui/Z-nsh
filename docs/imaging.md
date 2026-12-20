@@ -14,6 +14,8 @@ Three-dimensional `.cube` files use red-fastest order and an edge length of 2 th
 
 **Settings → Save each edit** is the default. **Batch edits after a pause** commits the draft to the local library database and groups consecutive adjustments to the same sidecar into one undo step. The workstation writes the sidecar after 900 ms of inactivity, before export, or when you press **Save now**. On restart it replays unfinished writes. If a different edit reached the file in the meantime, the workspace shows the path of a separate recovered draft. Dismissing that notice keeps the draft.
 
+**Edit → Save version** keeps the adjustments, crop, orientation and style of each selected photo group in the local catalog. Saving again replaces that group's previous version. Automatic saves and **Save now** write the current sidecar independently. **Restore version** brings back the saved appearance. **Reset** removes the edits. Both operations preserve current metadata and support Undo and Redo. Same-name RAW and JPEG share the version. Moves and renames inside the application carry it along. Copies and other devices have independent histories. If a selected group has no saved version or its original file list, size, modification time or indexed header changed, the restore stops before staging any changes.
+
 ## Picture Control
 
 Choose **Edit → Presets**. Natural, Flat, Vivid and Portrait use versioned studio curves with a luminance-dependent chroma matrix. Their IDs start with `znsh-v1-`. These are creative styles with no claim of fidelity to a camera manufacturer's processing. **Quick adjustment** replaces contrast, saturation, sharpening, mid-frequency sharpening and clarity together. Undo returns to the previous values.

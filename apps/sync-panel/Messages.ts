@@ -4,6 +4,11 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Save version":["保存版本", "バージョンを保存"],
+  "Replace saved version":["替换已存版本", "保存済みバージョンを置き換え"],
+  "Restore version":["恢复已存版本", "保存済みバージョンに戻す"],
+  "Save keeps one local version per photo group. Restore and reset affect only adjustments, crop, rotation and style. Both can be undone.":["每组照片在本机保存一个版本。恢复和重置只影响调整、裁剪、旋转和风格，两者都可撤销。", "写真グループごとに1つのバージョンを端末に保存します。復元とリセットは調整、切り抜き、回転、スタイルにのみ反映され、どちらも取り消せます。"],
+  "RAW conversion tries the device decoder first. It may use an embedded preview. Some uncompressed DNGs can also be developed here.":["RAW 转换会先尝试设备解码，可能使用内嵌预览图。本应用也可处理部分未压缩 DNG。", "RAW 変換では最初に端末のデコーダーを使います。埋め込みプレビューが使われる場合があります。一部の非圧縮 DNG はアプリでも現像できます。"],
   "Review interrupted task":["检查中断的任务", "中断されたタスクを確認"],
   "Interrupted library task":["中断的图库任务", "中断されたライブラリタスク"],
   "Restore import form":["恢复导入表单", "読み込み設定を復元"],
@@ -27,7 +32,6 @@ const strings: Record<string, [string, string]> = {
   "Choose a new file matching the plug-in format":["请选择符合插件格式的新文件", "プラグイン形式に合う新しいファイルを指定してください"],
   "Plug-in fingerprint mismatch":["插件指纹不匹配", "プラグインのフィンガープリントが一致しません"],
   "RAW needs a compatible system decoder":["RAW 需要兼容的系统解码器", "RAW に対応するシステムデコーダーが必要です"],
-  "RAW conversion uses the device decoder. Some cameras provide only an embedded preview. The JPEG will use those pixels.":["RAW 转换使用设备解码器。部分相机只提供内嵌预览图，此时导出的 JPEG 将使用预览图像素。", "RAW 変換には端末のデコーダーを使用します。埋め込みプレビューしか利用できない場合、JPEG はその画素から作成されます。"],
   "Maximum long edge":["最长边上限", "長辺の上限"],
   "Original size":["原始尺寸", "元のサイズ"],
   "For large images, choose a smaller copy if the device cannot export at original size.":["设备无法按原尺寸导出大图时，请选择较小的副本。", "大きな画像を元のサイズで書き出せない場合は小さいコピーを選んでください。"],
