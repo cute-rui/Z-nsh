@@ -6,7 +6,10 @@ use jni::{
     JavaVM,
     objects::{JByteArray, JClass, JObject, JString, JValue},
 };
-use nx_camera::{controller::Platform, ptpip::SocketFactory};
+use nx_camera::{
+    controller::{CameraStore, Platform},
+    ptpip::SocketFactory,
+};
 use serde_json::{Value, json};
 use std::{
     net::{SocketAddr, TcpStream},
@@ -129,7 +132,16 @@ impl Drop for CameraPipe {
     }
 }
 
+impl CameraStore for Wifi {
+    fn request(&self, mut data: Value) -> Result<Value> {
+        data["operation"] = json!("cameraStore");
+        invoke(&data)
+    }
+}
 impl Platform for Wifi {
+    fn camera_store(&self) -> Option<&dyn CameraStore> {
+        Some(self)
+    }
     fn external(
         &self,
         id: &str,

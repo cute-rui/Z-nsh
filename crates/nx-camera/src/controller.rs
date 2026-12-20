@@ -26,7 +26,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub trait CameraStore {
+    fn request(&self, request: Value) -> Result<Value>;
+}
+
 pub trait Platform: SocketFactory + Send + 'static {
+    fn camera_store(&self) -> Option<&dyn CameraStore> {
+        None
+    }
     fn usb(&self, _device: u32) -> Result<Box<dyn crate::ptp::Transport + Send>> {
         bail!("USB camera control requires the Android USB host")
     }
@@ -48,7 +55,25 @@ pub trait Platform: SocketFactory + Send + 'static {
 }
 impl Platform for Direct {}
 
-fn write(path: &Path, data: &impl Serialize) -> Result<()> {
+fn scope(path: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()))
+}
+
+fn write(
+    store: Option<&dyn CameraStore>,
+    path: &Path,
+    data: &impl Serialize,
+    forget: Option<&Path>,
+) -> Result<()> {
+    if let Some(store) = store {
+        let mut command = json!({"action":"write","scope":scope(path),"registry":path.ends_with("devices.json"),"data":data});
+        if let Some(queue) = forget {
+            command["forget"] = json!(scope(queue));
+        }
+        store.request(command)?;
+        return Ok(());
+    }
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
     serde_json::to_writer(&mut tmp, data)?;
     tmp.flush()?;
@@ -56,15 +81,39 @@ fn write(path: &Path, data: &impl Serialize) -> Result<()> {
     tmp.persist(path)?;
     Ok(())
 }
-fn load<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T> {
+
+fn load<T: serde::de::DeserializeOwned + Serialize + Default>(
+    store: Option<&dyn CameraStore>,
+    path: &Path,
+) -> Result<T> {
+    let read =
+        || json!({"action":"read","scope":scope(path),"registry":path.ends_with("devices.json")});
     if !path.try_exists()? {
+        if let Some(store) = store {
+            let record = store.request(read())?;
+            if let Some(data) = record.get("data") {
+                return Ok(serde_json::from_value(data.clone())?);
+            }
+        }
         return Ok(T::default());
     }
     ensure!(
         !path.is_symlink() && path.metadata()?.len() <= 4 << 20,
         "Invalid camera record"
     );
-    Ok(serde_json::from_reader(fs::File::open(path)?)?)
+    let record: T = serde_json::from_reader(fs::File::open(path)?)?;
+    if let Some(store) = store {
+        // Never remove legacy state until a separate transaction returns the
+        // exact same typed registry/queue. Older records can omit defaults.
+        write(Some(store), path, &record, None)?;
+        let restored: T = serde_json::from_value(store.request(read())?["data"].take())?;
+        ensure!(
+            serde_json::to_value(&record)? == serde_json::to_value(restored)?,
+            "Camera migration failed"
+        );
+        fs::remove_file(path)?;
+    }
+    Ok(record)
 }
 #[derive(Serialize, Deserialize, Clone)]
 struct Target {
@@ -75,7 +124,7 @@ struct Target {
     model: String,
     serial: String,
 }
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default, Clone)]
 struct Registry {
     guid: Option<[u8; 16]>,
     cameras: BTreeMap<String, Target>,
@@ -168,7 +217,12 @@ impl<P: Platform> Worker<P> {
     }
     fn registry(&self) -> Result<()> {
         if !self.secondary {
-            write(&self.dir.join("devices.json"), &self.registry)?;
+            write(
+                self.platform.camera_store(),
+                &self.dir.join("devices.json"),
+                &self.registry,
+                None,
+            )?;
         }
         self.send(json!({"cameras":self.registry.cameras}));
         Ok(())
@@ -176,8 +230,10 @@ impl<P: Platform> Worker<P> {
     fn queue(&self) -> Result<()> {
         ensure!(!self.device.is_empty(), "Connect to a camera first");
         write(
+            self.platform.camera_store(),
             &self.dir.join(format!("{}.queue", self.device)),
             &self.queue,
+            None,
         )?;
         self.send(json!({"queue":{"pending":self.queue.pending,"failed":self.queue.failed,
             "paused":self.queue.paused,"records":self.queue.history.count(),"remaining":self.candidates.len(),"enabled":self.queue.rule.enabled}}));
@@ -194,7 +250,8 @@ impl<P: Platform> Worker<P> {
         });
         ensure!(!dir.is_symlink(), "Unexpected device directory");
         fs::create_dir_all(&dir)?;
-        let mut registry = load::<Registry>(&dir.join("devices.json"))?;
+        let mut registry =
+            load::<Registry>(self.platform.camera_store(), &dir.join("devices.json"))?;
         if registry.guid.is_none() {
             ensure!(!self.secondary, "Open this library in Cameras first");
             let mut guid = [0; 16];
@@ -302,7 +359,10 @@ impl<P: Platform> Worker<P> {
             self.lease = Some(camera_lease(&self.dir, &id)?);
         }
         self.photos.clear();
-        self.queue = load(&self.dir.join(format!("{id}.queue")))?;
+        self.queue = load(
+            self.platform.camera_store(),
+            &self.dir.join(format!("{id}.queue")),
+        )?;
         self.queue.rule.validate()?;
         if self.import_only {
             self.queue.rule.enabled = false;
@@ -761,12 +821,20 @@ impl<P: Platform> Worker<P> {
                     self.close();
                 }
                 let _exclusive = camera_lease(&self.dir, id)?;
-                self.registry.cameras.remove(id);
                 let path = self.dir.join(format!("{id}.queue"));
                 if path.try_exists()? {
-                    fs::remove_file(path)?;
+                    fs::remove_file(&path)?;
                 }
-                self.registry()?;
+                let mut remaining = self.registry.clone();
+                remaining.cameras.remove(id);
+                write(
+                    self.platform.camera_store(),
+                    &self.dir.join("devices.json"),
+                    &remaining,
+                    Some(&path),
+                )?;
+                self.registry = remaining;
+                self.send(json!({"cameras":self.registry.cameras}));
             }
             "rename" => {
                 ensure!(!text("name").trim().is_empty(), "Enter a camera name");
@@ -1573,5 +1641,64 @@ impl Controller {
 impl Drop for Controller {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+    use std::cell::RefCell;
+    #[derive(Default)]
+    struct MemoryStore {
+        drop_write: bool,
+        records: RefCell<BTreeMap<String, Value>>,
+    }
+    impl CameraStore for MemoryStore {
+        fn request(&self, request: Value) -> Result<Value> {
+            let mut rows = self.records.borrow_mut();
+            let scope = request["scope"].as_str().unwrap().to_string();
+            if request["action"] == "read" {
+                return Ok(rows
+                    .get(&scope)
+                    .map(|row| json!({"data":row}))
+                    .unwrap_or_else(|| json!({})));
+            }
+            if !self.drop_write {
+                rows.insert(scope, request["data"].clone());
+                if let Some(key) = request["forget"].as_str() {
+                    rows.remove(key);
+                }
+            }
+            Ok(json!({}))
+        }
+    }
+    #[test]
+    fn legacy_queue_is_kept_until_readback_and_scoped_to_its_library() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("a.queue");
+        let other = root.path().join("other/a.queue");
+        let mut store = MemoryStore::default();
+        let initial = Queue {
+            paused: true,
+            reserve: 1234,
+            ..Default::default()
+        };
+        write(None, &path, &initial, None)?;
+        store.drop_write = true;
+        assert!(load::<Queue>(Some(&store), &path).is_err());
+        assert!(path.exists());
+        store.drop_write = false;
+        assert!(load::<Queue>(Some(&store), &path)?.paused);
+        assert!(!path.exists());
+        assert_eq!(load::<Queue>(Some(&store), &path)?.reserve, 1234);
+        assert!(!load::<Queue>(Some(&store), &other)?.paused);
+        write(
+            Some(&store),
+            &root.path().join("devices.json"),
+            &Registry::default(),
+            Some(&path),
+        )?;
+        assert!(!load::<Queue>(Some(&store), &path)?.paused);
+        Ok(())
     }
 }

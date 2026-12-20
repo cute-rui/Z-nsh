@@ -179,6 +179,7 @@ public final class CameraRadio {
                         .putExtra("root",data.getString("root")).putExtra("language",data.optString("language"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     return "{}";
+                case "cameraStore":return CameraStore.command(context,data);
                 case "intervalService":return IntervalShooting.command(context,data);
                 case "powerSettings":
                     context.startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
