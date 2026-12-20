@@ -2784,6 +2784,7 @@ dependencies = [
  "nx-library",
  "qrcode",
  "ring",
+ "roxmltree",
  "rqrr",
  "russh",
  "russh-sftp",

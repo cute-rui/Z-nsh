@@ -1,8 +1,6 @@
 use crate::{atomic, basic, client, endpoint, id, Error, Result};
 use rusty_s3::{
-    actions::{
-        CompleteMultipartUpload, CompleteMultipartUploadResponse, CreateMultipartUpload, UploadPart,
-    },
+    actions::{CompleteMultipartUpload, CreateMultipartUpload, UploadPart},
     Bucket, Credentials, S3Action, UrlStyle,
 };
 use serde::{Deserialize, Serialize};
@@ -57,6 +55,77 @@ fn success(r: ureq::Response) -> Result<ureq::Response> {
         Ok(r)
     } else {
         Err(Error::Network)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Receipt {
+    Started,
+    Completed,
+}
+
+impl Receipt {
+    fn read(self, response: ureq::Response, bucket: &Bucket, key: &str) -> Result<String> {
+        let bytes = crate::read_limited(response.into_reader(), 64 << 10)?;
+        let xml = std::str::from_utf8(&bytes).map_err(|_| Error::Integrity)?;
+        self.parse(xml, bucket.name(), key)
+    }
+
+    fn parse(self, xml: &str, bucket: &str, key: &str) -> Result<String> {
+        // Some self-hosted services return unqualified XML. Validate the
+        // operation, fields and object identity even on an HTTP 200 response.
+        let doc = roxmltree::Document::parse_with_options(
+            xml,
+            roxmltree::ParsingOptions {
+                allow_dtd: false,
+                nodes_limit: 256,
+                ..Default::default()
+            },
+        )
+        .map_err(|_| Error::Integrity)?;
+        let root = doc.root_element();
+        let ns = root.tag_name().namespace();
+        if ns.is_some_and(|v| v != "http://s3.amazonaws.com/doc/2006-03-01/")
+            || root
+                .descendants()
+                .any(|n| n.is_element() && n.tag_name().name() == "Error")
+        {
+            return Err(Error::Integrity);
+        }
+        let (field, require_identity) = match (self, root.tag_name().name(), ns) {
+            (Self::Started, "InitiateMultipartUploadResult", _) => ("UploadId", false),
+            (Self::Started, "InitiateMultipartUpload", None) => ("UploadId", true),
+            (Self::Completed, "CompleteMultipartUploadResult", _) => ("ETag", false),
+            _ => return Err(Error::Integrity),
+        };
+        let read = |name: &str| -> Result<Option<String>> {
+            let mut fields = root
+                .children()
+                .filter(|n| n.is_element() && n.tag_name().name() == name);
+            let Some(node) = fields.next() else {
+                return Ok(None);
+            };
+            if fields.next().is_some()
+                || node.tag_name().namespace() != ns
+                || node.children().count() != 1
+                || node.first_child().is_none_or(|child| !child.is_text())
+            {
+                return Err(Error::Integrity);
+            }
+            let text = node.text().ok_or(Error::Integrity)?;
+            if text.trim().is_empty() || text.chars().any(char::is_control) {
+                return Err(Error::Integrity);
+            }
+            Ok(Some(text.to_owned()))
+        };
+        for (tag, expected) in [("Bucket", bucket), ("Key", key)] {
+            match read(tag)? {
+                Some(value) if value != expected => return Err(Error::Integrity),
+                None if require_identity => return Err(Error::Integrity),
+                _ => {}
+            }
+        }
+        read(field)?.ok_or(Error::Integrity)
     }
 }
 
@@ -177,11 +246,8 @@ impl RemoteMedia {
             serde_json::from_slice(&fs::read(checkpoint)?)?
         } else {
             let url = CreateMultipartUpload::new(b, Some(c), key).sign(TTL);
-            let xml = success(self.agent.post(url.as_str()).call()?)?.into_string()?;
-            let upload = CreateMultipartUpload::parse_response(&xml)
-                .map_err(|_| Error::Integrity)?
-                .upload_id()
-                .to_owned();
+            let response = success(self.agent.post(url.as_str()).call()?)?;
+            let upload = Receipt::Started.read(response, b, key)?;
             let state = Resume {
                 upload,
                 tags: vec![],
@@ -219,8 +285,7 @@ impl RemoteMedia {
                 .post(action.sign(TTL).as_str())
                 .send_string(&action.body())?,
         )?;
-        CompleteMultipartUploadResponse::parse(&response.into_string()?)
-            .map_err(|_| Error::Integrity)?;
+        Receipt::Completed.read(response, b, key)?;
         fs::remove_file(checkpoint)?;
         Ok(())
     }
@@ -353,5 +418,28 @@ impl RemoteMedia {
                 .sign(Duration::from_secs(seconds))
                 .to_string(),
         ))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn multipart_receipts_check_the_operation_and_object_before_commit() {
+    use Receipt::{Completed, Started};
+    let legacy = "<InitiateMultipartUpload><Bucket>film</Bucket><Key>clip</Key><UploadId>p1</UploadId></InitiateMultipartUpload>";
+    assert_eq!(Started.parse(legacy, "film", "clip").unwrap(), "p1");
+    assert!(Started.parse(legacy, "film", "different").is_err());
+    assert!(Completed.parse(legacy, "film", "clip").is_err());
+    let xml="<CompleteMultipartUploadResult><ETag>&quot;one&quot;</ETag></CompleteMultipartUploadResult>";
+    assert_eq!(Completed.parse(xml, "film", "clip").unwrap(), "\"one\"");
+    for bad in [
+        "<Error><Code>InvalidPart</Code></Error>",
+        "<CompleteMultipartUploadResult><Error/><ETag>a</ETag></CompleteMultipartUploadResult>",
+        "<CompleteMultipartUploadResult><ETag>a</ETag><ETag>b</ETag></CompleteMultipartUploadResult>",
+        "<CompleteMultipartUploadResult><ETag/></CompleteMultipartUploadResult>",
+        "<CompleteMultipartUploadResult><Bucket>wrong</Bucket><ETag>a</ETag></CompleteMultipartUploadResult>",
+        "<CompleteMultipartUploadResult xmlns='urn:wrong'><ETag>a</ETag></CompleteMultipartUploadResult>",
+        "<!DOCTYPE a [<!ENTITY n 'a'>]><CompleteMultipartUploadResult><ETag>&n;</ETag></CompleteMultipartUploadResult>",
+    ] {
+        assert!(matches!(Completed.parse(bad,"film","clip"),Err(Error::Integrity)));
     }
 }
