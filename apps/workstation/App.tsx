@@ -1,108 +1,459 @@
 import { SyncPanel } from "sync-panel";
-import { CloudSync, ExposurePreview, FailedTask, ManualAlbum, ScannedRating, StoredAperture, StoredElapsed, StoredExposure, StoredFineTune, StoredFlash, StoredFocusMode, StoredFocusPoint, StoredFrameCap, StoredInterval, StoredIntervalFrames, StoredIntervalRun, StoredIso, StoredRecording, StoredSelfTimer, StoredShutter, StoredWhiteBalance } from "workstation-render";
-import { Text, View, mount } from "nsh";
+import { CloudSync, Workstation } from "workstation-render";
+import { cleanup, Image, mount, Scroll, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 
-const preview = new ExposurePreview();
-const shutterSpeed = new StoredShutter().text();
-const aperture = new StoredAperture().text();
-const whiteBalance = new StoredWhiteBalance().text();
-const focusMode = new StoredFocusMode().text();
-const iso = new StoredIso().text();
-const fineTune = new StoredFineTune().text();
-const focusPoint = new StoredFocusPoint().text();
-const exposure = new StoredExposure().text();
-const flash = new StoredFlash().text();
-const elapsed = new StoredElapsed().text();
-const selfTimer = new StoredSelfTimer().text();
-const interval = new StoredInterval().text();
-const frameCap = new StoredFrameCap().text();
-const recording = new StoredRecording().text();
-const intervalRun = new StoredIntervalRun().text();
-const intervalFrames = new StoredIntervalFrames().text();
-const scanned = new ScannedRating();
-const rating = scanned.text();
-const styleId = scanned.styleId();
-const caption = scanned.caption();
-const author = scanned.author();
-const headline = scanned.headline();
-const rights = scanned.rights();
-const subject = scanned.subject();
-const protect = scanned.protect();
-const label = scanned.label();
-const captureTime = scanned.captureTime();
-const gps = scanned.gps();
-const crop = scanned.crop();
-const adjust = scanned.adjust();
-const albumNames = new ManualAlbum().text();
-const task = new FailedTask();
-const taskProgress = task.progress();
-const taskBytes = task.bytes();
-const taskRetries = task.retries();
-const taskElapsed = task.elapsed();
-const taskError = task.error();
-const taskLine = task.line();
-
 const cloud = new CloudSync();
-
-function App() {
-  const channel = String(preview.channel());
-  return (
-    <Window id="main" title="Imaging workstation">
-      <SyncPanel bridge={cloud}>
-      <View class="flex-1 flex-row bg-background">
-        <View class="w-56 border-r border-border p-3" role="region">
-          <Text class="text-sm font-medium text-foreground">Folders</Text>
-        </View>
-        <View class="flex-1 p-3" role="region">
-          <Text class="text-sm font-medium text-foreground">Grid</Text>
-          {albumNames.map((name) => (
-            <Text class="text-sm text-foreground">{name}</Text>
-          ))}
-        </View>
-        <View class="w-72 border-l border-border p-3" role="region">
-          <Text class="text-sm font-medium text-foreground">Edit</Text>
-          <Text class="text-sm text-foreground">{channel}</Text>
-          <Text class="text-sm text-foreground">{shutterSpeed}</Text>
-          <Text class="text-sm text-foreground">{aperture}</Text>
-          <Text class="text-sm text-foreground">{whiteBalance}</Text>
-          <Text class="text-sm text-foreground">{focusMode}</Text>
-          <Text class="text-sm text-foreground">{iso}</Text>
-          <Text class="text-sm text-foreground">{fineTune}</Text>
-          <Text class="text-sm text-foreground">{focusPoint}</Text>
-          <Text class="text-sm text-foreground">{exposure}</Text>
-          <Text class="text-sm text-foreground">{flash}</Text>
-          <Text class="text-sm text-foreground">{elapsed}</Text>
-          <Text class="text-sm text-foreground">{selfTimer}</Text>
-          <Text class="text-sm text-foreground">{interval}</Text>
-          <Text class="text-sm text-foreground">{frameCap}</Text>
-          <Text class="text-sm text-foreground">{recording}</Text>
-          <Text class="text-sm text-foreground">{intervalRun}</Text>
-          <Text class="text-sm text-foreground">{intervalFrames}</Text>
-          <Text class="text-sm text-foreground">{rating}</Text>
-          <Text class="text-sm text-foreground">{styleId}</Text>
-          <Text class="text-sm text-foreground">{caption}</Text>
-          <Text class="text-sm text-foreground">{author}</Text>
-          <Text class="text-sm text-foreground">{headline}</Text>
-          <Text class="text-sm text-foreground">{rights}</Text>
-          <Text class="text-sm text-foreground">{subject}</Text>
-          <Text class="text-sm text-foreground">{protect}</Text>
-          <Text class="text-sm text-foreground">{label}</Text>
-          <Text class="text-sm text-foreground">{captureTime}</Text>
-          <Text class="text-sm text-foreground">{gps}</Text>
-          <Text class="text-sm text-foreground">{crop}</Text>
-          <Text class="text-sm text-foreground">{adjust}</Text>
-          <Text class="text-sm text-foreground">{taskProgress}</Text>
-          <Text class="text-sm text-foreground">{taskBytes}</Text>
-          <Text class="text-sm text-foreground">{taskRetries}</Text>
-          <Text class="text-sm text-foreground">{taskElapsed}</Text>
-          <Text class="text-sm text-foreground">{taskError}</Text>
-          <Text class="text-sm text-foreground">{taskLine}</Text>
-        </View>
-      </View>
-      </SyncPanel>
-    </Window>
-  );
+const backend = new Workstation();
+type Fields = Record<string, any>;
+type Asset = { path: string, name: string, bytes: number, format: string, problem?: string, linked: boolean, edits: Fields, exif: Fields };
+type Page = {
+  root: string, folders: {path: string, favorite: boolean}[], albums: string[],
+  files: Asset[], total: number, offset: number, cache: number,
+};
+type Frame = { name: string, frame: { src: string, width: number, height: number, histogram: number[][] } };
+type Job = { id: number, source: string, state: string, error?: string };
+const ink = "#193531";
+const accent = "#096b62";
+const row = { flexDirection: "row" as const, alignItems: "center" as const, gap: 6, flexWrap: "wrap" as const };
+const panel = { padding: 12, gap: 10 };
+const small = { fontSize: 13, color: "#526662" };
+const title = { color: ink, fontSize: 16, fontWeight: "600" as const };
+const stars = [0, 1, 2, 3, 4, 5];
+const labels = [...stars, 6, 7, 8, 9];
+const colors = ["#83949b", "#db4845", "#da792e", "#dabc36", "#88b13a", "#3daf78", "#25a9bd", "#4c75d5", "#8552c5", "#bf5793"];
+const baseFilter = { children: true, folder: "", sort: "Name", offset: 0 };
+const editable = ["JPEG", "TIFF", "BMP", "PNG", "WebP"];
+const tone = ["exposure", "brightness", "contrast", "highlights", "shadows", "whitePoint", "blackPoint", "saturation", "hue"];
+const details = ["wb.temp", "wb.tint", "sharpen.amount", "sharpen.radius", "sharpen.threshold", "nr.luma", "nr.chroma", "lens.vignette", "lens.distortion", "lens.ca"];
+function Button(props: { text: string, press: () => void, active?: boolean, dot?: string }) {
+  return <View role="button" onPress={props.press} style={{
+    ...row, backgroundColor: props.active ? accent : "#e4edea", paddingVertical: 7, paddingHorizontal: 9, borderRadius: 6,
+  }}>
+    {props.dot ? <View style={{ backgroundColor: props.dot, width: 9, height: 9, borderRadius: 5 }} /> : null}
+    <Text style={{ fontSize: 13, color: props.active ? "#ffffff" : ink }}>{props.text}</Text>
+  </View>;
+}
+function Field(props: { label: string, value: string, change: (s: string) => void }) {
+  return <View style={{gap: 3}}>
+    <Text style={small}>{props.label}</Text>
+    <Input value={props.value} autoCorrect={false} autoCapitalize="none" onChange={({value}) => props.change(value)}
+      style={{ padding: 8, borderRadius: 5, fontSize: 14, color: ink, backgroundColor: "#edf2f0" }} />
+  </View>;
+}
+function Choices(props: { values: string[], value: string, choose: (s: string) => void }) {
+  return <View style={row}>{props.values.map(s =>
+    <Button text={s} active={props.value === s} press={() => props.choose(s)} />
+  )}</View>;
+}
+function Histogram(props: { data: number[][] }) {
+  const mode = signal("Light");
+  const log = signal(false);
+  const names = ["Light", "Red", "Green", "Blue"];
+  const index = () => names.indexOf(mode());
+  function heights() {
+    const bins = props.data[index()];
+    const values = Array.from({length: 64}, (_, i) => {
+      const n = bins.slice(i * 4, i * 4 + 4).reduce((a, b) => a + b, 0);
+      return log() ? Math.log2(1 + n) : n;
+    });
+    const peak = Math.max(1, ...values);
+    return values.map(v => Math.round(v * 82 / peak));
+  }
+  return <View style={{gap: 5}}>
+    <View style={{...row, height: 86, gap: 0, alignItems: "flex-end", backgroundColor: "#edf2f0"}}>
+      {heights().map(h => <View style={{height: h, flex: 1, backgroundColor: [ink, "#c44742", "#32984a", "#366ece"][index()]}} />)}
+    </View>
+    <Choices values={names} value={mode()} choose={m => mode.set(m)} />
+    <Button text={log() ? "Logarithmic" : "Linear"} press={() => log.set(!log())} />
+  </View>;
 }
 
+function Studio() {
+  const page = signal<Page>({root: "", folders: [], albums: [], files: [], total: 0, offset: 0, cache: 0});
+  const selected = signal<string[]>([]);
+  const active = () => page().files.find(a => a.path === selected()[0]);
+  const edits = () => active()?.edits || {};
+  const renderable = () => selected().length > 0 && page().files.every(a => !selected().includes(a.path) || editable.includes(a.format));
+  const root = signal("");
+  const left = signal("Folders");
+  const right = signal("Edit");
+  const notice = signal("Open a folder to begin");
+  const progress = signal("");
+  const failure = signal("");
+  const thumbnail = signal<Record<string, string>>({});
+  const jobs = signal<Job[]>([]);
+  const filters = signal<Fields>({...baseFilter});
+  const fields = signal<Fields>({cache: "2048", folder: "{date}/{camera}", rename: "{stem}", exportName: "{stem}-{seq}", length: "2048"});
+  const lookup = (name: string) => fields()[name] || "";
+  const change = (name: string, v: string) => fields.set({...fields(), [name]: v});
+  const field = (name: string, label: string) => <Field value={lookup(name)} label={label} change={v => change(name, v)} />;
+  const history = signal<string[]>([""]);
+  const position = signal(0);
+  const viewer = signal<Frame[]>([]);
+  const before = signal(false);
+  const zoom = signal("Fit");
+  const extra = signal(false);
+  const expanded = signal(false);
+  const multi = signal(false);
+  const layout = signal("Grid");
+  const edge = signal(148);
+  const clipboard = signal<Fields | null>(null);
+  const section = signal("Light");
+  const output = signal<Fields>({format: "jpeg", quality: 4, size: "original", keep_icc: true});
+  const pending = signal(0);
+  function submit(action: string, options: Fields = {}) {
+    failure.set("");
+    if (action !== "open" && !page().root) { failure.set("Open a library first"); return; }
+    const error = backend.command(JSON.stringify({action, filter: filters(), paths: selected(), ...options}));
+    if (error) failure.set(error);
+    else pending.set(pending() + 1);
+  }
+  function poll() {
+    for (let i = 0; i < 8; i++) {
+      const raw = backend.command("poll");
+      if (!raw) break;
+      const event = JSON.parse(raw);
+      if (event.error) failure.set(event.error);
+      if (event.idle) { progress.set(""); pending.set(Math.max(0, pending() - 1)); }
+      if (event.progress) progress.set(event.progress + "  " + event.done + (event.total ? " / " + event.total : ""));
+      if (event.message) notice.set(event.message);
+      if (event.viewer) viewer.set(event.viewer);
+      if (event.jobs) jobs.set(event.jobs);
+      if (event.page) {
+        page.set(event.page);
+        thumbnail.set({});
+        selected.set(selected().filter(s => page().files.some(a => a.path === s)));
+        if (viewer().length && !selected().length) viewer.set([]);
+      }
+      if (event.path && event.thumbnail) thumbnail.set({...thumbnail(), [event.path]: event.thumbnail});
+    }
+  }
+  const timer = setInterval(poll, 75);
+  cleanup(() => clearInterval(timer));
+  function open() {
+    if (!root().trim()) { failure.set("Enter an absolute folder path"); return; }
+    filters.set({...baseFilter}); history.set([""]); position.set(0);
+    selected.set([]); viewer.set([]); thumbnail.set({});
+    submit("open", {root: root().trim()});
+  }
+  function filter(values: Fields) {
+    filters.set({...filters(), offset: 0, ...values});
+    viewer.set([]); selected.set([]); submit("list");
+  }
+  function navigate(folder: string, index?: number) {
+    if (index === undefined) {
+      history.set([...history().slice(0, position() + 1), folder]);
+      position.set(history().length - 1);
+    } else position.set(index);
+    filter({folder, album: ""});
+  }
+  function select(path: string) {
+    selected.set(multi() ? (selected().includes(path) ? selected().filter(s => s !== path) : [...selected(), path]) : [path]);
+    if (viewer().length) view();
+  }
+  function view() {
+    if (!selected().length || selected().length > 4) { failure.set("Select one to four images"); return; }
+    submit("view", {before: before(), original: zoom() !== "Fit"});
+  }
+  function apply(action: string, args: Fields = {}) {
+    submit(action, args);
+    if (viewer().length) view();
+  }
+  function edit(patch: Fields) { apply("edit", {patch}); }
+  function parse(text: string, fn: (object: Fields) => void) {
+    try {
+      const value = JSON.parse(text || "{}");
+      if (!value || Array.isArray(value) || typeof value !== "object") throw new Error();
+      fn(value);
+    } catch { failure.set("Use a JSON object for the changed fields"); }
+  }
+  function adjust(name: string, n: number) {
+    if (!Number.isFinite(n)) { failure.set("Enter a number"); return; }
+    const [top, child] = name.split(".");
+    edit({adjust: {[top]: child ? {[child]: n} : n}});
+  }
+  function value(name: string) {
+    const [top, child] = name.split(".");
+    const v = edits().adjust?.[top];
+    return Number((child ? v?.[child] : v) ?? (name === "wb.temp" ? 6500 : name === "whitePoint" ? 100 : 0));
+  }
+  const step = (name: string) => name === "wb.temp" ? 100 : name === "exposure" || name === "sharpen.radius" ? 0.1 : 1;
+  function ingest(action: string) {
+    parse(lookup("defaults"), edits => submit(action, {import: {source: lookup("source"), folder: lookup("folder"),
+      template: lookup("rename"), backup: lookup("backup") || null, edits}}));
+  }
+  function exportImages(action: string) {
+    submit(action, {name: lookup("exportName"), target: lookup("destination"), output: {...output(), length: Number(lookup("length"))}});
+  }
+  function move(n: number) {
+    const files = page().files;
+    if (!files.length) return;
+    const i = files.findIndex(f => f.path === selected()[0]);
+    selected.set([files[Math.max(0, Math.min(files.length - 1, i + n))].path]);
+    if (viewer().length) view();
+  }
+  return <View style={{flex: 1, gap: 1, backgroundColor: "#cbd9d6"}}>
+    <View style={{flex: 1, flexDirection: "row", gap: 1}}>
+      {!expanded() ? <View style={{width: 232, backgroundColor: "#ffffff"}}>
+        <Scroll style={{flex: 1}}><View style={panel}>
+          <Field label="Library · absolute path" value={root()} change={v => root.set(v)} />
+          <View style={row}>
+            <Button text="Open" active press={open} />
+            <Button text="Refresh" press={() => submit("scan")} />
+          </View>
+          <Choices values={["Folders", "Search", "Import", "Cache"]} value={left()} choose={v => left.set(v)} />
+          {left() === "Folders" ? <View style={{gap: 8}}>
+            <View style={row}>
+              <Button text="Back" press={() => { if (position() > 0) navigate(history()[position() - 1], position() - 1); }} />
+              <Button text="Forward" press={() => { if (position() + 1 < history().length) navigate(history()[position() + 1], position() + 1); }} />
+              <Button text="Up" press={() => navigate(filters().folder.split("/").slice(0, -1).join("/"))} />
+            </View>
+            <Button text="Include subfolders" active={filters().children} press={() => filter({children: !filters().children})} />
+            <Text style={title}>Albums</Text>
+            {page().albums.map(a => <Button text={a} active={filters().album === a} press={() => filter({album: a})} />)}
+            {field("album", "New or existing album name")}
+            <Button text="Save selection" press={() => submit("album", {name: lookup("album")})} />
+            <Button text="Save search as smart album" press={() => submit("smart", {name: lookup("album")})} />
+            <Text style={title}>Directories</Text>
+            {page().folders.map(f => <View style={row}>
+              <Button text={f.favorite ? "★" : "☆"} active={f.favorite} press={() => submit("favorite", {name: f.path})} />
+              <View style={{flex: 1}}><Button text={f.path || "All files"} active={!filters().album && filters().folder === f.path} press={() => navigate(f.path)} /></View>
+            </View>)}
+          </View> : null}
+          {left() === "Search" ? <View style={{gap: 9}}>
+            {field("query", "Filename, keyword or EXIF")}
+            {field("camera", "Camera model")}
+            {field("lens", "Lens model")}
+            {field("since", "From · YYYY-MM-DD")}
+            {field("until", "Until · YYYY-MM-DD")}
+            <Button text="Find" active press={() => filter({query: lookup("query"), camera: lookup("camera"), lens: lookup("lens"),
+              since: lookup("since"), until: lookup("until") ? lookup("until") + " 23:59:59" : "", album: ""})} />
+            <Text style={title}>Minimum rating</Text>
+            <View style={row}>{stars.map(n => <Button text={String(n)} active={filters().rating === n} press={() => filter({rating: filters().rating === n ? null : n})} />)}</View>
+            <Text style={title}>Color label</Text>
+            <View style={row}>{labels.map(n => <Button text={String(n)} dot={colors[n]} active={filters().label === n} press={() => filter({label: filters().label === n ? null : n})} />)}</View>
+            <Choices values={[...editable, "RAW", "HEIF", "Video", "Audio"]} value={filters().format} choose={v => filter({format: filters().format === v ? "" : v})} />
+            {["protected", "iptc"].map(k => <Button text={k + " · " + (filters()[k] == null ? "any" : filters()[k] ? "yes" : "no")}
+              active={filters()[k] != null} press={() => filter({[k]: filters()[k] == null ? true : filters()[k] ? false : null})} />)}
+            <Text style={title}>Sort by</Text>
+            <Choices values={["Name", "Capture", "Modified", "Size", "Type", "Rating", "Label", "ISO", "Shutter", "Focal"]} value={filters().sort} choose={v => filter({sort: v})} />
+            <Button text={filters().descending ? "Descending" : "Ascending"} press={() => filter({descending: !filters().descending})} />
+            <Button text="Reset filters" press={() => {
+              for (const k of ["query", "camera", "lens", "since", "until"]) change(k, "");
+              filters.set({...baseFilter}); filter({});
+            }} />
+          </View> : null}
+          {left() === "Import" ? <View style={{gap: 9}}>
+            {field("source", "Card or volume path")}
+            <Button text="Count files" press={() => ingest("inspectSource")} />
+            {field("backup", "Optional second volume")}
+            {field("folder", "Library subfolder template")}
+            {field("rename", "Filename template")}
+            {field("defaults", "Optional edits · JSON")}
+            <Text style={small}>Matching files are skipped. Other name collisions get a numeric suffix. Copies are verified before import.</Text>
+            <Button text="Start import" active press={() => ingest("import")} />
+          </View> : null}
+          {left() === "Cache" ? <View style={{gap: 10}}>
+            <Text style={title}>{(page().cache / 1048576).toFixed(1) + " MiB in use"}</Text>
+            {field("cache", "Preview limit · MiB")}
+            <Button text="Set limit" press={() => submit("limit", {id: Number(lookup("cache"))})} />
+            <Button text="Clear folder previews" press={() => submit("clear", {name: filters().folder})} />
+          </View> : null}
+        </View></Scroll>
+      </View> : null}
+      <View style={{flex: 1, backgroundColor: "#152425", gap: 8, padding: 12}}
+        onKeyDown={e => {
+          if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
+          if (e.key === "ArrowLeft") move(-1);
+          if (e.key === "ArrowRight") move(1);
+          if (e.key === "Escape") { expanded.set(false); viewer.set([]); }
+          if (e.key.toLowerCase() === "f") expanded.set(!expanded());
+          if (e.key === "Enter" && selected().length) view();
+          if (/^[0-5]$/.test(e.key) && selected().length) edit({rating: Number(e.key)});
+        }}>
+        <View style={row}>
+          <Choices values={["Grid", "List"]} value={viewer().length ? "" : layout()} choose={v => {layout.set(v); viewer.set([]);}} />
+          <Button text="View / Compare" active={!!viewer().length} press={view} />
+          <Button text={expanded() ? "Show panels" : "Focus"} press={() => expanded.set(!expanded())} />
+        </View>
+        {!viewer().length ? <View style={row}>
+          <Button text="Multi-select" active={multi()} press={() => multi.set(!multi())} />
+          <Button text="Select page" press={() => selected.set(page().files.map(a => a.path))} />
+          <Button text="None" press={() => selected.set([])} />
+          <Button text="−" press={() => edge.set(Math.max(80, edge() - 24))} />
+          <Button text="+" press={() => edge.set(Math.min(256, edge() + 24))} />
+        </View> : <View style={row}>
+          <Button text={before() ? "Original" : "Edited"} active={!before()} press={() => { before.set(!before()); view(); }} />
+          <Choices values={["Fit", "50%", "100%", "200%"]} value={zoom()} choose={v => {zoom.set(v); view();}} />
+          <Button text="Previous" press={() => move(-1)} /><Button text="Next" press={() => move(1)} />
+        </View>}
+        <View style={row}>
+          <Text style={{color: "#d2e5e2", fontSize: 13}}>{page().total + " files   ·   " + selected().length + " selected"}</Text>
+          <Button text="EXIF" active={extra()} press={() => extra.set(!extra())} />
+        </View>
+        {viewer().length ? <Scroll style={{flex: 1}}>
+          <Scroll horizontal>
+            <View style={{flexDirection: "row", gap: 8}}>
+              {viewer().map(item => <View style={{gap: 8}}>
+                <Text style={{color: "#ffffff"}}>{item.name + "  ·  " + item.frame.width + " × " + item.frame.height}</Text>
+                <Image src={item.frame.src} style={{objectFit: "contain",
+                  width: zoom() === "Fit" ? (viewer().length === 1 ? (expanded() ? 960 : 580) : 300) : item.frame.width * parseInt(zoom()) / 100,
+                  height: zoom() === "Fit" ? 520 : item.frame.height * parseInt(zoom()) / 100 }} />
+                {extra() ? <Text style={{color: "#d2e5e2"}}>{JSON.stringify(page().files.find(a => a.path === item.name)?.exif)}</Text> : null}
+              </View>)}
+            </View>
+          </Scroll>
+        </Scroll> : <Scroll style={{flex: 1}}>
+          {!page().files.length ? <View style={{gap: 12, paddingVertical: 54, paddingHorizontal: 20}}>
+            <Text style={{fontSize: 23, color: "#ffffff"}}>{page().root ? "No matches" : "Your photo library"}</Text>
+            <Text style={{color: "#c5d6d3"}}>{page().root ? "Choose another folder or clear search filters." : "Enter a library path to index photos or import a card. Originals stay in place."}</Text>
+          </View> : null}
+          <View style={{...row, alignItems: "flex-start", gap: 9}}>
+            {page().files.map(a => <View role="button" onPress={() => select(a.path)} style={{
+              padding: 7, borderRadius: 7, backgroundColor: selected().includes(a.path) ? "#097568" : "#26393b",
+              width: layout() === "Grid" ? edge() + 14 : "100%", flexDirection: layout() === "Grid" ? "column" : "row", gap: 6,
+            }}>
+              {thumbnail()[a.path] ? <Image src={thumbnail()[a.path]} style={{objectFit: "contain", width: edge(), height: edge() * 0.77}} /> :
+                <View style={{backgroundColor: "#1c2d2e", width: edge(), height: edge() * 0.77, alignItems: "center", justifyContent: "center"}}>
+                  <Text style={{color: "#c9dad7"}}>{a.format}</Text>
+                </View>}
+              <View style={{gap: 3, flexShrink: 1}}>
+                <Text style={{fontSize: 14, color: "#ffffff"}}>{a.name}</Text>
+                <View style={row}>
+                  {a.edits.label != null ? <View style={{height: 10, width: 10, backgroundColor: colors[a.edits.label], borderRadius: 5}} /> : null}
+                  <Text style={{color: "#daebe6", fontSize: 12}}>{(a.edits.rating ?? 0) + " ★  " + (a.edits.protect ? "Locked  " : "") + (a.linked ? "RAW + JPEG" : a.format)}</Text>
+                </View>
+                {extra() || layout() === "List" ? <Text style={{fontSize: 12, color: "#c7dcd6"}}>{[a.exif.shot_at, a.exif.camera, a.exif.lens, a.exif.exposure,
+                  a.exif.iso ? "ISO " + a.exif.iso : "", (a.bytes / 1048576).toFixed(1) + " MiB"].filter(Boolean).join("  ·  ")}</Text> : null}
+                {a.problem ? <Text style={{color: "#ffb299"}}>{a.problem}</Text> : null}
+              </View>
+            </View>)}
+          </View>
+        </Scroll>}
+        {page().total > 48 ? <View style={row}>
+          <Button text="Previous page" press={() => filter({offset: Math.max(0, page().offset - 48)})} />
+          <Text style={{color: "#ffffff"}}>{1 + page().offset / 48 + " / " + Math.ceil(page().total / 48)}</Text>
+          <Button text="Next page" press={() => filter({offset: page().offset + 48})} />
+        </View> : null}
+      </View>
+      {!expanded() ? <View style={{width: 296, backgroundColor: "#ffffff"}}>
+        <Scroll style={{flex: 1}}><View style={panel}>
+          <Choices values={["Edit", "Info", "Export", "Tasks"]} value={right()} choose={v => right.set(v)} />
+          {viewer().length ? <Histogram data={viewer()[0].frame.histogram} /> : null}
+          {right() === "Edit" || right() === "Info" ? <View style={{gap: 9}}>
+            <Text style={title}>{active()?.name || "Select a file"}</Text>
+            <Text style={{color: "#835111", fontSize: 13}}>Same-name RAW and JPEG share ratings, labels and adjustments.</Text>
+            {active()?.problem ? <Text style={{color: "#9a3412"}}>{active()?.problem}</Text> : null}
+            <View style={row}>
+              {["undo", "redo", "reset"].map(s => <Button text={s} press={() => apply(s)} />)}
+            </View>
+          </View> : null}
+          {right() === "Edit" ? <View style={{gap: 9}}>
+            <Text style={small}>Rating · 0–5 stars</Text>
+            <View style={row}>{stars.map(n => <Button text={String(n)} active={edits().rating === n} press={() => edit({rating: n})} />)}</View>
+            <Text style={small}>Color label · 0–9</Text>
+            <View style={row}>{labels.map(n => <Button text={String(n)} dot={colors[n]} active={edits().label === n} press={() => edit({label: n})} />)}</View>
+            <View style={row}>
+              <Button text="No label" press={() => edit({label: null})} />
+              <Button text={edits().protect ? "Unprotect" : "Protect"} active={!!edits().protect} press={() => edit({protect: !edits().protect})} />
+            </View>
+            {renderable() ? <View style={{gap: 10}}>
+              <Choices values={["Light", "Detail", "Geometry", "Presets", "Advanced"]} value={section()} choose={s => section.set(s)} />
+              {section() === "Light" || section() === "Detail" ? (section() === "Light" ? tone : details).map(k =>
+                <View style={row}>
+                  <View style={{flex: 1}}><Text style={small}>{k}</Text></View>
+                  <Button text="−" press={() => adjust(k, +(value(k) - step(k)).toFixed(2))} />
+                  <Text style={title}>{String(value(k))}</Text>
+                  <Button text="+" press={() => adjust(k, +(value(k) + step(k)).toFixed(2))} />
+                </View>
+              ) : null}
+              {section() === "Geometry" ? <View style={{gap: 9}}>
+                <Choices values={["Rotate90", "Rotate180", "Rotate270", "FlipHorizontal", "FlipVertical"]} value={edits().orientation}
+                  choose={v => edit({orientation: v === edits().orientation ? null : v})} />
+                {field("crop", "Crop · x,y,width,height,angle")}
+                <Button text="Apply crop" press={() => edit({crop: lookup("crop") || null})} />
+                <Button text="Reset geometry" press={() => edit({crop: null, orientation: null})} />
+              </View> : null}
+              {section() === "Presets" ? <View style={{gap: 9}}>
+                {field("style", "Profile ID in color-profiles")}
+                <Button text="Set profile" press={() => edit({styleId: lookup("style") || null})} />
+                {field("preset", "Adjustment set · .nxa name")}
+                <View style={row}>
+                  <Button text="Save set" press={() => submit("savePreset", {name: lookup("preset")})} />
+                  <Button text="Apply set" press={() => apply("applyPreset", {name: lookup("preset")})} />
+                </View>
+              </View> : null}
+              {section() === "Advanced" ? <View style={{gap: 9}}>
+                {field("patch", "Adjustment fields · JSON")}
+                <Button text="Load current values" press={() => change("patch", JSON.stringify(edits().adjust || {}))} />
+                <Button text="Apply fields" press={() => parse(lookup("patch"), a => edit({adjust: a}))} />
+                <Text style={small}>Use curve, redCurve, greenCurve or blueCurve with pairs of input and output values from 0 to 1.</Text>
+              </View> : null}
+              <View style={row}>
+                <Button text="Copy adjustments" press={() => clipboard.set(edits().adjust || {})} />
+                {clipboard() ? <Button text="Paste" press={() => apply("paste", {patch: clipboard()})} /> : null}
+              </View>
+            </View> : selected().length ? <Text style={small}>The selection contains a format without a development decoder. You can still edit metadata.</Text> : null}
+          </View> : null}
+          {right() === "Info" ? <View style={{gap: 10}}>
+            {["headline", "caption", "author", "rights", "subject", "gps", "captureTime"].map(k =>
+              <View style={{gap: 4}}>
+                <Field label={k === "subject" ? "Keywords · comma-separated" : k}
+                  value={fields()["info." + k] ?? (k === "subject" ? (edits().subject || []).join(", ") : edits()[k] || "")}
+                  change={v => change("info." + k, v)} />
+                <Button text={"Save " + k} press={() => {
+                  const s = fields()["info." + k];
+                  if (s !== undefined) edit({[k]: !s ? null : k === "subject" ? s.split(",").map((v: string) => v.trim()).filter(Boolean) : s});
+                }} />
+              </View>
+            )}
+            <Text style={title}>EXIF</Text>
+            {Object.entries(active()?.exif || {}).map(([k, v]) => <Text style={small}>{k + "   " + String(v)}</Text>)}
+          </View> : null}
+          {right() === "Export" ? <View style={{gap: 11}}>
+            {field("destination", "Output directory · absolute path")}
+            {field("exportName", "Template · {stem}, {date}, {seq}")}
+            <Choices values={["jpeg", "tiff8", "tiff16"]} value={output().format} choose={v => output.set({...output(), format: v})} />
+            {output().format === "jpeg" ? <View style={{gap: 5}}>
+              <Text style={small}>JPEG quality</Text>
+              <Choices values={["1", "2", "3", "4", "5"]} value={String(output().quality)} choose={v => output.set({...output(), quality: Number(v)})} />
+            </View> : <Button text="LZW compression" active={output().lzw} press={() => output.set({...output(), lzw: !output().lzw})} />}
+            <Text style={small}>Resize</Text>
+            <Choices values={["original", "long", "short", "percent"]} value={output().size} choose={v => output.set({...output(), size: v})} />
+            {output().size !== "original" ? field("length", output().size === "percent" ? "Percentage" : "Pixels") : null}
+            {[["enlarge", "Allow enlargement"], ["keep_icc", "Embed ICC"], ["keep_xmp", "Include XMP"], ["keep_exif", "JPEG · keep EXIF and GPS"]].map(([key, label]) =>
+              key !== "keep_exif" || output().format === "jpeg" ? <Button text={label} active={!!output()[key]} press={() => output.set({...output(), [key]: !output()[key]})} /> : null)}
+            <Text style={small}>Existing files are kept. XMP may include GPS coordinates and author details.</Text>
+            <Button text="Estimate size" press={() => exportImages("estimate")} />
+            <Button text="Export selection" active press={() => { exportImages("export"); right.set("Tasks"); }} />
+          </View> : null}
+          {right() === "Tasks" ? <View style={{gap: 10}}>
+            <Button text="Save failure report" press={() => submit("failures")} />
+            {jobs().length === 0 ? <Text style={small}>No export tasks</Text> : null}
+            {jobs().map(j => <View style={{padding: 8, backgroundColor: "#edf4f0", gap: 5}}>
+              <Text style={title}>{j.source}</Text>
+              <Text style={small}>{j.state}</Text>
+              {j.error ? <Text style={{color: "#992b0a"}}>{j.error}</Text> : null}
+              {["failed", "interrupted", "cancelled"].includes(j.state) ? <View style={row}>
+                <Button text="Retry" press={() => submit("retry", {id: j.id})} />
+                <Button text="Skip" press={() => submit("skip", {id: j.id})} />
+              </View> : null}
+            </View>)}
+          </View> : null}
+        </View></Scroll>
+      </View> : null}
+    </View>
+    <View style={{...row, padding: 10, backgroundColor: "#ffffff"}}>
+      <Text style={{...small, flex: 1, color: failure() ? "#a32f12" : ink}}>{failure() || progress() || notice()}</Text>
+      {pending() > 0 ? <Button text="Cancel" press={() => backend.command("cancel")} /> : null}
+    </View>
+  </View>;
+}
+function App() {
+  return <Window id="main" title="Imaging workstation">
+    <SyncPanel bridge={cloud}><Studio /></SyncPanel>
+  </Window>;
+}
 mount(App);

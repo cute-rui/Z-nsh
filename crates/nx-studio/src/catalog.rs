@@ -53,7 +53,7 @@ fn stamp(path: &Path) -> Result<i64> {
         .as_nanos()
         .min(i64::MAX as u128) as i64)
 }
-fn format(path: &Path) -> Option<&'static str> {
+pub(crate) fn format(path: &Path) -> Option<&'static str> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "jpg" | "jpeg" | "mpo" => Some("JPEG"),
         "nef" | "nrw" | "nefx" | "dng" | "arw" | "cr2" | "cr3" | "raf" | "orf" | "rw2" => {
@@ -83,7 +83,7 @@ fn read_doc(path: &Path) -> Result<Value> {
     Ok(doc)
 }
 
-fn metadata(path: &Path) -> Result<Value> {
+pub(crate) fn metadata(path: &Path) -> Result<Value> {
     let mut head = [0; 65536];
     let mut file = fs::File::open(path)?;
     let n = file.read(&mut head)?;

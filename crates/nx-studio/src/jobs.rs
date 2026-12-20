@@ -1,0 +1,364 @@
+//! Durable per-file output jobs and verified imports.
+use crate::{
+    catalog::Catalog,
+    hash,
+    imaging::{self, Output},
+    install, relative,
+};
+use anyhow::{ensure, Context, Result};
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Export {
+    pub source: String,
+    pub destination: PathBuf,
+    pub options: Output,
+    pub document: Value,
+}
+
+fn component(value: &str) -> Result<()> {
+    ensure!(
+        !value.is_empty() && !value.starts_with('.') && !value.contains(['\\', '/', ':', '\0']),
+        "Invalid filename"
+    );
+    Ok(())
+}
+
+fn available(path: &Path) -> Result<PathBuf> {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .context("Invalid name")?;
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .context("Missing file extension")?;
+    let mut dest = path.to_owned();
+    for i in 2..=100_002 {
+        if !dest.try_exists()? && !dest.is_symlink() {
+            return Ok(dest);
+        }
+        dest = path.with_file_name(format!("{stem}_{i}.{ext}"));
+    }
+    anyhow::bail!("Too many existing copies")
+}
+
+fn verified_copy(input: &Path, dest: &Path) -> Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().context("Missing folder")?)?;
+    let mut source = fs::File::open(input)?;
+    std::io::copy(&mut source, &mut tmp)?;
+    tmp.as_file().sync_all()?;
+    ensure!(
+        hash(input)? == hash(tmp.path())?,
+        "Copy verification failed"
+    );
+    tmp.persist_noclobber(dest)?;
+    Ok(())
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Import {
+    pub source: PathBuf,
+    pub backup: Option<PathBuf>,
+    pub folder: String,
+    pub template: String,
+    pub edits: Value,
+}
+impl Import {
+    fn collect(&self) -> Result<Vec<PathBuf>> {
+        ensure!(
+            self.source.is_absolute() && self.source.is_dir(),
+            "Source volume is unavailable"
+        );
+        let mut pending = vec![self.source.canonicalize()?];
+        let mut list = Vec::new();
+        while let Some(dir) = pending.pop() {
+            for entry in fs::read_dir(&dir)? {
+                let entry = entry?;
+                let ty = entry.file_type()?;
+                if ty.is_symlink() || entry.file_name().to_string_lossy().starts_with('.') {
+                    continue;
+                }
+                if ty.is_dir() {
+                    pending.push(entry.path());
+                } else if ty.is_file() && super::catalog::format(&entry.path()).is_some() {
+                    list.push(entry.path());
+                }
+            }
+        }
+        list.sort();
+        Ok(list)
+    }
+    pub fn summary(&self) -> Result<Value> {
+        let list = self.collect()?;
+        let mut bytes = 0;
+        for file in &list {
+            bytes += file.metadata()?.len();
+        }
+        Ok(json!({"files":list.len(),"bytes":bytes}))
+    }
+}
+
+impl Catalog {
+    pub fn import(
+        &mut self,
+        plan: &Import,
+        mut progress: impl FnMut(usize, usize) -> bool,
+    ) -> Result<Value> {
+        let src = plan.source.canonicalize()?;
+        ensure!(
+            !self.root.starts_with(&src) && !src.starts_with(&self.root),
+            "Choose a source outside the library"
+        );
+        let backup = plan.backup.as_ref().map(fs::canonicalize).transpose()?;
+        if let Some(ref backup) = backup {
+            ensure!(
+                backup.is_dir()
+                    && !backup.starts_with(&self.root)
+                    && !backup.starts_with(&src)
+                    && !self.root.starts_with(backup),
+                "Choose an independent backup destination"
+            );
+        }
+        let files = plan.collect()?;
+        let mut entries = vec![];
+        let mut imported = vec![];
+        for (index, input) in files.iter().enumerate() {
+            if !progress(index, files.len()) {
+                break;
+            }
+            let result = (|| -> Result<Option<String>> {
+                let metadata = super::catalog::metadata(input)?;
+                let date = metadata["shot_at"]
+                    .as_str()
+                    .and_then(|s| s.get(..10))
+                    .unwrap_or("undated")
+                    .replace(':', "-");
+                let camera = metadata["camera"]
+                    .as_str()
+                    .unwrap_or("unknown")
+                    .replace(['/', '\\', ':'], "-");
+                let stem = input
+                    .file_stem()
+                    .and_then(|v| v.to_str())
+                    .context("Invalid source filename")?;
+                let filename = nx_contract::render_name(
+                    if plan.template.is_empty() {
+                        "{stem}"
+                    } else {
+                        &plan.template
+                    },
+                    stem,
+                    &date,
+                    index as u64 + 1,
+                )?;
+                component(&filename)?;
+                let folder = nx_contract::render_subdir(&plan.folder, &date, &camera)?;
+                let extension = input
+                    .extension()
+                    .and_then(|f| f.to_str())
+                    .context("Missing extension")?;
+                let leaf = format!("{filename}.{extension}");
+                let name = if folder.is_empty() {
+                    leaf
+                } else {
+                    format!("{folder}/{leaf}")
+                };
+                let dest = relative(&self.root, &name)?;
+                if dest.is_file()
+                    && dest.metadata()?.len() == input.metadata()?.len()
+                    && hash(input)? == hash(&dest)?
+                {
+                    return Ok(None);
+                }
+                let dest = available(&dest)?;
+                let side = nx_library::shared_sidecar(input)?;
+                let relative_path = dest
+                    .strip_prefix(&self.root)?
+                    .to_str()
+                    .context("Invalid destination")?
+                    .replace(std::path::MAIN_SEPARATOR, "/");
+                let mut targets = vec![];
+                if let Some(b) = &backup {
+                    targets.push(relative(b, &relative_path)?)
+                }
+                targets.push(dest);
+                for dest in &targets {
+                    fs::create_dir_all(dest.parent().unwrap())?;
+                    if dest.exists() {
+                        ensure!(
+                            hash(input)? == hash(dest)?,
+                            "Backup already contains a different file"
+                        )
+                    } else {
+                        verified_copy(input, dest)?;
+                    }
+                    if side.is_file() {
+                        let out = dest.with_extension("nxs");
+                        if !out.try_exists()? {
+                            verified_copy(&side, &out)?;
+                        } else {
+                            ensure!(hash(&side)? == hash(&out)?, "Sidecar conflict")
+                        }
+                    }
+                }
+                Ok(Some(relative_path))
+            })();
+            entries.push(match result {
+                Ok(Some(path)) => {
+                    imported.push(path.clone());
+                    json!({"path":path,"state":"imported"})
+                }
+                Ok(None) => json!({"index":index,"state":"duplicate"}),
+                Err(e) => json!({"index":index,"state":"failed","error":e.to_string()}),
+            });
+        }
+        let report = json!({"files":entries,"imported":imported.len(),"total":files.len()});
+        install(
+            &self.root.join(".znsh/import-report.json"),
+            &serde_json::to_vec_pretty(&report)?,
+        )?;
+        self.scan(|_| true)?;
+        if !imported.is_empty() && plan.edits.is_object() {
+            self.edit(&imported, &plan.edits, "edit")?;
+        }
+        Ok(report)
+    }
+
+    fn output_job(
+        &self,
+        source: &str,
+        folder: &Path,
+        pattern: &str,
+        seq: u64,
+        options: &Output,
+    ) -> Result<Export> {
+        ensure!(folder.is_absolute(), "Choose an absolute output directory");
+        let (_, document) = self.asset(source)?;
+        let shot: String = self.db.query_row(
+            "SELECT coalesce(shot_at,'undated') FROM file WHERE path=?",
+            [source],
+            |r| r.get(0),
+        )?;
+        let date = shot.get(..10).unwrap_or(&shot).replace(':', "-");
+        let stem = Path::new(source)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .context("Invalid source filename")?;
+        let name = nx_contract::render_name(
+            if pattern.is_empty() {
+                "{stem}"
+            } else {
+                pattern
+            },
+            stem,
+            &date,
+            seq,
+        )?;
+        component(&name)?;
+        let destination = folder.join(format!("{name}.{}", options.extension()?));
+        Ok(Export {
+            source: source.into(),
+            destination,
+            options: options.clone(),
+            document,
+        })
+    }
+
+    pub fn enqueue(
+        &self,
+        paths: &[String],
+        folder: &Path,
+        pattern: &str,
+        options: &Output,
+    ) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        for (i, path) in paths.iter().enumerate() {
+            let job = self.output_job(path, folder, pattern, i as u64 + 1, options)?;
+            tx.execute(
+                "INSERT INTO task(kind,state,progress,request) VALUES('export','queued',0,?)",
+                [serde_json::to_string(&job)?],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn jobs(&self) -> Result<Value> {
+        let mut statement=self.db.prepare("SELECT id,kind,state,progress,error_code,json_extract(request,'$.source') FROM task ORDER BY id DESC LIMIT 100")?;
+        let rows=statement.query_map([],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,
+            "progress":r.get::<_,i64>(3)?,"error":r.get::<_,Option<String>>(4)?,"source":r.get::<_,String>(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!(rows))
+    }
+    pub fn change_job(&self, id: i64, retry: bool) -> Result<()> {
+        ensure!(self.db.execute("UPDATE task SET state=?,error_code=NULL WHERE id=? AND state IN ('failed','interrupted','cancelled')",
+            params![if retry{"queued"}else{"skipped"},id])?==1,"Task cannot be changed");
+        Ok(())
+    }
+    pub fn run_queue(&self, mut progress: impl FnMut(usize, usize) -> bool) -> Result<usize> {
+        let pending = self
+            .db
+            .prepare("SELECT id,request FROM task WHERE state='queued' ORDER BY id")?
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut done = 0;
+        for (i, (id, text)) in pending.iter().enumerate() {
+            if !progress(i, pending.len()) {
+                self.db
+                    .execute("UPDATE task SET state='cancelled' WHERE state='queued'", [])?;
+                break;
+            }
+            self.db.execute(
+                "UPDATE task SET state='running',progress=1 WHERE id=?",
+                [id],
+            )?;
+            let result = (|| -> Result<()> {
+                let job: Export = serde_json::from_str(text)?;
+                let source = relative(&self.root, &job.source)?;
+                let dest = available(&job.destination)?;
+                let frame = imaging::render(&self.root, &source, &job.document, &job.options)?;
+                let data = frame.encode(&job.options)?;
+                if !progress(i, pending.len()) {
+                    anyhow::bail!("Cancelled")
+                }
+                fs::create_dir_all(dest.parent().unwrap())?;
+                let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().unwrap())?;
+                tmp.write_all(&data)?;
+                tmp.as_file().sync_all()?;
+                tmp.persist_noclobber(dest)?;
+                Ok(())
+            })();
+            match result {
+                Err(e) => {
+                    self.db.execute(
+                        "UPDATE task SET state=?,error_code=? WHERE id=?",
+                        params![
+                            if e.to_string() == "Cancelled" {
+                                "cancelled"
+                            } else {
+                                "failed"
+                            },
+                            e.to_string(),
+                            id
+                        ],
+                    )?;
+                }
+                Ok(()) => {
+                    done += 1;
+                    self.db.execute(
+                        "UPDATE task SET state='completed',progress=100 WHERE id=?",
+                        [id],
+                    )?;
+                }
+            }
+        }
+        Ok(done)
+    }
+}

@@ -1,0 +1,268 @@
+use crate::{
+    bounded,
+    catalog::{Catalog, Filter},
+    imaging::{self, Output},
+    install,
+    jobs::Import,
+    relative,
+};
+use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc, Arc,
+    },
+};
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Request {
+    action: String,
+    root: PathBuf,
+    filter: Filter,
+    paths: Vec<String>,
+    name: String,
+    patch: Value,
+    output: Output,
+    target: PathBuf,
+    import: Import,
+    id: i64,
+    before: bool,
+    original: bool,
+}
+struct Worker {
+    session: Option<Catalog>,
+    events: mpsc::SyncSender<String>,
+    cancel: Arc<AtomicBool>,
+    epoch: Arc<AtomicU64>,
+}
+impl Worker {
+    fn send(&self, event: Value) {
+        let _ = self.events.send(event.to_string());
+    }
+    fn progress(&self, message: &str, done: usize, total: usize) -> bool {
+        if self.cancel.load(Ordering::Acquire) {
+            return false;
+        }
+        let _ = self
+            .events
+            .try_send(json!({"progress":message,"done":done,"total":total}).to_string());
+        true
+    }
+    fn execute(&mut self, request: Request, epoch: u64) -> Result<()> {
+        let current = || self.epoch.load(Ordering::Relaxed) == epoch;
+        if request.action == "open" {
+            ensure!(
+                request.root.is_absolute(),
+                "Enter the absolute path to your library"
+            );
+            let catalog = Catalog::open(&request.root)?;
+            let initial = catalog.page(&request.filter)?;
+            if initial["total"] != 0 {
+                self.send(json!({"page":initial,"jobs":catalog.jobs()?}));
+            }
+            self.session = Some(catalog);
+        }
+        let cancel = self.cancel.clone();
+        let events = self.events.clone();
+        let check = |message: &str, done: usize, total: usize| {
+            if cancel.load(Ordering::Acquire) {
+                return false;
+            }
+            let _ =
+                events.try_send(json!({"progress":message,"done":done,"total":total}).to_string());
+            true
+        };
+        let session = self.session.as_mut().context("Open a library first")?;
+        let paths = &request.paths;
+        let filter = &request.filter;
+        let name = &request.name;
+        let selected = || paths.first().context("Select an asset");
+        let mut message = String::new();
+        match request.action.as_str() {
+            "open" | "scan" => {
+                let count = session.scan(|n| check("Indexing", n, 0))?;
+                message = format!("Indexed {count} files");
+            }
+            "list" => (),
+            "favorite" => session.favorite(name)?,
+            "clear" => session.clear(name)?,
+            "limit" => session.cache_limit(request.id.try_into()?)?,
+            "album" | "smart" => session.album(
+                name,
+                paths,
+                (request.action == "smart").then(|| filter.clone()),
+            )?,
+            "edit" | "reset" | "paste" | "undo" | "redo" => {
+                let n = session.edit(paths, &request.patch, &request.action)?;
+                message = format!("Saved {n} sidecars");
+            }
+            "savePreset" | "applyPreset" => {
+                ensure!(
+                    !name.is_empty() && !name.contains('/'),
+                    "Choose a preset name"
+                );
+                let path = relative(&session.root, &format!("presets/{name}.nxa"))?;
+                if request.action == "savePreset" {
+                    let (_, doc) = session.asset(selected()?)?;
+                    let mut value = json!({"schema":1,"name":name,"adjust":doc.get("adjust").cloned().unwrap_or(json!({}))});
+                    if let Some(id) = doc.get("styleId") {
+                        value["styleId"] = id.clone();
+                    }
+                    let preset = nx_contract::Nxa::from_json(&value.to_string())?;
+                    fs::create_dir_all(path.parent().unwrap())?;
+                    install(&path, preset.to_json()?.as_bytes())?;
+                } else {
+                    let value = String::from_utf8(bounded(&path, 8 << 20)?)?;
+                    let preset = nx_contract::Nxa::from_json(&value)?;
+                    let mut patch = serde_json::from_str::<Value>(&preset.to_json()?)?;
+                    let obj = patch.as_object_mut().unwrap();
+                    obj.retain(|k, _| k == "styleId" || k == "adjust");
+                    session.edit(paths, &patch, "edit")?;
+                }
+            }
+            "estimate" => {
+                let mut sum = 0;
+                for (i, path) in paths.iter().enumerate() {
+                    ensure!(check("Estimating", i, paths.len()), "Cancelled");
+                    let (_, doc) = session.asset(path)?;
+                    let rendered = imaging::render(
+                        &session.root,
+                        &relative(&session.root, path)?,
+                        &doc,
+                        &request.output,
+                    )?;
+                    sum += rendered.encode(&request.output)?.len();
+                }
+                message = format!("Estimated output: {sum} bytes");
+            }
+            "retry" | "skip" | "export" => {
+                if request.action == "export" {
+                    ensure!(!paths.is_empty(), "Select files to export");
+                    session.enqueue(paths, &request.target, name, &request.output)?;
+                } else {
+                    session.change_job(request.id, request.action == "retry")?;
+                }
+                let done = session.run_queue(|i, n| check("Exporting", i, n))?;
+                message = format!("{done} exports completed");
+            }
+            "failures" => {
+                let path = session.root.join(".znsh/failures.json");
+                let jobs = session.jobs()?;
+                let failures: Vec<_> = jobs
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|j| j["state"] == "failed")
+                    .collect();
+                install(&path, &serde_json::to_vec_pretty(&failures)?)?;
+                message = "Saved .znsh/failures.json".into();
+            }
+            "inspectSource" => {
+                let stats = request.import.summary()?;
+                message = format!("{} files · {} bytes", stats["files"], stats["bytes"]);
+            }
+            "import" => {
+                let report = session.import(&request.import, |i, n| check("Importing", i, n))?;
+                message = format!(
+                    "Imported {} of {} · .znsh/import-report.json",
+                    report["imported"], report["total"]
+                );
+            }
+            "view" => {
+                ensure!(
+                    !paths.is_empty() && paths.len() <= 4,
+                    "Select one to four files"
+                );
+                let mut images = vec![];
+                for name in paths {
+                    let edge = if request.original { 0 } else { 2048 };
+                    let image = session.preview(name, edge, request.before)?;
+                    images.push(json!({"name":name,"frame":image}));
+                }
+                self.send(json!({"viewer":images}));
+                return Ok(());
+            }
+            _ => anyhow::bail!("Unknown command"),
+        }
+        let session = self.session.as_ref().unwrap();
+        let page = session.page(filter)?;
+        let paths: Vec<_> = page["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["path"].as_str())
+            .map(str::to_owned)
+            .collect();
+        self.send(json!({"page":page,"jobs":session.jobs()?,"message":message}));
+        for (i, path) in paths.iter().enumerate() {
+            if !current() || !self.progress("Thumbnails", i, paths.len()) {
+                break;
+            }
+            let thumb = session.preview(path, 256, false).ok();
+            self.send(
+                json!({"path":path,"thumbnail":thumb.as_ref().and_then(|v|v["src"].as_str())}),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Bounded queues provide backpressure when a large catalog is open in a hidden tab.
+pub struct Studio {
+    requests: mpsc::SyncSender<(Request, u64)>,
+    events: mpsc::Receiver<String>,
+    cancel: Arc<AtomicBool>,
+    epoch: Arc<AtomicU64>,
+}
+impl Studio {
+    pub fn start() -> Self {
+        let (requests, rx) = mpsc::sync_channel(32);
+        let (tx, events) = mpsc::sync_channel(16);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let epoch = Arc::new(AtomicU64::new(0));
+        let mut worker = Worker {
+            session: None,
+            events: tx,
+            cancel: cancel.clone(),
+            epoch: epoch.clone(),
+        };
+        std::thread::spawn(move || {
+            while let Ok((request, epoch)) = rx.recv() {
+                worker.cancel.store(false, Ordering::Release);
+                if let Err(error) = worker.execute(request, epoch) {
+                    worker.send(json!({"error":error.to_string()}));
+                }
+                worker.send(json!({"idle":true}));
+            }
+        });
+        Self {
+            requests,
+            events,
+            cancel,
+            epoch,
+        }
+    }
+    pub fn command(&self, text: &str) -> String {
+        match text {
+            "poll" => return self.events.try_recv().unwrap_or_default(),
+            "cancel" => {
+                self.cancel.store(true, Ordering::Release);
+                return String::new();
+            }
+            _ => (),
+        }
+        let Ok(request) = serde_json::from_str::<Request>(text) else {
+            return "Invalid command or numeric value".into();
+        };
+        let epoch = self.epoch.fetch_add(1, Ordering::Relaxed) + 1;
+        if self.requests.try_send((request, epoch)).is_err() {
+            return "Task queue is busy".into();
+        }
+        String::new()
+    }
+}
