@@ -10,5 +10,5 @@ unset GNOME_KEYRING_CONTROL DBUS_SESSION_BUS_ADDRESS
 export NX_KEYRING_FIXTURE=isolated
 dbus-run-session -- bash -eu -c '
   printf "%s" "ci-ephemeral-session" | gnome-keyring-daemon --unlock --components=secrets
-  timeout 120 cargo test --locked -p nx-sync credential_service_round_trip -- --ignored
+  timeout 120 python3 .github/scripts/oauth-fixture.py
 '

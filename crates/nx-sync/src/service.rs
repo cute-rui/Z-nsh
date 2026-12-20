@@ -376,7 +376,7 @@ impl SyncService {
         if request.action.starts_with("release.") {
             return self.releases.call(input);
         }
-        if request.action.starts_with("delivery.") {
+        if request.action.starts_with("delivery.") || request.action.starts_with("account.") {
             return self.delivery.call(input);
         }
         match request.action.as_str() {

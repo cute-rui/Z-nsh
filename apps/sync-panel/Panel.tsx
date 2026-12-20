@@ -5,7 +5,7 @@ import { language, t } from "./Messages";
 export { language, t };
 export const libraryRevision = signal(0);
 import process from "process";
-import { AudioPlayer, effect, cleanup, Image, network, Picker, Scroll, signal, Storage, Text, View, type JSX } from "nsh";
+import { AudioPlayer, effect, cleanup, Image, network, openUrl, Picker, Scroll, signal, Storage, Text, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
 
 type Bridge = { command(request: string): string };
@@ -460,7 +460,7 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
 
 type Upload = { id:string, path:string, host:string, bytes:number, sent:number, state:string, error:string, retries:number };
 type Outbox = { probe?:{error?:string,pin?:string,url?:string,busy?:boolean,trusted?:boolean}, root?:string, jobs?:Upload[], active?:string[], workers?:number, limit?:number, error?:string, state?:string, host?:string, accepted?:boolean };
-export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
+export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobile?:boolean}) {
   const status=signal<Outbox>({});
   const expanded=signal(false);
   const message=signal("");
@@ -481,6 +481,25 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
   const header=signal("");
   const value=signal("");
   const mime=signal("");
+  type Login={state:string,id?:string,origin?:string,code?:string,url?:string,issuer?:string,error?:string};
+  const login=signal<Login>({state:"Idle"});
+  const useLogin=signal(false);
+  const issuer=signal("");
+  const client=signal("");
+  const permissions=signal("");
+  const deviceCode=signal(false);
+  function account(action:string){
+    const reply=props.bridge.command(JSON.stringify({action:"account."+action,...(action==="login"?
+      {issuer:issuer().trim(),client:client().trim(),scope:permissions().trim(),device:deviceCode(),origin:url().trim()}: {})}));
+    login.set(JSON.parse(reply));
+  }
+  const pendingAuth=()=>["Starting","Updating","Browser","Device"].includes(login().state);
+  async function openLogin(){
+    const dest=login().url;
+    if(!dest||!dest.startsWith("https://"))return;
+    try{if(!(await openUrl(dest)).opened)message.set("Auth");}
+    catch{message.set("Auth");}
+  }
   const workers=signal("1");
   const rate=signal("0");
   const host=signal("");
@@ -493,10 +512,13 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
     return result;
   }
   function clear(){
+    if(useLogin()&&pendingAuth())account("cancel");
+    useLogin.set(false);
     user.set("");folder.set("");camera.set("");date.set("");replace.set(false);pin.set("");proxy.set("");certificates.set("");
     auth.set(""); url.set(""); header.set(""); value.set(""); mime.set(""); host.set(""); reviewed.set([]);
   }
   function poll(){
+    if(useLogin()&&pendingAuth())account("status");
     if (root!==props.root) {
       clear(); status.set({}); root=props.root;
       send("open");
@@ -516,7 +538,8 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
       message.set("Choose one original for PUT or up to 32 for other targets."); return;
     }
     if (verify()){message.set("HostKey");return;}
-    const data=send(review?"review":"add",{paths,target:{mode:mode(),url:url(),proxy:proxy().trim(),certificates:certificates().trim(),auth:auth(),header:header(),value:value(),mime:mime(),pin:pin(),user:user(),camera:camera(),date:date(),folder:folder(),replace:replace()}});
+    if(useLogin()&&!login().id){message.set("Auth");return;}
+    const data=send(review?"review":"add",{paths,target:{mode:mode(),url:url(),account:useLogin()?login().id:"",proxy:proxy().trim(),certificates:certificates().trim(),auth:auth(),header:header(),value:value(),mime:mime(),pin:pin(),user:user(),camera:camera(),date:date(),folder:folder(),replace:replace()}});
     if (review && data.host) {host.set(data.host);reviewed.set(paths);}
     if (!review && data.accepted) {clear();expanded.set(false);}
   }
@@ -533,6 +556,7 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
         <Text style={heading()}>{host()}</Text>
         {files()?<Text style={note()}>{folder()+"  ·  "+t(replace()?"Replace matching names":"Use unique names")}</Text>:null}
         {mode()==="Sftp"?<Text style={note()}>{pin()}</Text>:null}
+        {useLogin()?<Text style={note()}>{"OAuth · "+login().issuer+" → "+login().origin}</Text>:null}
         {proxy()?<Text style={note()}>{proxy()}</Text>:null}
         {certificates()?<Text style={note()}>{certificates()}</Text>:null}
         {reviewed().map(path=><Text style={note()}>{path}</Text>)}
@@ -567,7 +591,37 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
           </View>:null}
         </View>:<View style={{gap:7}}>
         <Field label={mode()==="Tus"?"HTTPS collection URL":"HTTPS upload URL"} value={url()} set={url.set} secret/>
-        <Field label="Authorization · optional" value={auth()} set={auth.set} secret/>
+        <Action text="Use OAuth account" active={useLogin()} press={()=>{
+          if(useLogin()&&pendingAuth())account("cancel");
+          useLogin.set(!useLogin());auth.set("");
+          if(useLogin())account("load");
+        }}/>
+        {useLogin()?<View style={{gap:6}}>
+          {login().id?<View style={{gap:6}}>
+            <Text style={note()}>{login().issuer+" → "+login().origin}</Text>
+            <Action text="Sign out" press={()=>account("logout")}/>
+          </View>:pendingAuth()?<View style={{gap:5}}>
+            {login().url?<View style={{gap:6}}>
+              <Text style={note()}>{t("Only approve this request for your chosen upload destination.")}</Text>
+              <Text style={note()}>{issuer()+" → "+login().origin}</Text>
+              <Text style={note()}>{login().url!.split("?")[0]}</Text>
+              {login().code?<Text selectable style={heading()}>{login().code}</Text>:null}
+              <Action text="Open sign-in page" press={openLogin}/>
+            </View>:<Text style={note()}>{t("Connecting…")}</Text>}
+            <Action text="Cancel" press={()=>account("cancel")}/>
+          </View>:<View style={{gap:5}}>
+            <Text style={note()}>{t("Use a public client from the upload provider. Never enter a client secret.")}</Text>
+            <Field label="OAuth issuer URL" value={issuer()} set={issuer.set}/>
+            <Field label="Client ID" value={client()} set={client.set}/>
+            <Field label="Scopes" value={permissions()} set={permissions.set}/>
+            {!props.mobile?<View style={row}>
+              <Action text="Browser · PKCE" active={!deviceCode()} press={()=>deviceCode.set(false)}/>
+              <Action text="Device code" active={deviceCode()} press={()=>deviceCode.set(true)}/>
+            </View>:null}
+            <Action text="Sign in" press={()=>account("login")}/>
+            {login().error?<Text style={{color:palette().danger}}>{t(messages[login().error!]||login().error!)}</Text>:null}
+          </View>}
+        </View>:<Field label="Authorization · optional" value={auth()} set={auth.set} secret/>}
         <Field label="Header name · X-… or API-Key" value={header()} set={header.set}/>
         <Field label="Header value" value={value()} set={value.set} secret/>
         {mode()!=="Tus"?<Field label="Content-Type · optional" value={mime()} set={mime.set}/>:null}

@@ -67,7 +67,8 @@ fn endpoint(mode: Mode, url: &str) -> Result<Endpoint> {
 pub(super) fn validate(t: &Target) -> Result<String> {
     let ep = endpoint(t.mode, &t.url)?;
     super::route::fingerprints(&t.certificates)?;
-    if !t.proxy.is_empty()
+    if !t.account.is_empty()
+        || !t.proxy.is_empty()
         || (t.mode == Mode::Sftp && !t.certificates.is_empty())
         || t.auth.is_empty()
         || t.user.is_empty()

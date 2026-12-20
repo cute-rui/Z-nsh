@@ -8,7 +8,7 @@ use url::Url;
 
 const CHUNK: u64 = 4 << 20;
 
-fn parse(raw: &str) -> Result<Url> {
+pub(super) fn parse(raw: &str) -> Result<Url> {
     let url = Url::parse(raw).map_err(|_| Error::InvalidConfig)?;
     if !(url.scheme() == "https"
         || (cfg!(test) && url.scheme() == "http" && url.host_str() == Some("127.0.0.1")))
@@ -26,6 +26,13 @@ fn parse(raw: &str) -> Result<Url> {
 pub(super) fn validate(target: &Target) -> Result<String> {
     super::route::proxy(&target.proxy)?;
     super::route::fingerprints(&target.certificates)?;
+    if !target.account.is_empty()
+        && (!crate::opaque(&target.account)
+            || !target.auth.is_empty()
+            || target.header.eq_ignore_ascii_case("authorization"))
+    {
+        return Err(Error::InvalidConfig);
+    }
     let origin = parse(&target.url)?.origin();
     if !target.resource.is_empty() && parse(&target.resource)?.origin() != origin {
         return Err(Error::InvalidConfig);
@@ -84,7 +91,9 @@ fn offset(response: &ureq::Response, code: u16) -> Result<u64> {
 }
 fn request(agent: &ureq::Agent, target: &Target, method: &str, url: &str) -> ureq::Request {
     let mut req = agent.request(method, url);
-    if !target.auth.is_empty() {
+    if !target.bearer.is_empty() {
+        req = req.set("Authorization", &target.bearer)
+    } else if !target.auth.is_empty() {
         req = req.set("Authorization", &target.auth)
     }
     if !target.header.is_empty() {

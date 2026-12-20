@@ -708,7 +708,7 @@ function Companion() {
           </View>
         </View> : null}
         {tab() === "Tasks" ? <View style={card()}>
-          <UploadPanel bridge={cloud} root={currentRoot()} paths={paths()} />
+          <UploadPanel mobile bridge={cloud} root={currentRoot()} paths={paths()} />
             {batch().root===currentRoot() ? <View style={row}>
               <Text style={note()}>{batch().summary}</Text>
               {batch().active?<Button text="Cancel exports" press={()=>local("cancelExports")}/>:null}

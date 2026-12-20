@@ -1,5 +1,6 @@
 //! A device-local delivery queue, independent of private library sync. The
 //! worker owns persistence. Transfer threads never hold the UI status lock.
+mod account;
 mod files;
 mod http;
 mod route;
@@ -47,6 +48,10 @@ struct Target {
     certificates: String,
     #[serde(default)]
     auth: String,
+    #[serde(default)]
+    account: String,
+    #[serde(skip)]
+    bearer: String,
     #[serde(default)]
     header: String,
     #[serde(default)]
@@ -164,9 +169,15 @@ trait Vault: Send + Sync {
     fn store(&self, key: &str, target: &Target) -> Result<()>;
     fn load(&self, key: &str) -> Result<Target>;
     fn erase(&self, key: &str) -> Result<()>;
+    fn bearer(&self, _id: &str, _origin: &str) -> Result<String> {
+        Err(Error::Auth)
+    }
 }
 struct System(&'static str);
 impl Vault for System {
+    fn bearer(&self, id: &str, origin: &str) -> Result<String> {
+        account::bearer(self.0, id, origin)
+    }
     fn store(&self, key: &str, target: &Target) -> Result<()> {
         let json = Zeroizing::new(serde_json::to_string(target)?);
         crate::service::keyring(&format!("{}-{key}", self.0))?
@@ -249,6 +260,9 @@ impl Progress {
         }
         data.rewind()?;
         self.check()?;
+        if !target.account.is_empty() {
+            target.bearer = self.vault.bearer(&target.account, &self.job.host)?;
+        }
         let plugin: &dyn UploadTarget = match target.mode {
             Mode::Put | Mode::Form | Mode::Tus => &http::Http,
             Mode::Sftp | Mode::Ftps => &files::Files,
@@ -609,6 +623,7 @@ impl Queue {
 }
 
 pub(super) struct Delivery {
+    accounts: account::Sessions,
     app: &'static str,
     probe: Arc<Mutex<Value>>,
     status: Arc<Mutex<Value>>,
@@ -696,6 +711,7 @@ impl Delivery {
         });
         Self {
             app,
+            accounts: account::Sessions::new(app),
             probe: Arc::new(Mutex::new(json!({}))),
             status,
             tx,
@@ -706,6 +722,9 @@ impl Delivery {
             return Err(Error::TooLarge);
         }
         let cmd: Command = serde_json::from_str(input)?;
+        if cmd.action.starts_with("account.") {
+            return self.accounts.call(input);
+        }
         if cmd.action == "delivery.probe" {
             let probe = self.probe.clone();
             let app = self.app;
