@@ -4,6 +4,9 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Downloaded":["已下载", "ダウンロード済み"],
+  "Files removed from the cloud while this device was offline are in Local trash.":["本机离线期间已从云端清理的文件已移到本机回收站。", "オフライン中にクラウドから削除されたファイルを端末のごみ箱に移動しました。"],
+  "Previously removed from cloud storage. Restoring may sync this file again.":["此文件已从云端清理。恢复后可能会再次同步。", "このファイルはクラウドから削除されました。復元すると再び同期される場合があります。"],
   "Indexed {n} files":["已索引 {n} 个文件", "ファイル {n} 件を登録しました"],
   "Organized {n} files":["已整理 {n} 个文件", "ファイル {n} 件を整理しました"],
   "Adjusted {n} photos":["已调整 {n} 张照片", "写真 {n} 枚を調整しました"],

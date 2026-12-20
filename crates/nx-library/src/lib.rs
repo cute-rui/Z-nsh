@@ -10,6 +10,7 @@ use nx_contract::{Adjust, CaptureTime, Crop, Gps, Label, Rating};
 use nx_core::{read_sidecar, write_sidecar, SidecarError};
 use serde_json::Value;
 
+pub mod recovery;
 mod sha1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

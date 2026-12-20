@@ -19,7 +19,7 @@ import { Input } from "nsh/base";
 type Bridge = { command(request: string): string };
 type Report = {
   items: string[], conflicts: string[], trash: string[], online: string[],
-  uploaded: number, downloaded: number, applied?:number, deferred: Record<string, string>,
+  uploaded: number, downloaded: number, applied?:number, local_recoveries?:number, deferred: Record<string, string>,
 };
 type Status = {
   state: string, report?: Report, revision?:string, root?: string, media?: string,
@@ -431,7 +431,10 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
               <Text style={note()}>{t("Encrypted edits, ratings, albums, presets and settings · original files are off by default.")}</Text>
               {previous().root ? <Text style={note()}>{previous().root} · {previous().media}</Text> : null}
               {previous().report ? (
-                <Text style={note()}>{String(previous().report?.items.length)} items · {String(previous().report?.uploaded)} uploaded · {String(previous().report?.downloaded)} downloaded</Text>
+                <View style={{gap:6}}>
+                  <Text style={note()}>{t("Files")+" · "+String(previous().report?.items.length)+"   "+t("Uploaded")+" · "+String(previous().report?.uploaded)+"   "+t("Downloaded")+" · "+String(previous().report?.downloaded)}</Text>
+                  {previous().report?.local_recoveries?<Text style={{...note(),color:palette().warning}}>{t("Files removed from the cloud while this device was offline are in Local trash.")+" · "+String(previous().report?.local_recoveries)}</Text>:null}
+                </View>
               ) : null}
               <View style={row}>
                 <Action text="Sync now" active press={() => send("sync")} />
@@ -937,7 +940,7 @@ export function Updates(props:{bridge:Bridge,model?:string,firmware?:string}) {
 export function LocalTrash(props:{
   plan:{token:string,digest:string,changes:[string,string][],albums:number}|null,
   root:string, revision?:number, paths:string[], protected:boolean,
-  items:{path:string,id:string,bytes:number,removed:number}[],
+  items:{path:string,id:string,bytes:number,removed:number,cloudCleanup?:boolean}[],
   send:(action:string,options:Record<string,any>)=>void
 }) {
   const open=signal(false);
@@ -1011,6 +1014,7 @@ export function LocalTrash(props:{
       {props.items.slice(page(),page()+12).map(item=><View style={{gap:4}}>
         <Text style={note()}>{item.path+" · "+byteSize(item.bytes)}</Text>
         <Text style={note()}>{dateTime(item.removed)}</Text>
+        {item.cloudCleanup?<Text style={{...note(),color:palette().warning}}>{t("Previously removed from cloud storage. Restoring may sync this file again.")}</Text>:null}
         <Action text="Restore" press={()=>{props.send("restoreLocal",{root:props.root,name:item.id});page.set(0);}}/>
       </View>)}
       <View style={row}>

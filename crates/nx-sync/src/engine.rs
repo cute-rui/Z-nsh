@@ -49,6 +49,7 @@ pub(crate) fn opaque(key: &str) -> bool {
 use crate::git::Files;
 use crate::{atomic, id, now, read_limited, ConfigStore, MediaStore, Recovery};
 use fs2::FileExt;
+use nx_library::recovery::{sync_document, Receipt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -142,6 +143,10 @@ struct State {
     folders: BTreeMap<String, Policy>,
     uploads: BTreeMap<String, Asset>,
     cleanup: BTreeSet<String>,
+    // The remote original was purged while this device excluded the folder.
+    // Remember its last hash without reading or moving an excluded local file.
+    #[serde(default)]
+    excluded_purges: BTreeMap<String, String>,
     #[serde(default)]
     shares: BTreeMap<String, shares::Share>,
     #[serde(default)]
@@ -158,6 +163,7 @@ pub struct Report {
     pub trash: Vec<String>,
     pub online: Vec<String>,
     pub downloaded: usize,
+    pub local_recoveries: usize,
     /// Documents, replacements and trash operations applied on this device.
     pub applied: usize,
     pub uploaded: usize,
@@ -175,14 +181,7 @@ enum Kind {
 fn kind(path: &str) -> Option<Kind> {
     let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
     match ext.as_str() {
-        "nxs" | "nxa" => Some(Kind::Document),
-        "json"
-            if ["albums/", "presets/", "settings/"]
-                .iter()
-                .any(|dir| path.starts_with(dir)) =>
-        {
-            Some(Kind::Document)
-        }
+        _ if sync_document(path) => Some(Kind::Document),
         "jpg" | "jpeg" | "mpo" | "bmp" | "png" | "tif" | "tiff" | "heic" | "heif" | "avif"
         | "webp" | "nef" | "nrw" | "nefx" | "dng" | "arw" | "cr2" | "cr3" | "raf" | "orf"
         | "rw2" | "mov" | "mp4" | "m4v" | "avi" | "mkv" => Some(Kind::Media),
@@ -416,12 +415,12 @@ impl LibrarySync {
             .unwrap_or_default()
     }
     pub fn trash(&mut self, path: &str) -> Result<()> {
-        self.mark(path, true)
+        self.mark(path, Some(now()))
     }
     pub fn restore(&mut self, path: &str) -> Result<()> {
-        self.mark(path, false)
+        self.mark(path, None)
     }
-    fn mark(&mut self, path: &str, delete: bool) -> Result<()> {
+    pub(super) fn mark(&mut self, path: &str, deleted: Option<u64>) -> Result<()> {
         let mut item = self
             .state
             .pending
@@ -432,20 +431,22 @@ impl LibrarySync {
         if item.purged() {
             return Err(Error::NotFound);
         }
-        if delete && item.deleted.is_none() {
-            item.deleted = Some(now());
+        if deleted.is_none() || item.deleted.is_none() {
+            item.deleted = deleted;
         }
-        if !delete {
-            item.deleted = None;
+        if self.state.base.get(path) == Some(&item) {
+            self.state.pending.remove(path);
+        } else {
+            self.state.pending.insert(path.to_owned(), item);
         }
-        self.state.pending.insert(path.to_owned(), item);
         self.save()
     }
     pub fn purge(&mut self, path: &str) -> Result<()> {
         let mut item = self.state.base.get(path).cloned().ok_or(Error::NotFound)?;
-        if !item
-            .deleted
-            .is_some_and(|t| now().saturating_sub(t) >= MONTH)
+        if item.purged()
+            || !item
+                .deleted
+                .is_some_and(|t| now().saturating_sub(t) >= MONTH)
             || self.state.pending.contains_key(path)
         {
             return Err(Error::Conflict);
@@ -454,6 +455,16 @@ impl LibrarySync {
         item.media = None;
         self.state.pending.insert(path.to_owned(), item);
         self.save()
+    }
+
+    /// Check an entire candidate checkout before replacing the device's
+    /// working keyring entry. The recovery key alone is not a library ID.
+    pub(super) fn check_setup(&self, files: Option<&Files>, create: bool) -> Result<()> {
+        match files {
+            None if create && self.state.vault.is_none() => Ok(()),
+            Some(data) if !create => self.unpack(data, &mut Report::default()).map(|_| ()),
+            _ => Err(Error::VaultMismatch),
+        }
     }
 
     fn unpack(&self, files: &Files, report: &mut Report) -> Result<(String, Records)> {
@@ -543,6 +554,9 @@ impl LibrarySync {
                     sha
                 }
             };
+            if self.state.excluded_purges.get(path) == Some(&sha) {
+                continue;
+            }
             if !self
                 .state
                 .base
@@ -602,6 +616,9 @@ impl LibrarySync {
                         if media_stamp(&p)? != (*len, *stamp) {
                             return Err(Error::Conflict);
                         }
+                        if self.state.excluded_purges.get(&path) == Some(sha) {
+                            continue;
+                        }
                         if item.media.as_ref().is_none_or(|a| &a.sha != sha) {
                             let asset = self
                                 .state
@@ -655,6 +672,11 @@ impl LibrarySync {
                 if self.state.pending.contains_key(&path)
                     && self.state.base.get(&path) != Some(&item)
                 {
+                    // The item changed after the user reviewed the action.
+                    // Withdraw only that stale request so a retry can sync
+                    // the new content instead of rejecting every future scan.
+                    self.state.pending.remove(&path);
+                    self.save()?;
                     return Err(Error::Conflict);
                 }
                 local.insert(path, item);
@@ -663,6 +685,64 @@ impl LibrarySync {
         local.extend(self.state.pending.clone());
         Ok(local)
     }
+    /// A device can miss the entire trash window. Its known active file
+    /// must not turn into a fresh upload at the next scan. Keep a recoverable
+    /// local copy, independently of any edited version saved as a conflict.
+    fn apply_late_purge(
+        &mut self,
+        path: &str,
+        file: &Path,
+        local: Option<&Record>,
+        report: &mut Report,
+    ) -> Result<()> {
+        let before = local
+            .filter(|r| !r.purged())
+            .or_else(|| self.state.base.get(path).filter(|r| !r.purged()));
+        if is_media(path) && self.mode(path) == Policy::Off {
+            if let Some(media) = before.and_then(|record| record.media.as_ref()) {
+                self.state
+                    .excluded_purges
+                    .insert(path.to_owned(), media.sha.clone());
+            }
+            return Ok(());
+        }
+        let excluded = self.state.excluded_purges.get(path);
+        if file.try_exists()? && (before.is_some() || excluded.is_some()) {
+            let (bytes, stamp) = media_stamp(file)?;
+            let sha256 = digest(file)?;
+            let matches = if let Some(previous) = before {
+                if let Some(asset) = previous.media.as_ref() {
+                    asset.sha == sha256 && asset.size == bytes
+                } else {
+                    matches_disk(file, Some(previous))?
+                }
+            } else {
+                excluded == Some(&sha256)
+            };
+            if !matches {
+                // For instance, a changed video needs Wi-Fi to publish
+                // a conflict copy before this path may be moved.
+                return Err(Error::Conflict);
+            }
+            let receipt = Receipt {
+                path: path.to_owned(),
+                bytes,
+                sha256,
+                removed: now(),
+                cloud_cleanup: true,
+            };
+            let staged = receipt.stage(&self.work.join("local-trash"))?;
+            if self.path(path)? != file || media_stamp(file)? != (bytes, stamp) {
+                return Err(Error::Conflict);
+            }
+            staged.park(file)?;
+            report.local_recoveries += 1;
+            report.applied += 1;
+        }
+        self.state.excluded_purges.remove(path);
+        Ok(())
+    }
+
     pub fn sync(
         &mut self,
         git: &mut dyn ConfigStore,
@@ -722,6 +802,7 @@ impl LibrarySync {
                 let p = self.path(path)?;
                 let old = current.get(path);
                 if item.purged() {
+                    self.apply_late_purge(path, &p, old, &mut report)?;
                     if let Some(asset) = self.state.base.get(path).and_then(|r| r.media.as_ref()) {
                         if self.state.pending.get(path).is_some_and(Record::purged) {
                             self.state.cleanup.insert(asset.object.clone());
@@ -734,6 +815,7 @@ impl LibrarySync {
                     }
                     continue;
                 }
+                self.state.excluded_purges.remove(path);
                 if item.deleted.is_some() {
                     if p.exists() && (item.document.is_some() || self.mode(path) != Policy::Off) {
                         let prior = self

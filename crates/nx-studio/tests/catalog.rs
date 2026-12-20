@@ -305,6 +305,36 @@ fn local_trash_preserves_shared_edits_and_never_overwrites_a_new_original() -> R
 }
 
 #[test]
+fn restore_late_cloud_cleanup_keeps_a_newer_sidecar_in_place() -> Result<()> {
+    use nx_library::recovery::Receipt;
+    use sha2::{Digest, Sha256};
+    let dir = tempfile::tempdir()?;
+    let library = Catalog::open(dir.path())?;
+    let name = "Port.nxs";
+    let file = dir.path().join(name);
+    let bin = dir.path().join(".znsh/local-trash");
+    let data = nx_core::sidecar_bytes(&json!({"schema":2,"editor":"Z-nsh","rating":5}))?;
+    fs::write(&file, &data)?;
+    let receipt = Receipt {
+        path: name.into(),
+        bytes: data.len() as u64,
+        sha256: format!("{:x}", Sha256::digest(&data)),
+        removed: 1,
+        cloud_cleanup: true,
+    };
+    let id = receipt.stage(&bin)?.park(&file)?;
+    assert_eq!(library.local_trash()?[0]["cloudCleanup"], true);
+    fs::write(&file, b"newer file")?;
+    assert!(library.restore_local(&id).is_err());
+    assert_eq!(fs::read(&file)?, b"newer file");
+    fs::remove_file(&file)?;
+    library.restore_local(&id)?;
+    assert_eq!(fs::read(&file)?, data);
+    assert_eq!(library.local_trash()?, json!([]));
+    Ok(())
+}
+
+#[test]
 fn linked_voice_notes_survive_restart_trash_and_restore() -> Result<()> {
     let library = tempfile::tempdir()?;
     let cache = tempfile::tempdir()?;

@@ -273,10 +273,9 @@ fn run(
         .filter(|_| !wifi_wait)
         .map(|b| b as &dyn MediaStore);
     let create = request.action == "create";
-    if setup {
-        // A mistyped endpoint, missing branch or wrong key must never replace
-        // a working credential entry or be interpreted as a fresh vault.
-        match git.pull()? {
+    let candidate = if setup {
+        let checkout = git.pull()?;
+        match &checkout {
             None if create => (),
             Some(files) if !create => {
                 key.open(files.get("vault.age").ok_or(Error::VaultMismatch)?)?;
@@ -286,11 +285,16 @@ fn run(
         if !profile.root.exists() {
             std::fs::create_dir_all(&profile.root)?;
         }
-    }
+        checkout
+    } else {
+        None
+    };
     let mut library = LibrarySync::open(&profile.root, key)?;
     if setup {
+        library.check_setup(candidate.as_ref(), create)?;
         profile.store(app)?;
     }
+    drop(candidate);
     let path = &request.path;
     if matches!(
         request.action.as_str(),

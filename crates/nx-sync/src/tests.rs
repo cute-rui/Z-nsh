@@ -750,6 +750,31 @@ fn credential_service_round_trip() -> Result<()> {
         json!({"action":"poll","known":ready["revision"]}),
     );
     assert!(brief.get("report").is_none());
+    // A new repository and a different vault encrypted with the same
+    // recovery key must both leave the working keyring profile untouched.
+    let candidate = git_fixture()?;
+    let mut different = GitStore::new(&candidate, "znsh-sync", "user", "token")?;
+    let another = tempfile::tempdir()?;
+    for action in ["create", "connect"] {
+        if action == "connect" {
+            LibrarySync::open(another.path(), Recovery::import(&key)?)?.sync(
+                &mut different,
+                None,
+                true,
+            )?;
+        }
+        service_command(
+            &mut first,
+            json!({"action":action,"profile":{
+            "root":root.path(),"git":candidate,"user":"user","branch":"znsh-sync",
+            "credentials":{"git_token":"token","recovery":key.as_str()}}}),
+        );
+        let refused = wait(&mut first, "VaultMismatch", &ready);
+        service_command(&mut first, json!({"action":"sync"}));
+        let working = wait(&mut first, "Synced", &refused);
+        assert_eq!(working["git"], url);
+        assert_eq!(working["report"]["items"], json!(["photo.nxs"]));
+    }
     service_command(&mut first, json!({"action":"pause"}));
     wait(&mut first, "Paused", &ready);
     drop(first);
@@ -918,5 +943,129 @@ fn interrupted_batch_reuses_object_names_after_restart() -> Result<()> {
     for object in crash.0.into_inner() {
         assert!(retry.0.borrow().contains_key(&object));
     }
+    Ok(())
+}
+
+#[test]
+fn late_purge_keeps_offline_edits_and_prevents_stale_uploads() -> Result<()> {
+    use nx_library::recovery::Receipt;
+    let purge_device = tempfile::tempdir()?;
+    let offline = tempfile::tempdir()?;
+    let excluded = tempfile::tempdir()?;
+    let key = Recovery::generate();
+    let secret = key.expose();
+    let open = |root: &Path| LibrarySync::open(root, Recovery::import(&secret)?);
+    let mut a = LibrarySync::open(purge_device.path(), key)?;
+    let mut git = Memory::default();
+    let store = Media::default();
+    let raw = "Card/First.NEF";
+    let video = "Card/Second.mp4";
+    let doc = "Card/First.nxs";
+    fs::create_dir(purge_device.path().join("Card"))?;
+    fs::write(purge_device.path().join(raw), b"original")?;
+    fs::write(purge_device.path().join(video), b"clip")?;
+    let edit = |folder: &Path, rating| -> Result<()> {
+        fs::write(
+            folder.join(doc),
+            json!({"schema":2,"editor":"Z-nsh","rating":rating}).to_string(),
+        )?;
+        Ok(())
+    };
+    edit(purge_device.path(), 1)?;
+    a.policy("Card", Policy::Offline)?;
+    a.sync(&mut git, Some(&store), true)?;
+    for dir in [&offline, &excluded] {
+        let mut receiver = open(dir.path())?;
+        receiver.policy("Card", Policy::Offline)?;
+        assert_eq!(receiver.sync(&mut git, Some(&store), false)?.downloaded, 2);
+    }
+    open(excluded.path())?.policy("Card", Policy::Off)?;
+    edit(offline.path(), 5)?;
+    fs::write(offline.path().join(video), b"edited clip")?;
+    // Date the tombstones at creation. The other devices see only the
+    // post-cleanup branch, as happens after an extended disconnection.
+    for path in [raw, video, doc] {
+        a.mark(path, Some(now() - 31 * 86400))?;
+    }
+    assert_eq!(a.sync(&mut git, Some(&store), false)?.trash.len(), 3);
+    assert_eq!(store.0.borrow().len(), 2);
+    for path in [raw, video, doc] {
+        a.purge(path)?;
+    }
+    a.sync(&mut git, Some(&store), false)?;
+    assert!(store.0.borrow().is_empty());
+    let mut b = open(offline.path())?;
+    let first = b.sync(&mut git, Some(&store), false)?;
+    assert_eq!(
+        (
+            first.local_recoveries,
+            first.uploaded,
+            first.conflicts.len()
+        ),
+        (3, 1, 2)
+    );
+    for path in [raw, video, doc] {
+        assert!(!offline.path().join(path).exists());
+    }
+    for copy in first.conflicts {
+        let data = fs::read(offline.path().join(&copy))?;
+        if copy.ends_with(".mp4") {
+            assert_eq!(data, b"edited clip");
+        } else {
+            assert_eq!(nx_core::sidecar_value(&data).unwrap()["rating"], 5);
+        }
+    }
+    drop(b);
+    let again = open(offline.path())?.sync(&mut git, Some(&store), false)?;
+    assert!(!again.published);
+    assert_eq!((again.local_recoveries, again.uploaded), (0, 0));
+    let folder = excluded.path();
+    let skipped = open(folder)?.sync(&mut git, Some(&store), false)?;
+    assert_eq!(skipped.local_recoveries, 1);
+    assert_eq!(fs::read(folder.join(raw))?, b"original");
+    assert_eq!(fs::read(folder.join(video))?, b"clip");
+    open(folder)?.policy("Card", Policy::OnDemand)?;
+    let after = open(folder)?.sync(&mut git, Some(&store), false)?;
+    assert_eq!(
+        (after.local_recoveries, after.uploaded, after.published),
+        (2, 0, false)
+    );
+    assert_eq!(store.0.borrow().len(), 1);
+    let mut paths = Vec::new();
+    for entry in fs::read_dir(folder.join(".znsh/local-trash"))? {
+        let dir = entry?.path();
+        let receipt: Receipt = serde_json::from_slice(&fs::read(dir.join("receipt.json"))?)?;
+        assert!(receipt.cloud_cleanup);
+        assert_eq!(receipt.bytes, fs::metadata(dir.join("original"))?.len());
+        paths.push(receipt.path);
+    }
+    paths.sort();
+    assert_eq!(paths, [raw, doc, video]);
+    assert!(!open(folder)?.sync(&mut git, Some(&store), false)?.published);
+    Ok(())
+}
+
+#[test]
+fn stale_trash_request_does_not_block_the_next_sync_after_reopening() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let key = Recovery::generate();
+    let secret = key.expose();
+    let mut git = Memory::default();
+    let mut library = LibrarySync::open(dir.path(), key)?;
+    write(dir.path(), json!({"schema":1,"editor":"A","rating":1}));
+    library.sync(&mut git, None, true)?;
+    library.trash("photo.nxs")?;
+    write(dir.path(), json!({"schema":1,"editor":"A","rating":5}));
+    assert!(matches!(
+        library.sync(&mut git, None, false),
+        Err(Error::Conflict)
+    ));
+    drop(library);
+    let result =
+        LibrarySync::open(dir.path(), Recovery::import(&secret)?)?.sync(&mut git, None, false)?;
+    assert!(result.published && result.trash.is_empty());
+    let other = tempfile::tempdir()?;
+    LibrarySync::open(other.path(), Recovery::import(&secret)?)?.sync(&mut git, None, false)?;
+    assert_eq!(read(other.path())["rating"], 5);
     Ok(())
 }

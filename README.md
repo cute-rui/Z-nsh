@@ -76,6 +76,8 @@ On Android 8 and later, open the indexed library and go to **Settings → Before
 
 In **Library** on Android or **Edit** on desktop, select one original and choose **Move to local trash**. Confirm its path. Protection applies to both members of a shared pair. The other original and shared sidecar remain in place. **Local trash** restores the verified file to its original path when free. A local move keeps the bytes in the library and does not send a remote deletion. Offline media policies may download another copy. Use **Cloud sync → Move to trash** to propagate a recoverable deletion across devices.
 
+If a device misses the entire cloud trash window, the next sync keeps its remaining managed originals and sidecars in **Local trash**. Offline changes also appear as conflict copies. Folders with original sync disabled keep their files in place. On re-enabling, the app checks their last known content before publishing anything. Restoring a local copy is deliberate and can upload that file again. A newer file at the destination blocks restoration.
+
 **Card** shows protection and deletion controls only when the connected camera reports support. Select one file. Check the displayed name before confirming permanent deletion. A lost response requires a manual card refresh.
 
 ## Deliver originals

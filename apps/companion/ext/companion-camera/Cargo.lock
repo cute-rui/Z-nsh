@@ -2643,7 +2643,9 @@ version = "0.1.0"
 dependencies = [
  "nx-contract",
  "nx-core",
+ "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

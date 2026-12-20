@@ -3,24 +3,16 @@
 use crate::{
     bounded,
     catalog::{format, stamp, subdir, Catalog},
-    hash, install, relative,
+    hash, relative,
 };
 use anyhow::{ensure, Context, Result};
-use serde::{Deserialize, Serialize};
+use nx_library::recovery::{sync_document, Receipt};
 use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
-
-#[derive(Serialize, Deserialize)]
-struct Receipt {
-    path: String,
-    bytes: u64,
-    sha256: String,
-    removed: u64,
-}
 
 fn read_receipt(dir: &Path) -> Result<Receipt> {
     let info = dir.join("receipt.json");
@@ -31,7 +23,11 @@ fn read_receipt(dir: &Path) -> Result<Receipt> {
     );
     let item: Receipt = serde_json::from_slice(&bounded(&info, 64 << 10)?)?;
     ensure!(
-        format(Path::new(&item.path)).is_some() && source.metadata()?.len() == item.bytes,
+        (format(Path::new(&item.path)).is_some()
+            || (item.cloud_cleanup
+                && (sync_document(&item.path)
+                    || item.path.to_ascii_lowercase().ends_with(".avif"))))
+            && source.metadata()?.len() == item.bytes,
         "Invalid stored original"
     );
     Ok(item)
@@ -52,7 +48,7 @@ impl Catalog {
             let id = entry.file_name().to_string_lossy().into_owned();
             if let Ok(item) = read_receipt(&entry.path()) {
                 items.push(
-                    json!({"id":id,"path":item.path,"bytes":item.bytes,"removed":item.removed}),
+                    json!({"id":id,"path":item.path,"bytes":item.bytes,"removed":item.removed,"cloudCleanup":item.cloud_cleanup}),
                 );
             }
         }
@@ -89,6 +85,7 @@ impl Catalog {
         check()?;
         let item = Receipt {
             path: name.into(),
+            cloud_cleanup: false,
             bytes: size,
             sha256: hash(&source)?,
             removed: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
@@ -99,19 +96,11 @@ impl Catalog {
                 "This file differs from the uploaded original"
             );
         }
-        let temp = tempfile::Builder::new()
-            .prefix("file-")
-            .tempdir_in(self.bin()?)?;
-        install(
-            &temp.path().join("receipt.json"),
-            &serde_json::to_vec(&item)?,
-        )?;
+        let staged = item.stage(&self.bin()?)?;
         check()?;
-        // Relinquish automatic cleanup before moving user data.
-        let dir = temp.keep();
-        fs::rename(&source, dir.join("original"))
-            .context("Could not move the original to this library's trash")?;
-        Ok(dir.file_name().unwrap().to_string_lossy().into_owned())
+        staged
+            .park(&source)
+            .context("Could not move the original to this library's trash")
     }
 
     pub fn restore_local(&self, id: &str) -> Result<()> {
