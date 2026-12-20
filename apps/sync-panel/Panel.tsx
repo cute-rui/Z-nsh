@@ -1,5 +1,6 @@
 import { language, t } from "./Messages";
 export { language, t };
+export const libraryRevision = signal(0);
 import process from "process";
 import { cleanup, Image, network, Picker, Scroll, signal, Text, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
@@ -93,7 +94,10 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
   function send(action: string, args: Record<string, unknown> = {}) {
     const status = command(action, args);
     current.set(status);
-    if (status.report) previous.set(status);
+    if (status.report) {
+      if (status.time !== previous().time && status.report.downloaded) libraryRevision.set(libraryRevision()+1);
+      previous.set(status);
+    }
   }
   const timer = setInterval(() => send("poll"), 2000);
   cleanup(() => clearInterval(timer));
@@ -138,12 +142,14 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
     <View style={{ flex: 1, backgroundColor: "#edf4f0" }}>
       <View style={{ ...row, paddingHorizontal: 14, paddingVertical: 9, justifyContent: "space-between" }}>
         <Action text={opened() ? "Back to library" : "Cloud sync"} active press={() => {
+          if (opened() && previous().root) libraryRevision.set(libraryRevision() + 1);
           clearSecrets(); setup.set(false); opened.set(!opened());
         }} />
         {opened() || previous().root || !["Idle", "Keyring"].includes(current().state) ?
           <Text style={{ ...note, flexShrink: 1 }}>{t(messages[current().state] || current().state)}</Text> : null}
       </View>
-      {!opened() ? props.children : (
+      <View style={{flex:1, display: opened() ? "none" : "flex"}}>{props.children}</View>
+      {opened() ? (
         <Scroll style={{ flex: 1 }}>
           <View style={{ padding: 14, gap: 14, maxWidth: 760, width: "100%", alignSelf: "center" }}>
             <View style={card}>
@@ -261,7 +267,7 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
             </View>
           </View>
         </Scroll>
-      )}
+      ) : null}
     </View>
   );
 }

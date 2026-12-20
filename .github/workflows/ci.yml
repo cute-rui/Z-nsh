@@ -71,13 +71,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install the matching Native Shell release
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -fLSs --retry 3 -o nsh.tar.gz https://github.com/longbridge/nsh/releases/download/v0.8.1/nsh-linux-x86_64.tar.gz
-          echo "3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076  nsh.tar.gz" | sha256sum -c -
-          tar -xzf nsh.tar.gz
-          dirname "$(find "$RUNNER_TEMP" -type f -path '*/bin/nsh' -print -quit)" >> "$GITHUB_PATH"
+      - run: python3 .github/scripts/install-nsh.py
       - name: Assemble the Android radio bridge
         if: matrix.app == 'companion'
         run: python3 apps/companion/android/prepare.py
@@ -121,18 +115,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-linux-android
-      - name: Install the matching NSH runtime and Android component
-        run: |
-          cd "$RUNNER_TEMP"
-          for name in linux-x86_64 android; do
-            curl -fLSs --retry 3 -O "https://github.com/longbridge/nsh/releases/download/v0.8.1/nsh-$name.tar.gz"
-          done
-          echo "3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076  nsh-linux-x86_64.tar.gz" | sha256sum -c -
-          echo "4e748c4188e55037eba8c2e5c640af8b51366ce352e9e7b2979099df2ecf58b5  nsh-android.tar.gz" | sha256sum -c -
-          tar -xzf nsh-linux-x86_64.tar.gz
-          tar -xzf nsh-android.tar.gz
-          echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
-          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - run: python3 .github/scripts/install-nsh.py android
+      - run: echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
       - name: Package the application and inspect its manifest
         working-directory: apps/companion
         run: |
@@ -165,28 +149,30 @@ jobs:
 
   package-workstation-windows:
     name: package workstation windows
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: desktop-windows-${{ github.event.pull_request.number || github.sha }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ github.event_name == 'pull_request' && '1' || '3' }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: install nsh
-        shell: pwsh
-        run: |
-          irm https://nsh.dev/install.ps1 | iex
-          $nsh = Join-Path $env:LOCALAPPDATA "nsh\bin\nsh.exe"
-          & $nsh --version
-          & $nsh component add windows-linker
-          echo "NSH=$nsh" >> $env:GITHUB_ENV
+      - run: python .github/scripts/install-nsh.py windows-linker
       - name: package the workstation for Windows
         shell: pwsh
         run: |
           Push-Location apps/workstation
-          & $env:NSH package App.tsx --target windows
+          nsh package App.tsx --target windows
+          if ($LASTEXITCODE) { throw "NSH packaging failed" }
           Pop-Location
           cargo build --release --locked --bin nxraw --bin nxexport --bin nxcalib
+          if ($LASTEXITCODE) { throw "Tool build failed" }
           python .github/scripts/desktop-components.py windows workstation-windows-x64
+      - name: Install and uninstall the complete Windows bundle
+        shell: pwsh
+        run: ./.github/scripts/verify-installer.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: apps-windows
@@ -210,14 +196,7 @@ jobs:
       - name: point nsh at the NDK
         shell: bash
         run: echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
-      - name: install nsh
-        shell: pwsh
-        run: |
-          irm https://nsh.dev/install.ps1 | iex
-          $nsh = Join-Path $env:LOCALAPPDATA "nsh\bin\nsh.exe"
-          & $nsh --version
-          & $nsh component add android
-          echo "NSH=$nsh" >> $env:GITHUB_ENV
+      - run: python .github/scripts/install-nsh.py android
       - name: rust target for Android
         run: rustup target add aarch64-linux-android
       - name: Assemble the Android radio bridge
@@ -226,7 +205,8 @@ jobs:
         shell: pwsh
         run: |
           Push-Location apps/companion
-          & $env:NSH package App.tsx --target android --abi arm64-v8a
+          nsh package App.tsx --target android --abi arm64-v8a
+          if ($LASTEXITCODE) { throw "NSH packaging failed" }
           Pop-Location
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item (Get-ChildItem apps/companion/.nsh/out -Filter *.apk | Select-Object -First 1).FullName dist/companion-android-arm64.apk
@@ -237,7 +217,11 @@ jobs:
 
   package-workstation-linux:
     name: package workstation linux
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: desktop-linux-${{ github.event.pull_request.number || github.sha }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ github.event_name == 'pull_request' && '1' || '3' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -247,18 +231,25 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-4-dev libpango1.0-dev libwebkitgtk-6.0-dev
-          curl -fsSL https://nsh.dev/install.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          python3 .github/scripts/install-nsh.py linux-linker
       - name: package the workstation for Linux
         run: |
-          export PATH="$HOME/.local/bin:$PATH"
           nsh --version
-          nsh component add linux-linker
           cd apps/workstation
           nsh package App.tsx --target linux
           cd "$GITHUB_WORKSPACE"
           cargo build --release --locked --bin nxraw --bin nxexport --bin nxcalib
           python3 .github/scripts/desktop-components.py linux workstation-linux-x64
+      - name: Verify the Linux archive outside the build directory
+        run: |
+          tar xzf dist/workstation-linux-x64.tar.gz -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/Imaging workstation"
+          for binary in Imagingworkstation nxraw nxexport nxcalib; do
+            test -x "$binary"
+            ldd "./$binary" | tee "$RUNNER_TEMP/dependencies"
+            ! grep -q "not found" "$RUNNER_TEMP/dependencies" || exit 1
+          done
+          test -s nxraw-source/COPYING.LESSER
       - uses: actions/upload-artifact@v4
         with:
           name: apps-linux
@@ -294,7 +285,7 @@ jobs:
             --title "Prerelease $tag" \
             --notes "$(cat <<'EOF'
           Camera companion is companion-android-arm64.apk.
-          Imaging workstation is workstation-windows-x64.zip and workstation-linux-x64.tar.gz.
+          Imaging workstation is workstation-windows-x64.zip, workstation-setup.exe or workstation-linux-x64.tar.gz.
           The Linux archive needs GTK 4 and WebKitGTK 6.0 on the machine that runs it.
           Calibration evidence is in the precision-reports artifact. Synthetic fixtures measure the pipeline only.
           A calibrated sRGB profile remains an approximation of the camera pipeline.

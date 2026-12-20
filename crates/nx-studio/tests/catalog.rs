@@ -144,3 +144,55 @@ fn portable_preferences_and_templates_reopen_and_table_export_quotes_metadata() 
     assert!(library.export_table(&[], &csv, "path").is_err());
     Ok(())
 }
+
+#[test]
+fn bursts_deduplicate_pairs_survive_reindex_and_watch_one_folder() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::create_dir(root.join("card"))?;
+    fs::write(root.join("untouched.jpg"), b"keep")?;
+    for name in ["a.jpg", "a.NEF", "b.jpg", "c.jpg", "d.jpg"] {
+        fs::write(root.join("card").join(name), b"placeholder")?;
+    }
+    let mut library = Catalog::open(root)?;
+    library.scan(|_| true)?;
+    // The fixture injects decoded capture times, including the one-second boundary.
+    let db = rusqlite::Connection::open(root.join(".znsh/library.db"))?;
+    db.execute_batch(
+        "UPDATE file SET camera=CASE WHEN stem='d' THEN 'B' ELSE 'A' END,
+        shot_at='2026-10-11 14:20:0'||CASE stem WHEN 'a' THEN 0 WHEN 'b' THEN 1 ELSE 3 END;",
+    )?;
+    let folder = Filter {
+        folder: "card".into(),
+        ..Default::default()
+    };
+    library.scan(|_| true)?;
+    let page = library.page(&folder)?;
+    assert_eq!(page["files"][0]["sequence"], 2);
+    assert_eq!(page["files"][0]["cover"], true);
+    assert!(page["files"][3]["sequence"].is_null());
+    library.select_cover("card/b.jpg")?;
+    drop(library);
+    let mut library = Catalog::open(root)?;
+    library.scan(|_| true)?;
+    let selected = ["card/a.jpg".to_owned(), "card/a.NEF".to_owned()];
+    let cover = library.sequence_paths(&selected, "Cover")?;
+    assert_eq!(cover, ["card/b.jpg"]);
+    let group = library.sequence_paths(&selected, "Sequence")?;
+    assert_eq!(library.edit(&group, &json!({"rating":5}), "edit")?, 2);
+    fs::remove_file(root.join("card/c.jpg"))?;
+    fs::write(root.join("card/new.jpg"), b"arrived")?;
+    // Independent of filesystem timestamp granularity.
+    db.execute("UPDATE folder SET mtime=0 WHERE path='card'", [])?;
+    assert_eq!(library.watch_folder("card", |_| true)?, Some(5));
+    assert_eq!(library.watch_folder("card", |_| true)?, None);
+    assert_eq!(library.page(&Filter::default())?["total"], 1);
+    assert_eq!(
+        library.page(&Filter {
+            query: "new.jpg".into(),
+            ..folder
+        })?["total"],
+        1
+    );
+    Ok(())
+}

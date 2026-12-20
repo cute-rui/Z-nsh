@@ -57,6 +57,8 @@ const strings: Record<string, [string, string]> = {
   "Same-name RAW and JPEG in one folder share ratings, labels and adjustments. Editing either changes both.":["同目录的同名 RAW 和 JPEG 共享评级、色标和调整。编辑其中一张将同时更改两张。","同じフォルダの同名 RAW と JPEG は評価、ラベル、調整を共有します。片方の編集は両方に反映されます。"],
   "Same-name RAW and JPEG share ratings, labels and adjustments.":["同名 RAW 和 JPEG 联动，共享评级、色标和调整。","同名の RAW と JPEG は評価、ラベル、調整を共有します。"],
   "Library · absolute path":["图库绝对路径","ライブラリの絶対パス"],"Open":["打开","開く"],"Refresh":["刷新","更新"],
+  "Watch this folder":["监视此文件夹","このフォルダを監視"],"Cover":["仅主图","代表写真のみ"],"Sequence":["整个序列","連写全体"],"Selection":["所选项","選択した写真"],
+  "Apply edits to":["调整范围","調整の適用先"],"Set as cover":["设为主图","代表写真にする"],"Protect":["保护","保護"],"Unprotect":["解除保护","保護解除"],
   "Folders":["文件夹","フォルダ"],"Search":["搜索","検索"],"Import":["导入","取り込み"],"Cache":["缓存","キャッシュ"],
   "Back":["后退","戻る"],"Forward":["前进","進む"],"Up":["上级","上へ"],"Include subfolders":["包含子文件夹","サブフォルダを含める"],
   "Albums":["相册","アルバム"],"New or existing album name":["新建或已有相册名称","新規または既存のアルバム名"],

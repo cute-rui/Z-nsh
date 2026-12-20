@@ -1,5 +1,5 @@
 import process from "process";
-import { SyncPanel, language, t } from "sync-panel";
+import { SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CameraLink, CloudSync, Gallery } from "companion-camera";
 import { cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -82,7 +82,12 @@ function Companion() {
   function browse(offset: number) {
     handles.set([]); remote.set({}); doCamera("browse", {offset});
   }
+  let revision = libraryRevision();
   function update() {
+    if (revision !== libraryRevision()) {
+      revision = libraryRevision();
+      if (currentRoot()) local("scan");
+    }
     for (let i = 0; i < 12; i++) {
       const raw = camera.command("poll");
       if (!raw) break;

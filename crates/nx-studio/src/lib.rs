@@ -56,6 +56,7 @@ fn relative(root: &Path, name: &str) -> Result<PathBuf> {
 pub mod catalog;
 pub mod imaging;
 pub mod jobs;
+mod sequence;
 mod worker;
 pub use worker::Studio;
 

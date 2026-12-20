@@ -25,6 +25,7 @@ struct Request {
     root: PathBuf,
     filter: Filter,
     paths: Vec<String>,
+    scope: String,
     name: String,
     patch: Value,
     output: Output,
@@ -85,6 +86,7 @@ impl Worker {
         };
         let session = self.session.as_mut().context("Open a library first")?;
         let paths = &request.paths;
+        let targets = || session.sequence_paths(paths, &request.scope);
         let filter = &request.filter;
         let name = &request.name;
         let selected = || paths.first().context("Select an asset");
@@ -94,6 +96,16 @@ impl Worker {
                 let count = session.scan(|n| check("Indexing", n, 0))?;
                 message = format!("Indexed {count} files");
             }
+            "watch" => {
+                if session
+                    .watch_folder(&filter.folder, |n| check("Indexing", n, 0))?
+                    .is_none()
+                {
+                    return Ok(());
+                }
+                message = "Watched folder updated".into();
+            }
+            "cover" => session.select_cover(selected()?)?,
             "list" => (),
             "favorite" => session.favorite(name)?,
             "clear" => session.clear(name)?,
@@ -104,7 +116,7 @@ impl Worker {
                 (request.action == "smart").then(|| filter.clone()),
             )?,
             "edit" | "reset" | "paste" | "undo" | "redo" => {
-                let n = session.edit(paths, &request.patch, &request.action)?;
+                let n = session.edit(&targets()?, &request.patch, &request.action)?;
                 message = format!("Saved {n} sidecars");
             }
             "savePreset" | "applyPreset" => {
@@ -128,7 +140,7 @@ impl Worker {
                     let mut patch = serde_json::from_str::<Value>(&preset.to_json()?)?;
                     let obj = patch.as_object_mut().unwrap();
                     obj.retain(|k, _| k == "styleId" || k == "adjust");
-                    session.edit(paths, &patch, "preset")?;
+                    session.edit(&targets()?, &patch, "preset")?;
                 }
             }
             "language" => {

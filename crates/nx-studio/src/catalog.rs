@@ -98,6 +98,7 @@ pub(crate) fn metadata(path: &Path) -> Result<Value> {
         use exif::{In, Tag};
         for (key, tag) in [
             ("camera", Tag::Model),
+            ("serial", Tag::BodySerialNumber),
             ("lens", Tag::LensModel),
             ("shot_at", Tag::DateTimeOriginal),
             ("make", Tag::Make),
@@ -167,20 +168,20 @@ impl Catalog {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         ensure!(
-            version <= 1,
+            version <= 2,
             "Newer library.db. Open this library with an updated workstation."
         );
         db.execute_batch(
             "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;",
         )?;
-        if version < 1 {
+        if version < 2 {
             if db.query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type='table'",
                 [],
                 |r| r.get::<_, i64>(0),
             )? > 0
             {
-                let backup = state.join("library-v0.db");
+                let backup = state.join(format!("library-v{version}.db"));
                 ensure!(
                     !backup.exists() && !backup.is_symlink(),
                     "Backup already exists"
@@ -188,7 +189,10 @@ impl Catalog {
                 db.backup("main", backup, None)?;
             }
             let tx = db.unchecked_transaction()?;
-            tx.execute_batch(include_str!("catalog.sql"))?;
+            if version == 0 {
+                tx.execute_batch(include_str!("catalog.sql"))?;
+            }
+            tx.execute_batch(include_str!("catalog-v2.sql"))?;
             tx.commit()?;
         }
         db.execute(
@@ -201,13 +205,50 @@ impl Catalog {
         Ok(library)
     }
 
-    pub fn scan(&mut self, mut progress: impl FnMut(usize) -> bool) -> Result<usize> {
+    pub fn scan(&mut self, progress: impl FnMut(usize) -> bool) -> Result<usize> {
+        self.index(None, progress)
+    }
+
+    /// Check just the selected directory during tethering. Keep subfolders,
+    /// sibling albums and their cache state untouched.
+    pub fn watch_folder(
+        &mut self,
+        folder: &str,
+        progress: impl FnMut(usize) -> bool,
+    ) -> Result<Option<usize>> {
+        let dir = if folder.is_empty() {
+            self.root.clone()
+        } else {
+            relative(&self.root, folder)?
+        };
+        let (id, parent, last): (i64, Option<i64>, i64) = self
+            .db
+            .query_row(
+                "SELECT id,parent_id,mtime FROM folder WHERE path=?",
+                [folder],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?
+            .context("Refresh the library before watching this folder")?;
+        if last == stamp(&dir)? {
+            return Ok(None);
+        }
+        self.index(Some((folder, id, parent)), progress).map(Some)
+    }
+
+    fn index(
+        &mut self,
+        scope: Option<(&str, i64, Option<i64>)>,
+        mut progress: impl FnMut(usize) -> bool,
+    ) -> Result<usize> {
         let generation: i64 = self.db.query_row(
             "SELECT coalesce(max(generation),0)+1 FROM folder",
             [],
             |r| r.get(0),
         )?;
-        let mut pending = vec![(String::new(), None::<i64>)];
+        let mut pending = vec![scope
+            .map(|(path, _, parent)| (path.to_owned(), parent))
+            .unwrap_or_default()];
         let mut count = 0;
         while let Some((folder, parent)) = pending.pop() {
             let dir = if folder.is_empty() {
@@ -215,13 +256,14 @@ impl Catalog {
             } else {
                 relative(&self.root, &folder)?
             };
+            let started = stamp(&dir)?;
             let entries = fs::read_dir(&dir)?.collect::<std::io::Result<Vec<_>>>()?;
             let mut sides = HashMap::<String, Vec<String>>::new();
             let mut jpeg = HashMap::<String, String>::new();
             let mut photos = Vec::new();
             let folder_id:i64=self.db.query_row("INSERT INTO folder(path,parent_id,mtime,generation) VALUES(?,?,?,?)
                 ON CONFLICT(path) DO UPDATE SET parent_id=excluded.parent_id,mtime=excluded.mtime,generation=excluded.generation RETURNING id",
-                params![folder,parent,stamp(&dir)?,generation],|r|r.get(0))?;
+                params![folder,parent,-1i64,generation],|r|r.get(0))?;
             for entry in entries {
                 let ty = entry.file_type()?;
                 let Ok(name) = entry.file_name().into_string() else {
@@ -236,7 +278,9 @@ impl Catalog {
                     format!("{folder}/{name}")
                 };
                 if ty.is_dir() {
-                    pending.push((name, Some(folder_id)));
+                    if scope.is_none() {
+                        pending.push((name, Some(folder_id)));
+                    }
                     continue;
                 }
                 if !ty.is_file() {
@@ -327,18 +371,58 @@ impl Catalog {
                 count += batch.len();
                 tx.commit()?;
             }
+            if scope.is_none() {
+                self.db.execute(
+                    "UPDATE folder SET mtime=? WHERE id=?",
+                    params![started, folder_id],
+                )?;
+            } else {
+                // Mark complete only after the derived rows have been updated.
+                let tx = self.db.transaction()?;
+                Self::finalize(&tx, generation, Some(folder_id))?;
+                tx.execute(
+                    "UPDATE folder SET mtime=? WHERE id=?",
+                    params![started, folder_id],
+                )?;
+                tx.commit()?;
+                progress(count);
+                return Ok(count);
+            }
         }
         let tx = self.db.transaction()?;
-        tx.execute("DELETE FROM file WHERE generation<>?", [generation])?;
-        tx.execute("DELETE FROM folder WHERE generation<>?", [generation])?;
-        tx.execute_batch("DELETE FROM relation WHERE kind='raw-jpeg';
-            INSERT INTO relation(a_id,b_id,kind) SELECT a.id,b.id,'raw-jpeg' FROM file a JOIN file b ON a.folder_id=b.folder_id AND a.stem=b.stem WHERE a.format='RAW' AND b.format='JPEG';
-            UPDATE file SET rating=json_extract(document,'$.rating'), label=json_extract(document,'$.label'), protected=coalesce(json_extract(document,'$.protect'),0),
-                iptc=(json_type(document,'$.headline') IS NOT NULL OR json_type(document,'$.subject') IS NOT NULL OR json_type(document,'$.caption') IS NOT NULL OR json_type(document,'$.rights') IS NOT NULL OR json_type(document,'$.author') IS NOT NULL);")?;
+        Self::finalize(&tx, generation, None)?;
         tx.commit()?;
         self.load_albums()?;
         progress(count);
         Ok(count)
+    }
+
+    fn finalize(
+        tx: &rusqlite::Transaction<'_>,
+        generation: i64,
+        folder: Option<i64>,
+    ) -> Result<()> {
+        if let Some(id) = folder {
+            tx.execute("DELETE FROM relation WHERE kind='raw-jpeg' AND a_id IN (SELECT id FROM file WHERE folder_id=?)", [id])?;
+            tx.execute(
+                "DELETE FROM stack WHERE sidecar IN (SELECT sidecar FROM file WHERE folder_id=?)",
+                [id],
+            )?;
+            tx.execute(
+                "DELETE FROM file WHERE folder_id=? AND generation<>?",
+                params![id, generation],
+            )?;
+        } else {
+            tx.execute("DELETE FROM file WHERE generation<>?", [generation])?;
+            tx.execute("DELETE FROM folder WHERE generation<>?", [generation])?;
+            tx.execute_batch("DELETE FROM relation WHERE kind='raw-jpeg'; DELETE FROM stack;")?;
+        }
+        tx.execute("INSERT INTO relation(a_id,b_id,kind) SELECT a.id,b.id,'raw-jpeg' FROM file a JOIN file b ON a.folder_id=b.folder_id AND a.stem=b.stem WHERE a.format='RAW' AND b.format='JPEG' AND (?1 IS NULL OR a.folder_id=?1)",[folder])?;
+        tx.execute("UPDATE file SET rating=json_extract(document,'$.rating'), label=json_extract(document,'$.label'), protected=coalesce(json_extract(document,'$.protect'),0),
+            iptc=(json_type(document,'$.headline') IS NOT NULL OR json_type(document,'$.subject') IS NOT NULL OR json_type(document,'$.caption') IS NOT NULL OR json_type(document,'$.rights') IS NOT NULL OR json_type(document,'$.author') IS NOT NULL)
+            WHERE ?1 IS NULL OR folder_id=?1", [folder])?;
+        tx.execute(include_str!("stack.sql"), [folder])?;
+        Ok(())
     }
 
     pub fn favorite(&self, folder: &str) -> Result<()> {
@@ -465,7 +549,8 @@ impl Catalog {
                 r.get::<_, usize>(0)
             })?;
         let offset = f.offset.min(total.saturating_sub(1) / 48 * 48);
-        let sql=format!("SELECT f.path,f.name,f.size,f.format,f.document,f.exif,f.problem,EXISTS(SELECT 1 FROM relation WHERE a_id=f.id OR b_id=f.id)
+        let sql=format!("SELECT f.path,f.name,f.size,f.format,f.document,f.exif,f.problem,EXISTS(SELECT 1 FROM relation WHERE kind='raw-jpeg' AND (a_id=f.id OR b_id=f.id)),
+            (SELECT members FROM stack WHERE sidecar=f.sidecar),EXISTS(SELECT 1 FROM stack WHERE sidecar=f.sidecar AND cover=f.sidecar)
             {conditions} ORDER BY {order} {direction},f.path LIMIT 48 OFFSET {offset}");
         let mut statement = self.db.prepare(&sql)?;
         let mut cursor = statement.query(args)?;
@@ -474,7 +559,8 @@ impl Catalog {
             files.push(json!({
                 "path":row.get::<_,String>(0)?,"name":row.get::<_,String>(1)?,"bytes":row.get::<_,u64>(2)?,
                 "format":row.get::<_,String>(3)?,"edits":serde_json::from_str::<Value>(&row.get::<_,String>(4)?)?,
-                "exif":serde_json::from_str::<Value>(&row.get::<_,String>(5)?)?,"problem":row.get::<_,Option<String>>(6)?,"linked":row.get::<_,bool>(7)?
+                "exif":serde_json::from_str::<Value>(&row.get::<_,String>(5)?)?,"problem":row.get::<_,Option<String>>(6)?,"linked":row.get::<_,bool>(7)?,
+                "sequence":row.get::<_,Option<usize>>(8)?, "cover":row.get::<_,bool>(9)?
             }));
         }
         let folders = self

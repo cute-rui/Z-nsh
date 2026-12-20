@@ -1,5 +1,5 @@
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
-import { SyncPanel, language, t } from "sync-panel";
+import { SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CloudSync, Workstation } from "workstation-render";
 import { cleanup, Image, mount, openUrl, Scroll, signal, Text, Video, View, type VideoRef } from "nsh";
 import { Input } from "nsh/base";
@@ -8,7 +8,7 @@ import { Window } from "nsh/desktop";
 const cloud = new CloudSync();
 const backend = new Workstation();
 type Fields = Record<string, any>;
-type Asset = { path: string, name: string, bytes: number, format: string, problem?: string, linked: boolean, edits: Fields, exif: Fields };
+type Asset = { path: string, name: string, bytes: number, format: string, problem?: string, linked: boolean, sequence?: number, cover?: boolean, edits: Fields, exif: Fields };
 type Page = {
   root: string, raw?: boolean, folders: {path: string, favorite: boolean}[], albums: string[],
   files: Asset[], total: number, offset: number, cache: number,
@@ -75,6 +75,10 @@ function Histogram(props: { data: number[][] }) {
 function Studio() {
   const page = signal<Page>({root: "", folders: [], albums: [], files: [], total: 0, offset: 0, cache: 0});
   const selected = signal<string[]>([]);
+  const scope = signal("Selection");
+  const watch = signal(false);
+  let lastCheck = 0;
+  let revision = libraryRevision();
   const active = () => page().files.find(a => a.path === selected()[0]);
   const edits = () => active()?.edits || {};
   const renderable = () => selected().length > 0 && page().files.every(a => !selected().includes(a.path) || editable.includes(a.format) || (page().raw && a.format === "RAW"));
@@ -102,6 +106,23 @@ function Studio() {
   const layout = signal("Grid");
   const edge = signal(148);
   const clipboard = signal<Fields | null>(null);
+  const pasteKeys = signal<string[]>([]);
+  function copyEdits() {
+    const settings = edits().adjust || {};
+    clipboard.set(settings);
+    pasteKeys.set(Object.keys(settings));
+  }
+  function pasteEdits() {
+    const settings = clipboard();
+    if (!settings) return;
+    if (pasteKeys().length === Object.keys(settings).length) {
+      apply("paste", {patch: settings});
+    } else if (pasteKeys().length) {
+      const subset: Fields = {};
+      for (const key of pasteKeys()) subset[key] = settings[key];
+      edit({adjust: subset});
+    }
+  }
   const section = signal("Light");
   const mode = signal("rgb");
   const proof = signal("Off");
@@ -158,8 +179,8 @@ function Studio() {
   bind("Deselect", "ctrl+d", () => selected.set([]));
   bind("Undo", "ctrl+z", () => apply("undo"));
   bind("Redo", "ctrl+shift+z", () => apply("redo"));
-  bind("Copy adjustments", "ctrl+c", () => clipboard.set(edits().adjust || {}));
-  bind("Paste adjustments", "ctrl+v", () => {if (clipboard()) apply("paste", {patch: clipboard()});});
+  bind("Copy adjustments", "ctrl+c", copyEdits);
+  bind("Paste adjustments", "ctrl+v", pasteEdits);
   bind("Reset adjustments", "ctrl+backspace", () => apply("reset"));
   bind("Clear label", "backspace", () => edit({label:null}));
   bind("Protect", "p", () => edit({protect: !edits().protect}));
@@ -229,7 +250,7 @@ function Studio() {
       const raw = backend.command("poll");
       if (!raw) break;
       const event = JSON.parse(raw);
-      if (event.error) {failure.set(event.error); playing.set(false);}
+      if (event.error) {failure.set(event.error); playing.set(false); watch.set(false);}
       if (event.video) {viewer.set([]); paused.set(false); media.set(event.video); right.set("Video");}
       if (event.sheet) {
         proofPage.set(event.sheet);
@@ -245,7 +266,9 @@ function Studio() {
       if (event.page) {
         page.set(event.page);
         thumbnail.set({});
-        selected.set(selected().filter(s => page().files.some(a => a.path === s)));
+        const stillSelected = selected().filter(s => page().files.some(a => a.path === s));
+        if (stillSelected.length !== selected().length || !stillSelected.some(s => page().files.find(a => a.path === s)?.sequence)) scope.set("Selection");
+        selected.set(stillSelected);
         if (viewer().length && !selected().length) viewer.set([]);
       }
       if (event.path && event.thumbnail) thumbnail.set({...thumbnail(), [event.path]: event.thumbnail});
@@ -253,18 +276,28 @@ function Studio() {
   }
   const timer = setInterval(() => {
     poll();
+    if (revision !== libraryRevision() && pending() === 0) {
+      revision = libraryRevision();
+      if (page().root) submit("scan");
+    }
+    if (watch() && pending() === 0 && page().root && Date.now() - lastCheck >= 2000) {
+      lastCheck = Date.now();
+      submit("watch");
+    }
     if (playing() && pending() === 0 && Date.now() - lastSlide >= Math.max(1, Number(lookup("seconds")) || 4) * 1000) slide();
   }, 75);
   cleanup(() => clearInterval(timer));
   function open() {
     if (!root().trim()) { failure.set("Enter an absolute folder path"); return; }
+    watch.set(false); scope.set("Selection");
     filters.set({...baseFilter}); history.set([""]); position.set(0);
     selected.set([]); stopViewing(); thumbnail.set({});
     submit("open", {root: root().trim()});
   }
   function filter(values: Fields) {
     filters.set({...filters(), offset: 0, ...values});
-    stopViewing(); selected.set([]); submit("list");
+    if (values.folder != null || values.album != null) watch.set(false);
+    scope.set("Selection"); stopViewing(); selected.set([]); submit("list");
   }
   function navigate(folder: string, index?: number) {
     if (index === undefined) {
@@ -274,6 +307,7 @@ function Studio() {
     filter({folder, album: ""});
   }
   function select(path: string) {
+    scope.set("Selection");
     selected.set(multi() ? (selected().includes(path) ? selected().filter(s => s !== path) : [...selected(), path]) : [path]);
     if (viewer().length) view();
   }
@@ -286,7 +320,7 @@ function Studio() {
     submit("view", {before: before(), original: zoom() !== "Fit", output: {space: lookup("display") || "sRGB", proof: proof()}});
   }
   function apply(action: string, args: Fields = {}) {
-    submit(action, args);
+    submit(action, {...args, scope: scope()});
     if (viewer().length) view();
   }
   function edit(patch: Fields) { apply("edit", {patch}); }
@@ -316,6 +350,7 @@ function Studio() {
     submit(action, {name: lookup("exportName"), target: lookup("destination"), output: {...output(), length: Number(lookup("length"))}});
   }
   function move(n: number) {
+    scope.set("Selection");
     const files = page().files;
     if (!files.length) return;
     const i = files.findIndex(f => f.path === selected()[0]);
@@ -339,6 +374,9 @@ function Studio() {
               <Button text="Up" press={() => navigate(filters().folder.split("/").slice(0, -1).join("/"))} />
             </View>
             <Button text="Include subfolders" active={filters().children} press={() => filter({children: !filters().children})} />
+            {!filters().album ? <Button text="Watch this folder" active={watch()} press={() => {
+              watch.set(!watch()); if (watch()) {lastCheck = Date.now(); submit("scan");}
+            }} /> : null}
             <Text style={title}>{t("Albums")}</Text>
             {page().albums.map(a => <Button literal text={a} active={filters().album === a} press={() => filter({album: a})} />)}
             {field("album", "New or existing album name")}
@@ -495,6 +533,7 @@ function Studio() {
                 </View>
                 {extra() || layout() === "List" ? <Text style={{fontSize: 12, color: "#c7dcd6"}}>{[a.exif.shot_at, a.exif.camera, a.exif.lens, a.exif.exposure,
                   a.exif.iso ? "ISO " + a.exif.iso : "", (a.bytes / 1048576).toFixed(1) + " MiB"].filter(Boolean).join("  ·  ")}</Text> : null}
+                {a.sequence ? <Text style={{color:"#b9e7df", fontSize:12}}>{t(a.cover ? "Cover" : "Sequence") + " · " + a.sequence}</Text> : null}
                 {a.problem ? <Text style={{color: "#ffb299"}}>{a.problem}</Text> : null}
               </View>
             </View>)}
@@ -513,6 +552,11 @@ function Studio() {
           {right() === "Edit" || right() === "Info" ? <View style={{gap: 9}}>
             <Text style={title}>{active()?.name || "Select a file"}</Text>
             <Text style={{color: "#835111", fontSize: 13}}>{t("Same-name RAW and JPEG share ratings, labels and adjustments.")}</Text>
+            {selected().some(path => page().files.some(a => a.path === path && a.sequence)) ? <View style={{gap:6}}>
+              <Text style={title}>{t("Apply edits to")}</Text>
+              <Choices values={["Selection","Cover","Sequence"]} value={scope()} choose={v => scope.set(v)} />
+              {active()?.sequence ? <Button text="Set as cover" active={active()?.cover} press={() => submit("cover")} /> : null}
+            </View> : null}
             {active()?.problem ? <Text style={{color: "#9a3412"}}>{active()?.problem}</Text> : null}
             <View style={row}>
               {["undo", "redo", "reset"].map(s => <Button text={s} press={() => apply(s)} />)}
@@ -582,8 +626,12 @@ function Studio() {
                 <Text style={small}>{t("Use curve, redCurve, greenCurve or blueCurve with pairs of input and output values from 0 to 1.")}</Text>
               </View> : null}
               <View style={row}>
-                <Button text="Copy adjustments" press={() => clipboard.set(edits().adjust || {})} />
-                {clipboard() ? <Button text="Paste" press={() => apply("paste", {patch: clipboard()})} /> : null}
+                <Button text="Copy adjustments" press={copyEdits} />
+                {clipboard() ? <Button text="Paste" press={pasteEdits} /> : null}
+              </View>
+              <View style={row}>
+                {Object.keys(clipboard() || {}).map(key => <Button text={key} active={pasteKeys().includes(key)}
+                  press={() => pasteKeys.set(pasteKeys().includes(key) ? pasteKeys().filter(k => k !== key) : [...pasteKeys(),key])} />)}
               </View>
             </View> : selected().length ? <Text style={small}>{t("The selection contains a format without a development decoder. You can still edit metadata.")}</Text> : null}
           </View> : null}
