@@ -88,6 +88,9 @@ public final class UsbHost extends BroadcastReceiver {
     static synchronized String command(Context context, JSONObject input) throws JSONException {
         String op=input.getString("operation");
         UsbManager manager=context.getSystemService(UsbManager.class);
+        if (manager==null && op.equals("usbList")) {
+            return new JSONObject().put("devices",new JSONArray()).put("status","USB host unavailable").toString();
+        }
         if (manager==null) return new JSONObject().put("error","USB host unavailable").toString();
         try {
             if (op.equals("usbClose")) {close();return "{}";}
