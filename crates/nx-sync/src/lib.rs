@@ -151,3 +151,6 @@ fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     tmp.persist(path).map_err(|_| Error::LocalIo)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

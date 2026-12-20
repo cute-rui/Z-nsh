@@ -90,7 +90,7 @@ fn temp_path(path: &Path) -> Result<PathBuf, SidecarError> {
     })
 }
 
-fn guard(value: &Value) -> Result<(), SidecarError> {
+pub fn guard(value: &Value) -> Result<(), SidecarError> {
     match value {
         Value::Null | Value::Bool(_) | Value::Number(_) => Ok(()),
         Value::String(text) => {
@@ -149,6 +149,11 @@ fn credential_key(key: &str) -> bool {
     matches!(
         folded.as_str(),
         "password"
+            | "recovery"
+            | "recoverykey"
+            | "gittoken"
+            | "mediasecret"
+            | "passphrase"
             | "passwd"
             | "secret"
             | "token"
@@ -167,7 +172,7 @@ fn credential_key(key: &str) -> bool {
 fn credential_value(text: &str) -> bool {
     let trimmed = text.trim();
     let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("bearer ")
+    if lower.contains("age-secret-key-") || lower.contains("ghp_") || lower.contains("github_pat_") || lower.contains("glpat-") || lower.starts_with("bearer ")
         || lower.starts_with("basic ")
         || trimmed.contains("-----BEGIN ")
     {
@@ -192,7 +197,7 @@ fn credential_value(text: &str) -> bool {
     MARKERS.iter().any(|marker| lower.contains(marker))
 }
 
-fn decode_value(value: Value) -> Result<Sidecar, SidecarError> {
+pub fn decode_value(value: Value) -> Result<Sidecar, SidecarError> {
     let mut map = match value {
         Value::Object(map) => map,
         _ => return Err(SidecarError::Contract(Error::Json)),
