@@ -822,13 +822,19 @@ function Studio() {
             </View>)}
           </View> : null}
           {left() === "Search" ? <View style={{gap: 9}}>
+            <View style={row}>
+              <Button text="Find" active press={() => filter({query: lookup("query"), camera: lookup("camera"), lens: lookup("lens"),
+                since: lookup("since"), until: lookup("until") ? lookup("until") + " 23:59:59" : "", album: ""})} />
+              <Button text="Reset filters" press={() => {
+                for (const k of ["query", "camera", "lens", "since", "until"]) change(k, "");
+                filters.set({...baseFilter}); filter({});
+              }} />
+            </View>
             {field("query", "Filename, keyword or EXIF")}
             {field("camera", "Camera model")}
             {field("lens", "Lens model")}
             {field("since", "From · YYYY-MM-DD")}
             {field("until", "Until · YYYY-MM-DD")}
-            <Button text="Find" active press={() => filter({query: lookup("query"), camera: lookup("camera"), lens: lookup("lens"),
-              since: lookup("since"), until: lookup("until") ? lookup("until") + " 23:59:59" : "", album: ""})} />
             <Text style={title()}>{t("Minimum rating")}</Text>
             <View style={row}>{stars.map(n => <Button text={String(n)} active={filters().rating === n} press={() => filter({rating: filters().rating === n ? null : n})} />)}</View>
             <Text style={title()}>{t("Color label")}</Text>
@@ -839,10 +845,6 @@ function Studio() {
             <Text style={title()}>{t("Sort by")}</Text>
             <Choices values={["Name", "Capture", "Modified", "Size", "Type", "Rating", "Label", "ISO", "Shutter", "Focal"]} value={filters().sort} choose={v => filter({sort: v})} />
             <Button text={filters().descending ? "Descending" : "Ascending"} press={() => filter({descending: !filters().descending})} />
-            <Button text="Reset filters" press={() => {
-              for (const k of ["query", "camera", "lens", "since", "until"]) change(k, "");
-              filters.set({...baseFilter}); filter({});
-            }} />
           </View> : null}
           {left() === "Import" ? <View style={{gap: 9}}>
             {camera.pane()}

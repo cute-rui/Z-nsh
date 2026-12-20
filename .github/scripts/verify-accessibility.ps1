@@ -41,7 +41,7 @@ function Invoke-WorkstationButton([string]$Name) {
 [void](Wait-WorkstationButton "Privacy")
 Invoke-WorkstationButton "Search"
 [void](Wait-WorkstationButton "Find")
-[void](Wait-WorkstationButton "Reset filters")
+Invoke-WorkstationButton "Reset filters"
 Invoke-WorkstationButton "Folders"
 [void](Wait-WorkstationButton "Forward")
-Write-Host "Windows UI Automation opened search and returned to folder navigation."
+Write-Host "Windows UI Automation opened search, reset the filters and returned to folder navigation."
