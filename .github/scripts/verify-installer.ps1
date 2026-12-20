@@ -21,7 +21,7 @@ Source: "$bundle\*"; DestDir: "{app}"
 "@
 }
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-& $csc /nologo /target:winexe /platform:x64 "/out:$bundle\NxViewBridge.exe" tools/windows-integration/NxViewBridge.cs
+& $csc /nologo /target:winexe /platform:x64 "/out:$bundle\NxViewBridge.exe" "$PWD\tools\windows-integration\NxViewBridge.cs"
 if ($LASTEXITCODE) { throw "Building the COM server failed" }
 $script = Get-ChildItem "apps/workstation/.nsh/out/*.iss" | Select-Object -First 1
 if (!$script) { throw "Missing setup script" }
