@@ -104,49 +104,46 @@ impl ProfileLut {
 
     /// Comma-separated sRGB-16 codes, the `lut3d.data` text.
     pub fn data(samples: &[[u16; 3]]) -> String {
-        let mut parts = Vec::with_capacity(samples.len() * 3);
-        for sample in samples {
-            parts.push(sample[0].to_string());
-            parts.push(sample[1].to_string());
-            parts.push(sample[2].to_string());
+        use std::fmt::Write;
+        let mut text = String::with_capacity(samples.len() * 18);
+        for [r, g, b] in samples {
+            if !text.is_empty() {
+                text.push(',')
+            }
+            write!(text, "{r},{g},{b}").unwrap();
         }
-        parts.join(",")
+        text
     }
 
-    fn from_data(text: &str) -> Option<Self> {
+    pub fn from_data(text: &str) -> Option<Self> {
         Self::new(LUT_SIZE, parse_triples(text)?)
     }
 
     fn sample(&self, rgb: [u8; 3]) -> [u8; 3] {
-        let axis = |channel: u8| -> (usize, usize, f64) {
-            let last = (LUT_SIZE - 1) as f64;
-            let t = (f64::from(channel) * last / 255.0).clamp(0.0, last);
-            let mut index = t.floor() as usize;
-            let mut fraction = t - index as f64;
-            if index >= LUT_SIZE as usize - 1 {
-                index = LUT_SIZE as usize - 2;
-                fraction = 1.0;
-            }
-            (index, index + 1, fraction)
+        self.interpolate(rgb.map(|v| v as u16 * 257))
+            .map(|v| round_code(v / 257.0))
+    }
+
+    /// Interpolate directly on the 16-bit encoded lattice with one final rounding.
+    pub fn sample16(&self, rgb: [u16; 3]) -> [u16; 3] {
+        self.interpolate(rgb).map(|x| x.round() as u16)
+    }
+
+    fn interpolate(&self, rgb: [u16; 3]) -> [f64; 3] {
+        const N: usize = LUT_SIZE as usize;
+        let axis = |v: u16| {
+            let t = f64::from(v) * (N - 1) as f64 / 65535.0;
+            let base = (t as usize).min(N - 2);
+            (base, t - base as f64)
         };
-        let (r0, r1, rf) = axis(rgb[0]);
-        let (g0, g1, gf) = axis(rgb[1]);
-        let (b0, b1, bf) = axis(rgb[2]);
-        let n = LUT_SIZE as usize;
-        let mut out = [0u8; 3];
-        for channel in 0..3 {
-            let mut acc = 0.0;
-            for (ri, rw) in [(r0, 1.0 - rf), (r1, rf)] {
-                for (gi, gw) in [(g0, 1.0 - gf), (g1, gf)] {
-                    for (bi, bw) in [(b0, 1.0 - bf), (b1, bf)] {
-                        let code = self.samples[(ri * n + gi) * n + bi][channel];
-                        acc += f64::from(code) * rw * gw * bw;
-                    }
-                }
-            }
-            out[channel] = round_code(acc / 65535.0 * 255.0);
-        }
-        out
+        let [(r, x), (g, y), (b, z)] = rgb.map(axis);
+        let index = (r * N + g) * N + b;
+        let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
+        std::array::from_fn(|c| {
+            let blue = |i: usize| lerp(self.samples[i][c] as f64, self.samples[i + 1][c] as f64, z);
+            let green = |i: usize| lerp(blue(i), blue(i + N), y);
+            lerp(green(index), green(index + N * N), x)
+        })
     }
 }
 

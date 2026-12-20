@@ -13,6 +13,25 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace --locked --no-fail-fast
+        env:
+          NX_CALIB_REPORT_DIR: ${{ github.workspace }}/reports/precision/synthetic
+      - name: Verify frozen camera profiles against the registered corpus
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for corpus in calibration/*/; do
+            for style in auto standard flat vivid; do
+              cargo run --locked --bin nxcalib -- verify "$corpus" "$style"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: precision-reports
+          path: |
+            reports/precision/
+            calibration/*/*-report.json
+          if-no-files-found: error
       - run: cargo build --workspace --locked
 
   companion:
@@ -204,6 +223,6 @@ jobs:
           Camera companion is companion-android-arm64.apk.
           Imaging workstation is workstation-windows-x64.zip and workstation-linux-x64.tar.gz.
           The Linux archive needs GTK 4 and WebKitGTK 6.0 on the machine that runs it.
-          This is not a stable release.
+          Calibration evidence is in the precision-reports artifact. Synthetic fixtures measure the pipeline only.\n          A calibrated sRGB profile remains an approximation of the camera pipeline.\n          This is not a stable release.
           EOF
           )"

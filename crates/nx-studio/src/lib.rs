@@ -1,0 +1,52 @@
+//! Filesystem-backed imaging, calibration and catalog services.
+
+pub mod calibration;
+
+use anyhow::{ensure, Result};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
+
+fn hash(file: &Path) -> Result<String> {
+    let mut digest = Sha256::new();
+    std::io::copy(&mut fs::File::open(file)?, &mut digest)?;
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+fn bounded(file: &Path, limit: u64) -> Result<Vec<u8>> {
+    let mut bytes = vec![];
+    fs::File::open(file)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= limit, "File exceeds size limit");
+    Ok(bytes)
+}
+
+fn install(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
+    Ok(())
+}
+
+fn relative(root: &Path, name: &str) -> Result<PathBuf> {
+    ensure!(!name.is_empty(), "Choose a file");
+    let mut p = root.to_owned();
+    for part in name.split('/') {
+        ensure!(
+            !part.is_empty()
+                && !part.starts_with('.')
+                && !part.ends_with([' ', '.'])
+                && !part.contains([':', '\\', '\0'])
+                && !part.chars().any(char::is_control),
+            "Unsafe relative path"
+        );
+        p.push(part);
+        ensure!(!p.is_symlink(), "Links outside the library are unsupported");
+    }
+    Ok(p)
+}
