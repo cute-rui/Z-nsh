@@ -56,9 +56,9 @@ const card = () => ({ backgroundColor: palette().surface, borderRadius: 14, padd
 const note = () => ({ color: palette().muted, fontSize: 13 });
 const heading = () => ({ color: palette().text, fontSize: 17, fontWeight: "600" as const });
 
-function Action(props: { text: string, press: () => void, active?: boolean, danger?: boolean }) {
+function Action(props: { text: string, spoken?: string, press: () => void, active?: boolean, danger?: boolean }) {
   return (
-    <View role="button" focusable focusVisibleStyle={focusRing()} accessibilityLabel={t(props.text)}
+    <View role="button" focusable focusVisibleStyle={focusRing()} accessibilityLabel={props.spoken||t(props.text)}
       accessibilityState={props.active===undefined?{}:{pressed:props.active}} onPress={props.press} style={{
       minHeight: 48, minWidth:48, maxWidth:"100%", justifyContent: "center", paddingHorizontal: 13, paddingVertical: 10, borderRadius: 9,
       backgroundColor: props.danger ? palette().alert : props.active ? palette().active : palette().control,
@@ -126,6 +126,56 @@ export function MetadataFields(props:{
     {showContact()?<View style={{gap:9}}>
       <Text style={note()}>{t("These details travel with the sidecar and any template copied from it.")}</Text>
       {contactKeys.map(render)}
+    </View>:null}
+  </View>;
+}
+
+export type VersionPage={
+  root:string,path:string,offset:number,pageSize:number,more:boolean,invalid:number,
+  items:{id:string,name:string,created:number,token:string}[]
+};
+export function PortableVersions(props:{
+  root:string,path:string,page:VersionPage|null,send:(action:string,args:Record<string,any>)=>void
+}){
+  const expanded=signal("");
+  const key=()=>JSON.stringify([props.root,props.path]);
+  const label=signal("");
+  const confirm=signal("");
+  const current=()=>props.page?.root===props.root&&props.page.path===props.path?props.page:null;
+  function send(action:string,args:Record<string,any>={}){
+    confirm.set("");
+    props.send(action,{root:props.root,paths:[props.path],...args});
+  }
+  function browse(offset=0){
+    send("portableVersions",{id:offset});
+  }
+  return <View style={{gap:7}}>
+    <Action text="Portable versions" active={expanded()===key()} press={()=>{
+      confirm.set("");label.set("");
+      if(expanded()===key())expanded.set("");
+      else {expanded.set(key());browse();}
+    }}/>
+    {expanded()===key()?<View style={{gap:7}}>
+      <Text style={note()}>{t("Save a named copy of the adjustments, crop, orientation and style. It syncs with presets. Restore keeps current ratings and metadata.")}</Text>
+      <Text style={note()}>{t("Download every original in the photo group on both devices. Checking large files may take a moment.")}</Text>
+      <Field label="Version name" value={label()} set={label.set}/>
+      <View style={row}>
+        {label().trim()?<Action text="Save portable version" press={()=>send("savePortable",{name:label().trim()})}/>:null}
+        <Action text="Refresh versions" press={()=>browse()}/>
+      </View>
+      {current()&&current()!.items.length===0?<Text style={note()}>{t("No matching portable versions")}</Text>:null}
+      {current()?.invalid?<Text style={{...note(),color:palette().danger}}>{t("Some versions could not be read.")}</Text>:null}
+      {(current()?.items||[]).map(v=><View style={{gap:5}}>
+        <Text style={note()}>{v.name+" · "+dateTime(v.created/1000)}</Text>
+        {confirm()===v.token?<View style={row}>
+          <Action text="Restore portable version" spoken={t("Restore portable version")+" · "+v.name} press={()=>send("restorePortable",{name:v.id,token:v.token})}/>
+          <Action text="Cancel" press={()=>confirm.set("")}/>
+        </View>:<Action text="Restore" spoken={t("Restore")+" · "+v.name} press={()=>confirm.set(v.token)}/>}
+      </View>)}
+      <View style={row}>
+        {current()?.offset?<Action text="Previous page" press={()=>browse(Math.max(0,current()!.offset-current()!.pageSize))}/>:null}
+        {current()?.more?<Action text="Next page" press={()=>browse(current()!.offset+current()!.pageSize)}/>:null}
+      </View>
     </View>:null}
   </View>;
 }

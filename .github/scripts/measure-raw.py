@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory() as directory:
     # changing the installed helpers used by another job.
     build = subprocess.check_output([
         "cargo", "test", "--locked", "--release", "-p", "nx-studio",
-        "--test", "raw_scale", "--no-run", "--message-format=json"], text=True)
+        "--test", "raw_scale", "--no-run", "--message-format=json-render-diagnostics"], text=True)
     result = [json.loads(line) for line in build.splitlines()]
     [executable] = [obj["executable"] for obj in result if obj.get("executable")
                     and obj["target"]["name"] == "raw_scale"]

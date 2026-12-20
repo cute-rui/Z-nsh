@@ -78,6 +78,7 @@ mod recipe;
 mod rename;
 mod sequence;
 mod trash;
+mod versions;
 mod volumes;
 mod worker;
 pub use rename::Placement;

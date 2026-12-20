@@ -1,4 +1,4 @@
-import { MetadataFields, metadataKeys, exifGroups as groups, exifCaption, exifField, degrees } from "sync-panel";
+import { PortableVersions, type VersionPage, MetadataFields, metadataKeys, exifGroups as groups, exifCaption, exifField, degrees } from "sync-panel";
 import { timecode, scrub } from "./VideoTime";
 import { ThemePanel, icon } from "sync-panel";
 import { cameraSession } from "./CameraImport";
@@ -434,6 +434,7 @@ function Studio() {
   const gap = signal(9);
   const custom = signal<Keymap>({});
   const binding = signal("Next photo");
+  const versions=signal<VersionPage|null>(null);
   const metadata = signal<Fields>({});
   const commands: Binding[] = [];
   function bind(action: string, key: string, run: () => void) { commands.push({action, key, run}); }
@@ -619,6 +620,7 @@ function Studio() {
       if (event.recipes) {recipes.set(event.recipes);recipe.set(null);}
       if (event.recipe) recipe.set(event.recipe);
       if (event.preferences) preferences(event.preferences);
+      if (event.portableVersions!==undefined) versions.set(event.portableVersions);
       if (event.metadata) metadata.set(event.metadata);
       if(event.locations && event.token===String(placeRequest))places.set(event.locations);
       if(event.creditPreview) sample.set({token:event.token,src:event.creditPreview});
@@ -1183,6 +1185,11 @@ function Studio() {
               <Button text="Restore version" press={()=>apply("restoreVersion")} />
             </View>
             <Text style={small()}>{t("Save keeps one local version per photo group. Restore and reset affect only adjustments, crop, rotation and style. Both can be undone.")}</Text>
+            {selected().length===1&&active()&&!["Video","Audio"].includes(active()!.format)?
+              <PortableVersions root={page().root} path={selected()[0]} page={versions()} send={(action,options)=>{
+                submit(action,options);
+                if(action==="restorePortable"&&viewer().length)view();
+              }}/>:null}
             <Text style={small()}>{t("Rating · 0–5 stars")}</Text>
             <View style={row}>{stars.map(n => <Button text={String(n)} active={edits().rating === n} press={() => edit({rating: n})} />)}</View>
             <Text style={small()}>{t("Color label · 0–9")}</Text>

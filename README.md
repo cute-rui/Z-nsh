@@ -114,6 +114,8 @@ Both file services accept a relative destination folder. Use `{name}` for the so
 4. Edit a relative photo path in the library panel. Same-directory RAW and JPEG pairs share one XMP sidecar. Labels are integers from 0 through 9. The sync worker also picks up `.nxa` presets and JSON documents under `albums/`, `settings/` and `presets/`.
 5. Choose **On demand** or **Always offline** for each folder that should upload originals. Leaving the folder blank applies the choice to the whole library. New devices receive catalog entries first and can download individual files. Android starts media transfers on Wi-Fi.
 
+Use [**Portable versions**](docs/imaging.md#editing-and-recovery) to save multiple named edits and restore them on a device with the same originals.
+
 The Git branch has room for up to 100,000 encrypted records and a 128 MiB expanded snapshot, including the encrypted directory and Git object data. Whichever limit is reached first applies. Retained deletion markers count. Original media bytes stay outside Git. Sync checks the complete snapshot before updating the branch. If you approach the limit, start a separate library with its own branch for additional work.
 
 **Library and trash** searches all synced paths. Use **Cloud only**, **Conflicts**, **Cloud trash** or **Deferred transfers** to narrow the list. Incoming edits refresh the local catalog even when no originals were downloaded.

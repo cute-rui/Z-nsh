@@ -812,7 +812,7 @@ impl Catalog {
         if !batch {
             self.recover()?;
         }
-        const FIELDS: [&str; 4] = ["adjust", "crop", "orientation", "styleId"];
+        use crate::versions::{appearance, FIELDS};
         let mut changes = BTreeMap::new();
         let mut versions = BTreeMap::new();
         for (i, path) in paths.iter().enumerate() {
@@ -825,18 +825,19 @@ impl Catalog {
             let mut history_id = None;
             match action {
                 "saveVersion" => {
-                    let mut settings = json!({});
-                    for field in FIELDS {
-                        if let Some(value) = before.get(field) {
-                            settings[field] = value.clone();
-                        }
-                    }
+                    let settings = appearance(&before);
                     let sources = self.version_sources(&side)?;
                     versions.insert(side, (sources, settings.to_string()));
                     continue;
                 }
-                "reset" | "restoreVersion" => {
-                    let settings = if action == "restoreVersion" {
+                "reset" | "restoreVersion" | "portable" => {
+                    let settings = if action == "portable" {
+                        ensure!(
+                            before == patch["expected"],
+                            "The photo changed. Refresh versions."
+                        );
+                        patch["settings"].clone()
+                    } else if action == "restoreVersion" {
                         let (sources, settings): (String, String) = self
                             .db
                             .query_row(

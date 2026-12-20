@@ -4,6 +4,23 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Version name":["版本名称", "バージョン名"],
+  "Portable versions":["跨设备版本", "デバイス間で共有するバージョン"],
+  "Refresh versions":["刷新版本", "バージョンを再読み込み"],
+  "Save portable version":["保存跨设备版本", "共有バージョンを保存"],
+  "Restore portable version":["恢复跨设备版本", "共有バージョンを復元"],
+  "Portable version restored":["跨设备版本已恢复", "共有バージョンを復元しました"],
+  "Portable version saved":["跨设备版本已保存", "共有バージョンを保存しました"],
+  "No matching portable versions":["没有匹配的跨设备版本", "一致する共有バージョンはありません"],
+  "Some versions could not be read.":["部分版本无法读取。", "一部のバージョンを読み取れませんでした。"],
+  "Download every original in the photo group on both devices. Checking large files may take a moment.":["请先在两台设备上下载组内所有原片。检查大文件可能需要一些时间。", "両方のデバイスにグループ内のすべての原本をダウンロードしてください。大きなファイルの確認には時間がかかることがあります。"],
+  "Save a named copy of the adjustments, crop, orientation and style. It syncs with presets. Restore keeps current ratings and metadata.":["为调整、裁剪、方向和风格保存命名副本，随预设同步。恢复时保留现有评级和元数据。", "調整、切り抜き、向き、スタイルを名前付きで保存し、プリセットと一緒に同期します。復元時は現在の評価とメタデータを維持します。"],
+  "The photo changed. Refresh versions.":["照片已有变化，请刷新版本。", "写真が変更されました。バージョンを再読み込みしてください。"],
+  "The photo or version changed. Refresh versions.":["照片或版本已有变化，请刷新版本。", "写真またはバージョンが変更されました。再読み込みしてください。"],
+  "Refresh portable versions before restoring":["恢复前请刷新跨设备版本", "復元前に共有バージョンを再読み込みしてください"],
+  "Invalid portable version":["跨设备版本无效", "無効な共有バージョン"],
+  "Enter a version name of up to 100 characters":["请输入不超过 100 个字符的版本名称", "100 文字以内のバージョン名を入力してください"],
+  "Version is too large":["版本数据过大", "バージョンのデータ量が大きすぎます"],
   "Check system keyring":["检查系统密钥库", "システムの鍵保管庫を確認"],
   "Keyring check passed":["密钥库检查通过", "鍵保管庫の確認が完了しました"],
   "Checking secure storage…":["正在检查安全存储…", "安全な保存領域を確認中…"],

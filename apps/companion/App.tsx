@@ -1,4 +1,4 @@
-import { MetadataFields, metadataKeys, exifGroups, exifCaption, exifField, degrees } from "sync-panel";
+import { PortableVersions, type VersionPage, MetadataFields, metadataKeys, exifGroups, exifCaption, exifField, degrees } from "sync-panel";
 import { ThemePanel, icon, cloudSource } from "sync-panel";
 import { Application } from "nsh/desktop";
 import { palette, focusRing, highContrast, toggleContrast, byteSize, distance } from "sync-panel";
@@ -189,6 +189,7 @@ function Companion() {
     return Math.floor((available-(columns-1)*row.gap)/columns);
   }
   const tileHeight=()=>Math.max(60,Math.floor((tileWidth()-12)*0.75));
+  const versions=signal<VersionPage|null>(null);
   const template = signal<Data>({});
   const scores = signal<[string,number][]>([]);
   const batch=signal<{root:string,active:boolean,summary:string}>({root:'',active:false,summary:''});
@@ -433,6 +434,7 @@ function Companion() {
       if (event.progress?.startsWith("Organizing"))arranging.set(t(event.progress)+"   "+event.done+" / "+event.total);
       if (event.idle)arranging.set("");
       if (event.scores) scores.set(event.scores);
+      if (event.portableVersions!==undefined) versions.set(event.portableVersions);
       if (event.metadata) template.set(event.metadata);
       if (event.exportRoot && event.exportRoot!==currentRoot()) continue;
       if (event.exportRoot && event.exporting!=null){
@@ -1106,6 +1108,8 @@ function Companion() {
               <Button text="Redo" press={() => local("redo")} />
             </View>
             <Text style={{color: palette().warning}}>{t("Same-name RAW and JPEG share ratings, labels and adjustments.")}</Text>
+            {paths().length===1&&original()&&!["Video","Audio"].includes(original().format)?
+              <PortableVersions root={page().root} path={paths()[0]} page={versions()} send={local}/>:null}
             <Text style={note()}>{t("Rating")}</Text>
             <View style={row}>{[0,1,2,3,4,5].map(n => <Button text={String(n)} active={original()?.edits.rating === n} press={() => local("edit", {patch: {rating: n}})} />)}</View>
             <Text style={note()}>{t("Color label")}</Text>

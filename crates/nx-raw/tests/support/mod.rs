@@ -21,7 +21,7 @@ pub fn bayer(path: &Path, w: u32, h: u32, margin: bool) -> Result<()> {
     tags.write_tag(Tag::Unknown(50706), &[1u8, 4, 0, 0][..])?;
     tags.write_tag(Tag::Unknown(50708), "Z-nsh Strip CI")?;
     tags.write_tag(Tag::Unknown(50717), 65535u32)?;
-    tags.write_tag(Tag::Unknown(50728), &[Rational { n: 1, d: 1 }; 3][..])?;
+    tags.write_tag(Tag::Unknown(50728), &vec![Rational { n: 1, d: 1 }; 3][..])?;
     tags.write_tag(Tag::Unknown(50778), 21u16)?;
     let matrix = [32405, -15371, -4985, -9693, 18760, 415, 557, -2040, 10570]
         .map(|n| SRational { n, d: 10000 });

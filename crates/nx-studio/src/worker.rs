@@ -397,6 +397,26 @@ impl Worker {
                 message = "Recovered library task".into();
             }
             "acknowledgeRecovery" => session.acknowledge_recovery(name)?,
+            "savePortable" | "restorePortable" | "portableVersions" => {
+                ensure!(
+                    request.root == session.root && paths.len() == 1,
+                    "Reopen the original photo"
+                );
+                let versions = session.portable_versions(
+                    selected()?,
+                    &request.action,
+                    name,
+                    &request.token,
+                    request.id.try_into()?,
+                    || !cancel.load(Ordering::Acquire),
+                )?;
+                let _ = events.send(json!({"portableVersions":versions}).to_string());
+                match request.action.as_str() {
+                    "restorePortable" => message = "Portable version restored".into(),
+                    "savePortable" => message = "Portable version saved".into(),
+                    _ => return Ok(()),
+                }
+            }
             "edit" | "reset" | "paste" | "undo" | "redo" | "saveVersion" | "restoreVersion" => {
                 let n = session.edit_reporting(
                     &targets()?,

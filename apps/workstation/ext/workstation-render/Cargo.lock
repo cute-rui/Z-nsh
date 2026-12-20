@@ -5054,6 +5054,7 @@ dependencies = [
  "nx-studio",
  "nx-sync",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
