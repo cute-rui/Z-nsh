@@ -1,0 +1,317 @@
+//! The two shells share the same serialized worker and keyring policy.
+use crate::{
+    ConfigStore, Credentials, Error, GitStore, LibrarySync, MediaStore, Policy, Recovery,
+    RemoteMedia, Result,
+};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    path::PathBuf,
+    sync::{mpsc, Arc, Mutex},
+    time::{Duration, Instant},
+};
+use zeroize::Zeroizing;
+
+#[cfg(not(target_os = "android"))]
+use keyring::Entry;
+#[cfg(target_os = "android")]
+use keyring_core::Entry;
+
+fn keyring(app: &str) -> Result<Entry> {
+    #[cfg(target_os = "android")]
+    keyring_core::set_default_store(
+        android_native_keyring_store::Store::new().map_err(|_| Error::Keyring)?,
+    );
+    Entry::new("org.z-nsh.sync", app).map_err(|_| Error::Keyring)
+}
+
+#[derive(Serialize, Deserialize)]
+struct Profile {
+    root: PathBuf,
+    git: String,
+    branch: String,
+    user: String,
+    credentials: Credentials,
+    #[serde(default)]
+    media: String,
+    #[serde(default)]
+    endpoint: String,
+    #[serde(default)]
+    prefix: String,
+    #[serde(default)]
+    account: String,
+    #[serde(default)]
+    bucket: String,
+    #[serde(default)]
+    region: String,
+    #[serde(default)]
+    virtual_host: bool,
+    #[serde(default)]
+    paused: bool,
+}
+
+impl Profile {
+    fn load(app: &str) -> Result<Self> {
+        let stored = Zeroizing::new(keyring(app)?.get_password().map_err(|_| Error::Keyring)?);
+        Ok(serde_json::from_str(&stored)?)
+    }
+    fn store(&self, app: &str) -> Result<()> {
+        let data = Zeroizing::new(serde_json::to_string(self)?);
+        keyring(app)?
+            .set_password(&data)
+            .map_err(|_| Error::Keyring)
+    }
+    fn backend(&self) -> Result<Option<RemoteMedia>> {
+        let secret = &self.credentials.media_secret;
+        match self.media.as_str() {
+            "" | "Git" => Ok(None),
+            "WebDAV" => Ok(Some(RemoteMedia::webdav(
+                &self.endpoint,
+                &self.prefix,
+                &self.account,
+                secret,
+            )?)),
+            "S3" => Ok(Some(RemoteMedia::s3(
+                &self.endpoint,
+                &self.bucket,
+                &self.region,
+                !self.virtual_host,
+                &self.prefix,
+                &self.account,
+                secret,
+            )?)),
+            _ => Err(Error::InvalidConfig),
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Request {
+    action: String,
+    profile: Option<Profile>,
+    path: String,
+    policy: Policy,
+    wifi: bool,
+    value: i64,
+    text: String,
+}
+type Status = Arc<Mutex<Value>>;
+
+/// Never put a recovery secret in the shared worker status or a log.
+fn generate(recovery: Recovery) -> Result<Value> {
+    let svg = STANDARD.encode(recovery.qr_svg()?);
+    Ok(json!({"key":recovery.expose().as_str(),"qr":format!("data:image/svg+xml;base64,{svg}")}))
+}
+fn decode_image(data: &str) -> Result<Value> {
+    if data.len() > 12 << 20 {
+        return Err(Error::TooLarge);
+    }
+    let bytes = STANDARD.decode(data).map_err(|_| Error::InvalidDocument)?;
+    let reader = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?;
+    let (w, h) = reader
+        .into_dimensions()
+        .map_err(|_| Error::InvalidDocument)?;
+    if u64::from(w) * u64::from(h) > 12_000_000 {
+        return Err(Error::TooLarge);
+    }
+    let image = image::load_from_memory(&bytes)
+        .map_err(|_| Error::InvalidDocument)?
+        .into_luma8();
+    for grid in rqrr::PreparedImage::prepare(image).detect_grids() {
+        if let Ok((_, text)) = grid.decode() {
+            if let Ok(key) = Recovery::import(&text) {
+                return Ok(json!({"key":key.expose().as_str()}));
+            }
+        }
+    }
+    Err(Error::WrongKey)
+}
+fn run(
+    app: &str,
+    request: Request,
+    status: &Status,
+    cache: &mut Option<GitStore>,
+) -> Result<Value> {
+    let setup = matches!(request.action.as_str(), "create" | "connect");
+    let mut profile = if setup {
+        request.profile.ok_or(Error::InvalidConfig)?
+    } else {
+        Profile::load(app)?
+    };
+    if request.action == "pause" || request.action == "resume" {
+        profile.paused = request.action == "pause";
+        profile.store(app)?;
+    }
+    if profile.paused {
+        *cache = None;
+        return Err(Error::Paused);
+    }
+    if !profile.root.is_absolute() {
+        return Err(Error::InvalidPath);
+    }
+    let key = Recovery::import(&profile.credentials.recovery)?;
+    let connection = GitStore::new(
+        &profile.git,
+        &profile.branch,
+        &profile.user,
+        &profile.credentials.git_token,
+    )?;
+    if cache.as_ref().is_none_or(|git| !git.matches(&connection)) {
+        *cache = Some(connection)
+    }
+    let git = cache.as_mut().ok_or(Error::InvalidConfig)?;
+    let backend = profile.backend()?;
+    let wifi_wait = app == "companion" && !request.wifi && backend.is_some();
+    let media = backend
+        .as_ref()
+        .filter(|_| !wifi_wait)
+        .map(|b| b as &dyn MediaStore);
+    let create = request.action == "create";
+    if setup {
+        // A mistyped endpoint, missing branch or wrong key must never replace
+        // a working credential entry or be interpreted as a fresh vault.
+        match git.pull()? {
+            None if create => (),
+            Some(files) if !create => {
+                key.open(files.get("vault.age").ok_or(Error::VaultMismatch)?)?;
+            }
+            _ => return Err(Error::VaultMismatch),
+        }
+        if !profile.root.exists() {
+            std::fs::create_dir_all(&profile.root)?;
+        }
+    }
+    let mut library = LibrarySync::open(&profile.root, key)?;
+    if setup {
+        profile.store(app)?;
+    }
+    let path = &request.path;
+    match request.action.as_str() {
+        "create" | "connect" | "sync" | "resume" => (),
+        "policy" => {
+            if request.policy != Policy::Off && backend.is_none() {
+                return Err(Error::NeedsMedia);
+            }
+            library.policy(path, request.policy)?;
+        }
+        "download" => library.download(path, media.ok_or(Error::NeedsMedia)?)?,
+        "evict" => library.evict(path, media.ok_or(Error::NeedsMedia)?)?,
+        "trash" => library.trash(path)?,
+        "restore" => library.restore(path)?,
+        "purge" => library.purge(path)?,
+        "save" => library.save_document(path, &request.text)?,
+        "keep" => library.keep_conflict(path)?,
+        "rating" | "label" | "adjust" => {
+            let file = library.edit_target(path)?;
+            match request.action.as_str() {
+                "rating" => nx_library::Library::set_rating(&file, request.value),
+                "label" => nx_library::Library::set_label(&file, request.value),
+                _ => nx_library::Library::set_adjust(&file, &request.text),
+            }
+            .map_err(|_| Error::InvalidDocument)?;
+        }
+        _ => return Err(Error::InvalidConfig),
+    }
+    *status.lock().unwrap() = json!({"state":"Syncing","root":profile.root});
+    let report = library.sync(git, media, create)?;
+    Ok(
+        json!({"state":if !report.deferred.is_empty(){"Deferred"}else if wifi_wait{"WaitingForWifi"}else{"Synced"},"root":profile.root,"media":profile.media,
+        "git":profile.git,"report":report,"folders":library.policies(),"time":crate::now()}),
+    )
+}
+
+/// A single background worker serializes all mutations. Requests made during a
+/// transfer are queued. A large file never blocks a UI callback.
+pub struct SyncService {
+    tx: mpsc::SyncSender<Request>,
+    status: Status,
+    next: Instant,
+    local_check: Instant,
+}
+impl SyncService {
+    pub fn new(app: &'static str) -> Self {
+        let (tx, rx) = mpsc::sync_channel::<Request>(8);
+        let status = Arc::new(Mutex::new(json!({"state":"Idle"})));
+        let shared = status.clone();
+        std::thread::spawn(move || {
+            let mut cache = None;
+            let mut revision = None;
+            let mut pending = None;
+            while let Ok(mut request) = rx.recv() {
+                if request.action == "watch" {
+                    let current = shared.lock().unwrap().clone();
+                    let Some(root) = current["root"].as_str() else {
+                        continue;
+                    };
+                    let Ok(version) = crate::engine::local_revision(std::path::Path::new(root))
+                    else {
+                        continue;
+                    };
+                    if revision == Some(version) {
+                        pending = None;
+                        continue;
+                    }
+                    // A second identical reading avoids uploading a file still being written.
+                    if pending != Some(version) {
+                        pending = Some(version);
+                        continue;
+                    }
+                    request.action = "sync".into();
+                }
+                *shared.lock().unwrap() = json!({"state":"Connecting"});
+                let result = run(app, request, &shared, &mut cache)
+                    .unwrap_or_else(|e| json!({"state":e.to_string()}));
+                revision = result["root"]
+                    .as_str()
+                    .and_then(|r| crate::engine::local_revision(std::path::Path::new(r)).ok());
+                pending = None;
+                *shared.lock().unwrap() = result;
+            }
+        });
+        Self {
+            tx,
+            status,
+            next: Instant::now(),
+            local_check: Instant::now(),
+        }
+    }
+    pub fn command(&mut self, input: String) -> String {
+        let input = Zeroizing::new(input);
+        self.call(&input)
+            .unwrap_or_else(|e| json!({"state":e.to_string()}))
+            .to_string()
+    }
+    fn call(&mut self, input: &str) -> Result<Value> {
+        let mut request: Request = serde_json::from_str(input)?;
+        match request.action.as_str() {
+            "generate" => return generate(Recovery::generate()),
+            "readQR" => return decode_image(&request.text),
+            "status" => return Ok(self.status.lock().unwrap().clone()),
+            "poll" => {
+                let current = self.status.lock().unwrap().clone();
+                if matches!(
+                    current["state"].as_str(),
+                    Some("Connecting" | "Syncing" | "Paused" | "Keyring")
+                ) {
+                    return Ok(current);
+                }
+                let wifi_resumed = request.wifi && current["state"] == "WaitingForWifi";
+                if !wifi_resumed && Instant::now() < self.next {
+                    if Instant::now() >= self.local_check && current.get("root").is_some() {
+                        self.local_check = Instant::now() + Duration::from_secs(10);
+                        request.action = "watch".into();
+                        let _ = self.tx.try_send(request);
+                    }
+                    return Ok(current);
+                }
+                request.action = "sync".into();
+            }
+            _ => (),
+        }
+        self.next = Instant::now() + Duration::from_secs(300);
+        self.tx.try_send(request).map_err(|_| Error::Locked)?;
+        Ok(json!({"state":"Connecting"}))
+    }
+}

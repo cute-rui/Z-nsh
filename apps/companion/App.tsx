@@ -1,10 +1,13 @@
-import { ManualAlbum, MockCamera, ScannedRating } from "companion-camera";
+import { SyncPanel } from "sync-panel";
+import { CloudSync, ManualAlbum, MockCamera, ScannedRating } from "companion-camera";
 import { Text, View, mount, signal } from "nsh";
 import { NavPage, NavStack, createNavStack } from "nsh/base";
 
 const link = new MockCamera();
 const scanned = new ScannedRating().text();
 const albumNames = new ManualAlbum().text();
+
+const cloud = new CloudSync();
 
 function App() {
   const cameras = createNavStack(["cameras"]);
@@ -69,6 +72,7 @@ function App() {
     shot.set(link.shutter());
   };
   return (
+      <SyncPanel bridge={cloud}>
     <NavStack class="flex-1" state={cameras}>
       {() => (
         <NavPage
@@ -151,6 +155,7 @@ function App() {
         </NavPage>
       )}
     </NavStack>
+      </SyncPanel>
   );
 }
 

@@ -6,6 +6,12 @@
   "dependencies": {
     "companion-camera": {
       "path": "ext/companion-camera"
+    },
+    "sync-panel": {
+      "path": "../sync-panel"
     }
+  },
+  "capabilities": {
+    "picker": true
   }
 }

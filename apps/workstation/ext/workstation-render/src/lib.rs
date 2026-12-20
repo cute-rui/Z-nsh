@@ -18,7 +18,7 @@ const AUTHOR: &str = "Ada";
 const HEADLINE: &str = "Harbor";
 const RIGHTS: &str = "CC-BY";
 const SUBJECT: &str = "bird";
-const LABEL: &str = "red";
+const LABEL: i64 = 9;
 const CAPTURE_SECONDS: u64 = 1_710_000_000;
 const GPS_LATITUDE: i64 = 37_774_900;
 const GPS_LONGITUDE: i64 = -122_419_400;
@@ -165,7 +165,7 @@ impl ScannedRating {
             rights,
             subject,
             protect,
-            label: label.as_str().to_owned(),
+            label: label.value().to_string(),
             capture_time: capture_time.seconds().to_string(),
             gps: gps.to_string(),
             crop: crop.to_string(),
@@ -735,479 +735,6 @@ impl StoredIntervalFrames {
     }
 }
 
-/// The interval two frames stored on the paired camera.
-#[class]
-pub struct StoredIntervalTwoFrames;
-
-#[class]
-impl StoredIntervalTwoFrames {
-    /// The home's interval two frames.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// Pairs the camera, stores 2 seconds, starts the interval, counts two frames, and returns that stored interval two frames as text.
-    pub fn text(&self) -> Result<String, String> {
-        let mut objects = open_objects()?;
-        objects
-            .set_interval(Interval::Seconds(INTERVAL_SECONDS))
-            .map_err(|err| err.to_string())?;
-        objects.start_interval().map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        Ok(format!("frames {}", objects.interval_frames()))
-    }
-}
-
-/// The interval three frames stored on the paired camera.
-#[class]
-pub struct StoredIntervalThreeFrames;
-
-#[class]
-impl StoredIntervalThreeFrames {
-    /// The home's interval three frames.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// Pairs the camera, stores 2 seconds, starts the interval, counts three frames, and returns that stored interval three frames as text.
-    pub fn text(&self) -> Result<String, String> {
-        let mut objects = open_objects()?;
-        objects
-            .set_interval(Interval::Seconds(INTERVAL_SECONDS))
-            .map_err(|err| err.to_string())?;
-        objects.start_interval().map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        Ok(format!("frames {}", objects.interval_frames()))
-    }
-}
-
-/// The interval four frames stored on the paired camera.
-#[class]
-pub struct StoredIntervalFourFrames;
-
-#[class]
-impl StoredIntervalFourFrames {
-    /// The home's interval four frames.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// Pairs the camera, stores 2 seconds, starts the interval, counts four frames, and returns that stored interval four frames as text.
-    pub fn text(&self) -> Result<String, String> {
-        let mut objects = open_objects()?;
-        objects
-            .set_interval(Interval::Seconds(INTERVAL_SECONDS))
-            .map_err(|err| err.to_string())?;
-        objects.start_interval().map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        Ok(format!("frames {}", objects.interval_frames()))
-    }
-}
-
-/// The interval five frames stored on the paired camera.
-#[class]
-pub struct StoredIntervalFiveFrames;
-
-#[class]
-impl StoredIntervalFiveFrames {
-    /// The home's interval five frames.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// Pairs the camera, stores 2 seconds, starts the interval, counts five frames, and returns that stored interval five frames as text.
-    pub fn text(&self) -> Result<String, String> {
-        let mut objects = open_objects()?;
-        objects
-            .set_interval(Interval::Seconds(INTERVAL_SECONDS))
-            .map_err(|err| err.to_string())?;
-        objects.start_interval().map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        Ok(format!("frames {}", objects.interval_frames()))
-    }
-}
-
-/// The interval six frames stored on the paired camera.
-#[class]
-pub struct StoredIntervalSixFrames;
-
-#[class]
-impl StoredIntervalSixFrames {
-    /// The home's interval six frames.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// Pairs the camera, stores 2 seconds, starts the interval, counts six frames, and returns that stored interval six frames as text.
-    pub fn text(&self) -> Result<String, String> {
-        let mut objects = open_objects()?;
-        objects
-            .set_interval(Interval::Seconds(INTERVAL_SECONDS))
-            .map_err(|err| err.to_string())?;
-        objects.start_interval().map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        Ok(format!("frames {}", objects.interval_frames()))
-    }
-}
-
-/// The interval seven frames stored on the paired camera.
-#[class]
-pub struct StoredIntervalSevenFrames;
-
-#[class]
-impl StoredIntervalSevenFrames {
-    /// The home's interval seven frames.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// Pairs the camera, stores 2 seconds, starts the interval, counts seven frames, and returns that stored interval seven frames as text.
-    pub fn text(&self) -> Result<String, String> {
-        let mut objects = open_objects()?;
-        objects
-            .set_interval(Interval::Seconds(INTERVAL_SECONDS))
-            .map_err(|err| err.to_string())?;
-        objects.start_interval().map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        Ok(format!("frames {}", objects.interval_frames()))
-    }
-}
-
-/// The interval eight frames stored on the paired camera.
-#[class]
-pub struct StoredIntervalEightFrames;
-
-#[class]
-impl StoredIntervalEightFrames {
-    /// The home's interval eight frames.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// Pairs the camera, stores 2 seconds, starts the interval, counts eight frames, and returns that stored interval eight frames as text.
-    pub fn text(&self) -> Result<String, String> {
-        let mut objects = open_objects()?;
-        objects
-            .set_interval(Interval::Seconds(INTERVAL_SECONDS))
-            .map_err(|err| err.to_string())?;
-        objects.start_interval().map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        Ok(format!("frames {}", objects.interval_frames()))
-    }
-}
-
-/// The interval nine frames stored on the paired camera.
-#[class]
-pub struct StoredIntervalNineFrames;
-
-#[class]
-impl StoredIntervalNineFrames {
-    /// The home's interval nine frames.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// Pairs the camera, stores 2 seconds, starts the interval, counts nine frames, and returns that stored interval nine frames as text.
-    pub fn text(&self) -> Result<String, String> {
-        let mut objects = open_objects()?;
-        objects
-            .set_interval(Interval::Seconds(INTERVAL_SECONDS))
-            .map_err(|err| err.to_string())?;
-        objects.start_interval().map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        Ok(format!("frames {}", objects.interval_frames()))
-    }
-}
-
-/// The interval ten frames stored on the paired camera.
-#[class]
-pub struct StoredIntervalTenFrames;
-
-#[class]
-impl StoredIntervalTenFrames {
-    /// The home's interval ten frames.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// Pairs the camera, stores 2 seconds, starts the interval, counts ten frames, and returns that stored interval ten frames as text.
-    pub fn text(&self) -> Result<String, String> {
-        let mut objects = open_objects()?;
-        objects
-            .set_interval(Interval::Seconds(INTERVAL_SECONDS))
-            .map_err(|err| err.to_string())?;
-        objects.start_interval().map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        Ok(format!("frames {}", objects.interval_frames()))
-    }
-}
-
-/// The interval eleven frames stored on the paired camera.
-#[class]
-pub struct StoredIntervalElevenFrames;
-
-#[class]
-impl StoredIntervalElevenFrames {
-    /// The home's interval eleven frames.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// Pairs the camera, stores 2 seconds, starts the interval, counts eleven frames, and returns that stored interval eleven frames as text.
-    pub fn text(&self) -> Result<String, String> {
-        let mut objects = open_objects()?;
-        objects
-            .set_interval(Interval::Seconds(INTERVAL_SECONDS))
-            .map_err(|err| err.to_string())?;
-        objects.start_interval().map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        Ok(format!("frames {}", objects.interval_frames()))
-    }
-}
-
-/// The interval twelve frames stored on the paired camera.
-#[class]
-pub struct StoredIntervalTwelveFrames;
-
-#[class]
-impl StoredIntervalTwelveFrames {
-    /// The home's interval twelve frames.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// Pairs the camera, stores 2 seconds, starts the interval, counts twelve frames, and returns that stored interval twelve frames as text.
-    pub fn text(&self) -> Result<String, String> {
-        let mut objects = open_objects()?;
-        objects
-            .set_interval(Interval::Seconds(INTERVAL_SECONDS))
-            .map_err(|err| err.to_string())?;
-        objects.start_interval().map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        objects
-            .count_interval_frame()
-            .map_err(|err| err.to_string())?;
-        Ok(format!("frames {}", objects.interval_frames()))
-    }
-}
-
 fn open_objects() -> Result<Objects, String> {
     let radio = Radio::ready();
     let camera_id = CameraId::new("workstation").expect("camera id");
@@ -1225,8 +752,28 @@ fn open_objects() -> Result<Objects, String> {
     Ok(Objects::open(&paired))
 }
 
+/// Encrypted library sync on a dedicated worker.
+#[class]
+pub struct CloudSync {
+    service: nx_sync::SyncService,
+}
+
+#[class]
+impl CloudSync {
+    /// Start an idle worker. It connects only to a configured library.
+    pub fn new() -> Self {
+        Self { service: nx_sync::SyncService::new("workstation") }
+    }
+
+    /// Enqueue an operation or read the most recent public status.
+    pub fn command(&mut self, request:String) -> String {
+        self.service.command(request)
+    }
+}
+
 #[native_module("workstation-render")]
 fn native(registry: &mut Registry) {
+    registry.class::<CloudSync>();
     registry.class::<ExposurePreview>();
     registry.class::<ScannedRating>();
     registry.class::<ManualAlbum>();
@@ -1247,15 +794,4 @@ fn native(registry: &mut Registry) {
     registry.class::<StoredRecording>();
     registry.class::<StoredIntervalRun>();
     registry.class::<StoredIntervalFrames>();
-    registry.class::<StoredIntervalTwoFrames>();
-    registry.class::<StoredIntervalThreeFrames>();
-    registry.class::<StoredIntervalFourFrames>();
-    registry.class::<StoredIntervalFiveFrames>();
-    registry.class::<StoredIntervalSixFrames>();
-    registry.class::<StoredIntervalSevenFrames>();
-    registry.class::<StoredIntervalEightFrames>();
-    registry.class::<StoredIntervalNineFrames>();
-    registry.class::<StoredIntervalTenFrames>();
-    registry.class::<StoredIntervalElevenFrames>();
-    registry.class::<StoredIntervalTwelveFrames>();
 }

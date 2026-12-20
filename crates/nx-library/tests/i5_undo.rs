@@ -58,7 +58,8 @@ fn undo_and_redo_one_rating() {
 
     assert!(library.undo_rating(id).is_none());
     library.scan(&scratch.path).unwrap();
-    assert_eq!(stars(&library), Some(0));
+    assert_eq!(stars(&library), None);
+    assert_eq!(library.redo_rating(id).map(|rating|rating.value()),Some(0));
 
     assert_eq!(
         library.redo_rating(id).map(|rating| rating.value()),

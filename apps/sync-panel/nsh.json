@@ -1,0 +1,5 @@
+{
+  "name": "sync-panel",
+  "version": "0.1.0",
+  "exports": { "sync-panel": "Panel.tsx" }
+}

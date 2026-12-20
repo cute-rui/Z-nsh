@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::Path;
 
 use nx_contract::{Adjust, Crop, Error, Label, Rating, SchemaVersion, Sidecar};
 use serde_json::{Map, Value};
@@ -43,54 +43,43 @@ pub fn write_sidecar(path: &Path, document: &[u8]) -> Result<(), SidecarError> {
     if document.len() > MAX_SIDECAR_BYTES {
         return Err(SidecarError::TooLarge);
     }
-    let value = serde_json::from_slice::<Value>(document)
-        .map_err(|_| SidecarError::Contract(Error::Json))?;
-    guard(&value)?;
-    decode_value(value)?;
-    install(path, document)
+    let value = crate::sidecar_value(document)?;
+    let data = crate::sidecar_bytes(&value)?;
+    if let Ok(current) = fs::read(path) {
+        if crate::sidecar_value(&current)?["schema"]
+            .as_u64()
+            .is_some_and(|v| v > 2)
+        {
+            return Err(SidecarError::Contract(Error::Schema));
+        }
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(SidecarError::Io)?;
+    use std::io::Write;
+    let bytes = if value["schema"] == 1 {
+        document
+    } else {
+        &data
+    };
+    tmp.write_all(bytes).map_err(SidecarError::Io)?;
+    tmp.as_file().sync_all().map_err(SidecarError::Io)?;
+    tmp.persist(path).map_err(|e| SidecarError::Io(e.error))?;
+    Ok(())
 }
 
 pub fn read_sidecar(path: &Path) -> Result<Sidecar, SidecarError> {
-    let document = fs::read(path).map_err(SidecarError::Io)?;
-    if document.len() > MAX_SIDECAR_BYTES {
+    if fs::metadata(path).map_err(SidecarError::Io)?.len() > MAX_SIDECAR_BYTES as u64 {
         return Err(SidecarError::TooLarge);
     }
-    let value = serde_json::from_slice::<Value>(&document)
-        .map_err(|_| SidecarError::Contract(Error::Json))?;
-    decode_value(value)
+    decode_value(crate::sidecar_value(
+        &fs::read(path).map_err(SidecarError::Io)?,
+    )?)
 }
 
-fn install(path: &Path, document: &[u8]) -> Result<(), SidecarError> {
-    let temp = temp_path(path)?;
-    fs::write(&temp, document).map_err(SidecarError::Io)?;
-    match fs::rename(&temp, path) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            let _ = fs::remove_file(&temp);
-            Err(SidecarError::Io(err))
-        }
-    }
-}
-
-fn temp_path(path: &Path) -> Result<PathBuf, SidecarError> {
-    let name = path.file_name().ok_or_else(|| {
-        SidecarError::Io(io::Error::new(
-            ErrorKind::InvalidInput,
-            "sidecar path has no file name",
-        ))
-    })?;
-    let mut temp_name = name.to_os_string();
-    temp_name.push(".tmp");
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty());
-    Ok(match parent {
-        Some(parent) => parent.join(temp_name),
-        None => PathBuf::from(temp_name),
-    })
-}
-
-fn guard(value: &Value) -> Result<(), SidecarError> {
+pub fn guard(value: &Value) -> Result<(), SidecarError> {
     match value {
         Value::Null | Value::Bool(_) | Value::Number(_) => Ok(()),
         Value::String(text) => {
@@ -146,28 +135,53 @@ fn credential_key(key: &str) -> bool {
         .filter(|ch| *ch != '_' && *ch != '-')
         .map(|ch| ch.to_ascii_lowercase())
         .collect();
-    matches!(
-        folded.as_str(),
-        "password"
-            | "passwd"
-            | "secret"
-            | "token"
-            | "credential"
-            | "credentials"
-            | "apikey"
-            | "authorization"
-            | "authtoken"
-            | "accesstoken"
-            | "accesskey"
-            | "privatekey"
-            | "secretkey"
-    )
+    [
+        "password",
+        "token",
+        "secret",
+        "credential",
+        "privatekey",
+        "recoverykey",
+        "accesskeyid",
+        "signature",
+    ]
+    .iter()
+    .any(|suffix| folded.ends_with(suffix))
+        || matches!(
+            folded.as_str(),
+            "password"
+                | "recovery"
+                | "recoverykey"
+                | "gittoken"
+                | "mediasecret"
+                | "passphrase"
+                | "passwd"
+                | "secret"
+                | "token"
+                | "credential"
+                | "credentials"
+                | "apikey"
+                | "authorization"
+                | "authtoken"
+                | "accesstoken"
+                | "accesskey"
+                | "privatekey"
+                | "secretkey"
+        )
 }
 
 fn credential_value(text: &str) -> bool {
     let trimmed = text.trim();
     let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("bearer ")
+    if lower.contains("x-amz-signature=")
+        || lower
+            .split_once("://")
+            .is_some_and(|(_, tail)| tail.split('/').next().is_some_and(|v| v.contains('@')))
+        || lower.contains("age-secret-key-")
+        || lower.contains("ghp_")
+        || lower.contains("github_pat_")
+        || lower.contains("glpat-")
+        || lower.starts_with("bearer ")
         || lower.starts_with("basic ")
         || trimmed.contains("-----BEGIN ")
     {
@@ -192,7 +206,7 @@ fn credential_value(text: &str) -> bool {
     MARKERS.iter().any(|marker| lower.contains(marker))
 }
 
-fn decode_value(value: Value) -> Result<Sidecar, SidecarError> {
+pub fn decode_value(value: Value) -> Result<Sidecar, SidecarError> {
     let mut map = match value {
         Value::Object(map) => map,
         _ => return Err(SidecarError::Contract(Error::Json)),
@@ -206,8 +220,11 @@ fn decode_value(value: Value) -> Result<Sidecar, SidecarError> {
         None => None,
     };
     let rating = take_rating(&mut map)?;
-    let label = match take_string(&mut map, "label")? {
-        Some(text) => Some(Label::parse(&text).map_err(SidecarError::Contract)?),
+    let label = match map.remove("label") {
+        Some(n) => Some(
+            Label::new(n.as_i64().ok_or(SidecarError::Contract(Error::Shape))?)
+                .map_err(SidecarError::Contract)?,
+        ),
         None => None,
     };
     let protect = take_bool(&mut map, "protect")?;

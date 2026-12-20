@@ -461,29 +461,29 @@ fn jpeg_label_comes_back_on_the_next_scan() {
     let scratch = Scratch::new();
     let jpeg = scratch.path.join("photo.jpg");
     fs::write(&jpeg, b"jpeg").unwrap();
-    Library::set_label(&jpeg, "green").unwrap();
+    Library::set_label(&jpeg, 5).unwrap();
     let mut library = Library::new();
     library.scan(&scratch.path).unwrap();
     let file = named(&library, "photo.jpg");
     let id = file.id;
-    assert_eq!(file.label.map(Label::as_str), Some("green"));
+    assert_eq!(file.label.map(Label::value), Some(5));
     assert!(file.rating.is_none());
     assert_eq!(library.files().count(), 1);
 
     Library::set_rating(&jpeg, 4).unwrap();
-    for name in ["red", "yellow", "green", "blue", "purple"] {
+    for name in [0, 9] {
         Library::set_label(&jpeg, name).unwrap();
         library.scan(&scratch.path).unwrap();
         let file = named(&library, "photo.jpg");
         assert_eq!(file.id, id);
-        assert_eq!(file.label.map(Label::as_str), Some(name));
+        assert_eq!(file.label.map(Label::value), Some(name as u8));
         assert_eq!(file.rating, Rating::new(4).ok());
         assert_eq!(library.files().count(), 1);
     }
 
     let document = read_sidecar(&scratch.path.join("photo.nxs")).unwrap();
     assert_eq!(document.rating.map(|rating| rating.value()), Some(4));
-    assert_eq!(document.label.map(Label::as_str), Some("purple"));
+    assert_eq!(document.label.map(Label::value), Some(9));
     assert_eq!(entry_names(&scratch.path), ["photo.jpg", "photo.nxs"]);
 }
 
@@ -492,18 +492,18 @@ fn unknown_label_does_not_replace_the_sidecar() {
     let scratch = Scratch::new();
     let jpeg = scratch.path.join("photo.jpg");
     fs::write(&jpeg, b"jpeg").unwrap();
-    let error = Library::set_label(&jpeg, "pink").unwrap_err();
+    let error = Library::set_label(&jpeg, 10).unwrap_err();
     assert!(matches!(error, LibraryError::Label));
     assert_eq!(entry_names(&scratch.path), ["photo.jpg"]);
 
     let sidecar = scratch.path.join("photo.nxs");
     write_sidecar(
         &sidecar,
-        br#"{"schema":1,"editor":"Native Shell/1.0","rating":2,"label":"red"}"#,
+        br#"{"schema":1,"editor":"Native Shell/1.0","rating":2,"label":0}"#,
     )
     .unwrap();
     let before = fs::read(&sidecar).unwrap();
-    let error = Library::set_label(&jpeg, "pink").unwrap_err();
+    let error = Library::set_label(&jpeg, 10).unwrap_err();
     assert!(matches!(error, LibraryError::Label));
     assert_eq!(fs::read(&sidecar).unwrap(), before);
     assert_eq!(entry_names(&scratch.path), ["photo.jpg", "photo.nxs"]);
@@ -513,8 +513,8 @@ fn unknown_label_does_not_replace_the_sidecar() {
     assert_eq!(library.files().count(), 1);
     assert_eq!(named(&library, "photo.jpg").rating, Rating::new(2).ok());
     assert_eq!(
-        named(&library, "photo.jpg").label.map(Label::as_str),
-        Some("red")
+        named(&library, "photo.jpg").label.map(Label::value),
+        Some(0)
     );
 }
 
@@ -529,17 +529,16 @@ fn a_sidecar_alone_is_not_a_file_row() {
 }
 
 #[test]
-fn rating_a_nef_writes_nothing() {
+fn rating_a_raw_creates_its_sidecar() {
     let scratch = Scratch::new();
     let raw = scratch.path.join("photo.nef");
     fs::write(&raw, b"nef").unwrap();
-    let error = Library::set_rating(&raw, 4).unwrap_err();
-    assert!(matches!(error, LibraryError::NotAJpeg));
-    assert_eq!(entry_names(&scratch.path), ["photo.nef"]);
+    Library::set_rating(&raw,4).unwrap();
+    assert_eq!(entry_names(&scratch.path),["photo.nef","photo.nxs"]);
 }
 
 #[test]
-fn jpeg_rating_does_not_change_the_raw_pair() {
+fn jpeg_and_raw_share_rating_and_edits() {
     let scratch = Scratch::new();
     let jpeg = scratch.path.join("Photo.JPG");
     fs::write(&jpeg, b"jpeg").unwrap();
@@ -558,7 +557,12 @@ fn jpeg_rating_does_not_change_the_raw_pair() {
         }
     );
     assert_eq!(named(&library, "Photo.JPG").rating, Rating::new(3).ok());
-    assert!(named(&library, "photo.NEF").rating.is_none());
+    assert_eq!(named(&library, "photo.NEF").rating, Rating::new(3).ok());
+    Library::set_adjust(&scratch.path.join("photo.NEF"),r#"{"exposure":1}"#).unwrap();
+    library.scan(&scratch.path).unwrap();
+    assert!(named(&library,"Photo.JPG").adjust.is_some());
+    assert_eq!(named(&library,"Photo.JPG").adjust,named(&library,"photo.NEF").adjust);
+    assert_eq!(entry_names(&scratch.path).iter().filter(|n|n.ends_with(".nxs")).count(),1);
 }
 
 #[test]
@@ -590,14 +594,14 @@ fn set_protect_keeps_rating_and_label() {
     let jpeg = scratch.path.join("photo.jpg");
     fs::write(&jpeg, b"jpeg").unwrap();
     Library::set_rating(&jpeg, 4).unwrap();
-    Library::set_label(&jpeg, "green").unwrap();
+    Library::set_label(&jpeg, 5).unwrap();
     Library::set_protect(&jpeg, true).unwrap();
 
     let mut library = Library::new();
     library.scan(&scratch.path).unwrap();
     let file = named(&library, "photo.jpg");
     assert_eq!(file.rating, Rating::new(4).ok());
-    assert_eq!(file.label.map(Label::as_str), Some("green"));
+    assert_eq!(file.label.map(Label::value), Some(5));
     assert_eq!(file.protect, Some(true));
     assert_eq!(library.files().count(), 1);
 
@@ -605,13 +609,13 @@ fn set_protect_keeps_rating_and_label() {
     library.scan(&scratch.path).unwrap();
     let file = named(&library, "photo.jpg");
     assert_eq!(file.rating, Rating::new(4).ok());
-    assert_eq!(file.label.map(Label::as_str), Some("green"));
+    assert_eq!(file.label.map(Label::value), Some(5));
     assert_eq!(file.protect, Some(false));
     assert_eq!(entry_names(&scratch.path), ["photo.jpg", "photo.nxs"]);
 
     let document = read_sidecar(&scratch.path.join("photo.nxs")).unwrap();
     assert_eq!(document.rating.map(|rating| rating.value()), Some(4));
-    assert_eq!(document.label.map(Label::as_str), Some("green"));
+    assert_eq!(document.label.map(Label::value), Some(5));
     assert_eq!(document.protect, Some(false));
 }
 
@@ -657,7 +661,7 @@ fn bad_crop_does_not_replace_the_sidecar() {
     let sidecar = scratch.path.join("photo.nxs");
     write_sidecar(
         &sidecar,
-        br#"{"schema":1,"editor":"Native Shell/1.0","rating":2,"label":"red","protect":true,"crop":"1,2,3,4,0"}"#,
+        br#"{"schema":1,"editor":"Native Shell/1.0","rating":2,"label":0,"protect":true,"crop":"1,2,3,4,0"}"#,
     )
     .unwrap();
     let before = fs::read(&sidecar).unwrap();
@@ -670,7 +674,7 @@ fn bad_crop_does_not_replace_the_sidecar() {
     assert_eq!(library.files().count(), 1);
     let file = named(&library, "photo.jpg");
     assert_eq!(file.rating, Rating::new(2).ok());
-    assert_eq!(file.label.map(Label::as_str), Some("red"));
+    assert_eq!(file.label.map(Label::value), Some(0));
     assert_eq!(file.protect, Some(true));
     assert_eq!(crop_numbers(file.crop), Some((1.0, 2.0, 3.0, 4.0, 0.0)));
 }
@@ -681,7 +685,7 @@ fn set_crop_keeps_rating_label_and_protect() {
     let jpeg = scratch.path.join("photo.jpg");
     fs::write(&jpeg, b"jpeg").unwrap();
     Library::set_rating(&jpeg, 4).unwrap();
-    Library::set_label(&jpeg, "green").unwrap();
+    Library::set_label(&jpeg, 5).unwrap();
     Library::set_protect(&jpeg, true).unwrap();
     Library::set_crop(&jpeg, "8,9,100,200,1.5").unwrap();
 
@@ -689,14 +693,14 @@ fn set_crop_keeps_rating_label_and_protect() {
     library.scan(&scratch.path).unwrap();
     let file = named(&library, "photo.jpg");
     assert_eq!(file.rating, Rating::new(4).ok());
-    assert_eq!(file.label.map(Label::as_str), Some("green"));
+    assert_eq!(file.label.map(Label::value), Some(5));
     assert_eq!(file.protect, Some(true));
     assert_eq!(crop_numbers(file.crop), Some((8.0, 9.0, 100.0, 200.0, 1.5)));
     assert_eq!(library.files().count(), 1);
 
     let document = read_sidecar(&scratch.path.join("photo.nxs")).unwrap();
     assert_eq!(document.rating.map(|rating| rating.value()), Some(4));
-    assert_eq!(document.label.map(Label::as_str), Some("green"));
+    assert_eq!(document.label.map(Label::value), Some(5));
     assert_eq!(document.protect, Some(true));
     assert_eq!(
         crop_numbers(document.crop),
@@ -740,7 +744,7 @@ fn bad_style_does_not_replace_the_sidecar() {
     let sidecar = scratch.path.join("photo.nxs");
     write_sidecar(
         &sidecar,
-        br#"{"schema":1,"editor":"Native Shell/1.0","rating":2,"label":"red","protect":true,"crop":"1,2,3,4,0","styleId":"portrait"}"#,
+        br#"{"schema":1,"editor":"Native Shell/1.0","rating":2,"label":0,"protect":true,"crop":"1,2,3,4,0","styleId":"portrait"}"#,
     )
     .unwrap();
     let before = fs::read(&sidecar).unwrap();
@@ -757,7 +761,7 @@ fn bad_style_does_not_replace_the_sidecar() {
     let file = named(&library, "photo.jpg");
     assert_eq!(file.style_id.as_deref(), Some("portrait"));
     assert_eq!(file.rating, Rating::new(2).ok());
-    assert_eq!(file.label.map(Label::as_str), Some("red"));
+    assert_eq!(file.label.map(Label::value), Some(0));
     assert_eq!(file.protect, Some(true));
     assert_eq!(crop_numbers(file.crop), Some((1.0, 2.0, 3.0, 4.0, 0.0)));
 }
@@ -768,7 +772,7 @@ fn set_style_keeps_rating_label_protect_and_crop() {
     let jpeg = scratch.path.join("photo.jpg");
     fs::write(&jpeg, b"jpeg").unwrap();
     Library::set_rating(&jpeg, 4).unwrap();
-    Library::set_label(&jpeg, "green").unwrap();
+    Library::set_label(&jpeg, 5).unwrap();
     Library::set_protect(&jpeg, true).unwrap();
     Library::set_crop(&jpeg, "8,9,100,200,1.5").unwrap();
     Library::set_style(&jpeg, "standard").unwrap();
@@ -779,14 +783,14 @@ fn set_style_keeps_rating_label_protect_and_crop() {
     let file = named(&library, "photo.jpg");
     assert_eq!(file.style_id.as_deref(), Some("standard"));
     assert_eq!(file.rating, Rating::new(4).ok());
-    assert_eq!(file.label.map(Label::as_str), Some("green"));
+    assert_eq!(file.label.map(Label::value), Some(5));
     assert_eq!(file.protect, Some(true));
     assert_eq!(crop_numbers(file.crop), Some((8.0, 9.0, 100.0, 200.0, 1.5)));
 
     let document = read_sidecar(&scratch.path.join("photo.nxs")).unwrap();
     assert_eq!(document.style_id.as_deref(), Some("standard"));
     assert_eq!(document.rating.map(|rating| rating.value()), Some(4));
-    assert_eq!(document.label.map(Label::as_str), Some("green"));
+    assert_eq!(document.label.map(Label::value), Some(5));
     assert_eq!(document.protect, Some(true));
     assert_eq!(
         crop_numbers(document.crop),
@@ -828,7 +832,7 @@ fn exposure_nine_does_not_replace_the_sidecar() {
     let sidecar = scratch.path.join("photo.nxs");
     write_sidecar(
         &sidecar,
-        br#"{"schema":1,"editor":"Native Shell/1.0","rating":2,"label":"red","protect":true,"crop":"1,2,3,4,0","styleId":"portrait","adjust":{"exposure":0.5}}"#,
+        br#"{"schema":1,"editor":"Native Shell/1.0","rating":2,"label":0,"protect":true,"crop":"1,2,3,4,0","styleId":"portrait","adjust":{"exposure":0.5}}"#,
     )
     .unwrap();
     let before = fs::read(&sidecar).unwrap();
@@ -844,7 +848,7 @@ fn exposure_nine_does_not_replace_the_sidecar() {
     assert_eq!(exposure_stops(&file.adjust), Some(0.5));
     assert_eq!(file.style_id.as_deref(), Some("portrait"));
     assert_eq!(file.rating, Rating::new(2).ok());
-    assert_eq!(file.label.map(Label::as_str), Some("red"));
+    assert_eq!(file.label.map(Label::value), Some(0));
     assert_eq!(file.protect, Some(true));
     assert_eq!(crop_numbers(file.crop), Some((1.0, 2.0, 3.0, 4.0, 0.0)));
 }
@@ -855,7 +859,7 @@ fn set_adjust_keeps_style_crop_rating_label_and_protect() {
     let jpeg = scratch.path.join("photo.jpg");
     fs::write(&jpeg, b"jpeg").unwrap();
     Library::set_rating(&jpeg, 4).unwrap();
-    Library::set_label(&jpeg, "green").unwrap();
+    Library::set_label(&jpeg, 5).unwrap();
     Library::set_protect(&jpeg, true).unwrap();
     Library::set_crop(&jpeg, "8,9,100,200,1.5").unwrap();
     Library::set_style(&jpeg, "standard").unwrap();
@@ -868,7 +872,7 @@ fn set_adjust_keeps_style_crop_rating_label_and_protect() {
     assert_eq!(exposure_stops(&file.adjust), Some(1.0));
     assert_eq!(file.style_id.as_deref(), Some("standard"));
     assert_eq!(file.rating, Rating::new(4).ok());
-    assert_eq!(file.label.map(Label::as_str), Some("green"));
+    assert_eq!(file.label.map(Label::value), Some(5));
     assert_eq!(file.protect, Some(true));
     assert_eq!(crop_numbers(file.crop), Some((8.0, 9.0, 100.0, 200.0, 1.5)));
 
@@ -876,7 +880,7 @@ fn set_adjust_keeps_style_crop_rating_label_and_protect() {
     assert_eq!(exposure_stops(&document.adjust), Some(1.0));
     assert_eq!(document.style_id.as_deref(), Some("standard"));
     assert_eq!(document.rating.map(|rating| rating.value()), Some(4));
-    assert_eq!(document.label.map(Label::as_str), Some("green"));
+    assert_eq!(document.label.map(Label::value), Some(5));
     assert_eq!(document.protect, Some(true));
     assert_eq!(
         crop_numbers(document.crop),
@@ -1150,13 +1154,13 @@ fn blank_keyword_does_not_replace_the_sidecar() {
 }
 
 #[test]
-fn subject_on_a_nef_writes_nothing() {
+fn subject_on_video_writes_nothing() {
     let scratch = Scratch::new();
-    let raw = scratch.path.join("photo.nef");
+    let raw = scratch.path.join("photo.mov");
     fs::write(&raw, b"nef").unwrap();
     let error = Library::set_subject(&raw, &["bride"]).unwrap_err();
     assert!(matches!(error, LibraryError::NotAJpeg));
-    assert_eq!(entry_names(&scratch.path), ["photo.nef"]);
+    assert_eq!(entry_names(&scratch.path), ["photo.mov"]);
 }
 
 #[test]
@@ -1190,12 +1194,12 @@ fn label_album_keeps_only_files_with_that_label() {
     fs::write(&red, b"red").unwrap();
     fs::write(&blue, b"blue").unwrap();
     fs::write(&plain, b"plain").unwrap();
-    Library::set_label(&red, "red").unwrap();
-    Library::set_label(&blue, "blue").unwrap();
+    Library::set_label(&red, 0).unwrap();
+    Library::set_label(&blue, 6).unwrap();
 
     let mut library = Library::new();
     library.scan(&scratch.path).unwrap();
-    library.add_album("reds", AlbumRule::Label(Label::Red));
+    library.add_album("reds", AlbumRule::Label(Label::new(0).unwrap()));
     assert_eq!(album_file_names(&library, "reds"), ["red.jpg"]);
 }
 

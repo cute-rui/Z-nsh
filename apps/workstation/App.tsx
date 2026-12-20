@@ -1,4 +1,5 @@
-import { ExposurePreview, FailedTask, ManualAlbum, ScannedRating, StoredAperture, StoredElapsed, StoredExposure, StoredFineTune, StoredFlash, StoredFocusMode, StoredFocusPoint, StoredFrameCap, StoredInterval, StoredIntervalEightFrames, StoredIntervalElevenFrames, StoredIntervalFiveFrames, StoredIntervalFourFrames, StoredIntervalFrames, StoredIntervalNineFrames, StoredIntervalRun, StoredIntervalSevenFrames, StoredIntervalSixFrames, StoredIntervalTenFrames, StoredIntervalThreeFrames, StoredIntervalTwelveFrames, StoredIntervalTwoFrames, StoredIso, StoredRecording, StoredSelfTimer, StoredShutter, StoredWhiteBalance } from "workstation-render";
+import { SyncPanel } from "sync-panel";
+import { CloudSync, ExposurePreview, FailedTask, ManualAlbum, ScannedRating, StoredAperture, StoredElapsed, StoredExposure, StoredFineTune, StoredFlash, StoredFocusMode, StoredFocusPoint, StoredFrameCap, StoredInterval, StoredIntervalFrames, StoredIntervalRun, StoredIso, StoredRecording, StoredSelfTimer, StoredShutter, StoredWhiteBalance } from "workstation-render";
 import { Text, View, mount } from "nsh";
 import { Window } from "nsh/desktop";
 
@@ -19,17 +20,6 @@ const frameCap = new StoredFrameCap().text();
 const recording = new StoredRecording().text();
 const intervalRun = new StoredIntervalRun().text();
 const intervalFrames = new StoredIntervalFrames().text();
-const intervalTwoFrames = new StoredIntervalTwoFrames().text();
-const intervalThreeFrames = new StoredIntervalThreeFrames().text();
-const intervalFourFrames = new StoredIntervalFourFrames().text();
-const intervalFiveFrames = new StoredIntervalFiveFrames().text();
-const intervalSixFrames = new StoredIntervalSixFrames().text();
-const intervalSevenFrames = new StoredIntervalSevenFrames().text();
-const intervalEightFrames = new StoredIntervalEightFrames().text();
-const intervalNineFrames = new StoredIntervalNineFrames().text();
-const intervalTenFrames = new StoredIntervalTenFrames().text();
-const intervalElevenFrames = new StoredIntervalElevenFrames().text();
-const intervalTwelveFrames = new StoredIntervalTwelveFrames().text();
 const scanned = new ScannedRating();
 const rating = scanned.text();
 const styleId = scanned.styleId();
@@ -53,10 +43,13 @@ const taskElapsed = task.elapsed();
 const taskError = task.error();
 const taskLine = task.line();
 
+const cloud = new CloudSync();
+
 function App() {
   const channel = String(preview.channel());
   return (
     <Window id="main" title="Imaging workstation">
+      <SyncPanel bridge={cloud}>
       <View class="flex-1 flex-row bg-background">
         <View class="w-56 border-r border-border p-3" role="region">
           <Text class="text-sm font-medium text-foreground">Folders</Text>
@@ -86,17 +79,6 @@ function App() {
           <Text class="text-sm text-foreground">{recording}</Text>
           <Text class="text-sm text-foreground">{intervalRun}</Text>
           <Text class="text-sm text-foreground">{intervalFrames}</Text>
-          <Text class="text-sm text-foreground">{intervalTwoFrames}</Text>
-          <Text class="text-sm text-foreground">{intervalThreeFrames}</Text>
-          <Text class="text-sm text-foreground">{intervalFourFrames}</Text>
-          <Text class="text-sm text-foreground">{intervalFiveFrames}</Text>
-          <Text class="text-sm text-foreground">{intervalSixFrames}</Text>
-          <Text class="text-sm text-foreground">{intervalSevenFrames}</Text>
-          <Text class="text-sm text-foreground">{intervalEightFrames}</Text>
-          <Text class="text-sm text-foreground">{intervalNineFrames}</Text>
-          <Text class="text-sm text-foreground">{intervalTenFrames}</Text>
-          <Text class="text-sm text-foreground">{intervalElevenFrames}</Text>
-          <Text class="text-sm text-foreground">{intervalTwelveFrames}</Text>
           <Text class="text-sm text-foreground">{rating}</Text>
           <Text class="text-sm text-foreground">{styleId}</Text>
           <Text class="text-sm text-foreground">{caption}</Text>
@@ -118,6 +100,7 @@ function App() {
           <Text class="text-sm text-foreground">{taskLine}</Text>
         </View>
       </View>
+      </SyncPanel>
     </Window>
   );
 }

@@ -1,7 +1,7 @@
 # 共享契约：边车、档案、库与插件接口
 
 > 适用范围：App 与桌面端共用的文件格式与接口。任何一端改动都要同步本文并升版本号。
-> 版本：v1.0　日期：2026-12-06
+> 版本：v2.0　日期：2026-12-20
 
 ---
 
@@ -11,15 +11,17 @@
 
 | 属性 | 类型 | 必填 | 含义 |
 |---|---|---|---|
-| `nx:schema` | 整数 | 是 | 结构版本，当前 `1` |
+| `nx:schema` | 整数 | 是 | 结构版本，当前 `2` |
 | `nx:editor` | 字符串 | 是 | 写入者（`产品名/版本`） |
 | `nx:styleId` | 字符串 | 否 | 画质风格档案 id，指向 `color-profiles/<id>.json` |
 | `nx:adjust` | JSON 字符串 | 否 | 参数集，见 §1.1 |
 | `nx:crop` | 字符串 | 否 | `x,y,w,h,angle`（原图像素坐标） |
 | `nx:rating` | 整数 0–5 | 否 | 星级 |
-| `nx:label` | 字符串 | 否 | 色标（red/yellow/green/blue/purple） |
+| `nx:label` | 整数 0–9 | 否 | 十个独立色标，0 有效。缺省表示无色标。拒绝旧颜色名称。 |
 | `nx:protect` | 布尔 | 否 | 保护位 |
 | `dc:subject` / `dc:rights` / `photoshop:Headline` | 标准 | 否 | 元数据，与第三方互通 |
+
+同一目录中主文件名相同的 RAW 和 JPEG 共用一个 `.nxs`，主文件名按 ASCII 大小写折叠比较。两端在编辑区提示评级、色标和调整参数联动。保留已有边车文件名，新建时优先采用 JPEG 的主文件名。
 
 ### 1.1 `nx:adjust` 参数集（v1）
 
@@ -118,7 +120,7 @@ interface UploadTarget {
 
 | 对象 | 版本位 | 兼容要求 |
 |---|---|---|
-| `.nxs` | `nx:schema` 整数 | 读旧写新、未知保留；跨大版本只读 |
+| `.nxs` | `nx:schema` 整数 | 新写 v2 XMP，旧字符串色标不映射，未知高版本只读 |
 | `.nxa` | `schema` 整数 | 同上 |
 | `color-profiles` | 目录内附 `meta.json` 的 `revision` | 只升不改；旧档案可并存 |
 | `library.db` | `PRAGMA user_version` | 幂等迁移，可回滚 |

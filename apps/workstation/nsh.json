@@ -6,6 +6,13 @@
   "dependencies": {
     "workstation-render": {
       "path": "ext/workstation-render"
+    },
+    "sync-panel": {
+      "path": "../sync-panel"
     }
+  },
+  "capabilities": {
+    "picker": true,
+    "windows": true
   }
 }

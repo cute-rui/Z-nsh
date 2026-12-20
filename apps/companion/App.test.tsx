@@ -105,3 +105,14 @@ test("pairs the mock and shows the put handle", async () => {
   expect(read.whiteBalance()).toBe("Daylight");
   expect(read.whiteBalanceFineTune()).toBe("a+3 g-2");
 });
+
+test("private sync exposes storage choices and the linked editing notice", async () => {
+  const app = await open("./App.tsx", { platform: "android" });
+  await app.press("text:Cloud sync");
+  expect(app.texts()).toContain("Folder availability");
+  expect(app.texts()).toContain("Same-name RAW and JPEG in one folder share ratings, labels and adjustments. Editing either changes both.");
+  await app.press("text:Connect storage");
+  expect(app.texts()).toContain("Private Git · HTTPS");
+  expect(app.texts()).toContain("S3");
+  expect(app.texts()).toContain("WebDAV");
+});

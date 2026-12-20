@@ -98,20 +98,26 @@ impl PtpSession {
     }
 
     pub fn reconnect(&mut self) -> Result<(), LinkFailure> {
+        self.reconnect_with(|| true)
+    }
+
+    pub fn reconnect_with(&mut self, connect: impl FnOnce() -> bool) -> Result<(), LinkFailure> {
         let attempts = match self.phase {
-            Phase::Closed { .. } => return Err(LinkFailure::Timeout),
-            Phase::Up { attempts: 0 } => return Ok(()),
-            Phase::Up { attempts } | Phase::Down { attempts } => attempts,
+            Phase::Up { .. } => return Ok(()),
+            Phase::Down { attempts } if attempts < RECONNECT_LIMIT => attempts,
+            _ => return Err(LinkFailure::Timeout),
         };
-        if attempts >= RECONNECT_LIMIT {
-            self.phase = Phase::Down { attempts };
-            return Err(LinkFailure::Timeout);
+        if connect() {
+            self.phase = Phase::Up { attempts: 0 };
+            self.backoff_ms = 0;
+            Ok(())
+        } else {
+            self.backoff_ms = 1000u64 << attempts;
+            self.phase = Phase::Down {
+                attempts: attempts + 1,
+            };
+            Err(LinkFailure::Timeout)
         }
-        self.backoff_ms = 1000u64 * (1u64 << u32::from(attempts));
-        self.phase = Phase::Up {
-            attempts: attempts + 1,
-        };
-        Ok(())
     }
 
     pub fn heartbeat(&mut self, silent_ms: u64) -> Result<(), LinkFailure> {

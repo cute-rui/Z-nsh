@@ -1,0 +1,264 @@
+import process from "process";
+import { cleanup, Image, network, Picker, Scroll, signal, Text, View, type JSX } from "nsh";
+import { Input } from "nsh/base";
+
+type Bridge = { command(request: string): string };
+type Report = {
+  items: string[], conflicts: string[], trash: string[], online: string[],
+  uploaded: number, downloaded: number, deferred: Record<string, string>,
+};
+type Status = {
+  state: string, report?: Report, root?: string, media?: string,
+  folders?: Record<string, string>, time?: number, key?: string, qr?: string,
+};
+
+const messages: Record<string, string> = {
+  Idle: "Choose a library to start",
+  Connecting: "Connecting…", Syncing: "Checking edits and originals…",
+  Synced: "Up to date", WaitingForWifi: "Edits synced · originals waiting for Wi-Fi",
+  Paused: "Automatic sync paused", Deferred: "Edits synced · retry pending media", Locked: "Library is busy. Retry shortly.",
+  Keyring: "Connect a library or unlock your system keyring.",
+  WrongKey: "Check the recovery key or QR image.",
+  VaultMismatch: "Check the sync branch. Create only on a new branch.",
+  Network: "Connection interrupted. Retry to resume.", Auth: "Check account and access token.",
+  Conflict: "This item changed. Check both copies before continuing.",
+  InvalidPath: "Choose a valid library or a relative path inside it.",
+  NeedsMedia: "Configure media storage and connect to Wi-Fi.",
+  Integrity: "Verification failed. Existing originals were kept.",
+  NotFound: "Item unavailable. Sync and check the selected path.",
+  InvalidDocument: "Check the edit, label or JSON document.",
+  InvalidConfig: "Check the HTTPS endpoint and required fields.",
+  Quota: "Remote storage is full.", RateLimit: "Service is busy. Retry later.",
+  LocalIo: "Check folder permissions and free space.", TooLarge: "File exceeds the size limit.",
+};
+
+const ink = "#192f30";
+const accent = "#086a61";
+const row = { flexDirection: "row" as const, flexWrap: "wrap" as const, gap: 8, alignItems: "center" as const };
+const card = { backgroundColor: "#ffffff", borderRadius: 14, padding: 16, gap: 10 };
+const note = { color: "#486461", fontSize: 13 };
+const heading = { color: ink, fontSize: 17, fontWeight: "600" as const };
+
+function Action(props: { text: string, press: () => void, active?: boolean, danger?: boolean }) {
+  return (
+    <View role="button" onPress={props.press} style={{
+      paddingHorizontal: 13, paddingVertical: 10, borderRadius: 9,
+      backgroundColor: props.danger ? "#ffe5dc" : props.active ? accent : "#e3efeb",
+    }}>
+      <Text style={{ fontSize: 14, color: props.danger ? "#932e12" : props.active ? "white" : accent }}>{props.text}</Text>
+    </View>
+  );
+}
+
+function Field(props: { label: string, value: string, set: (value: string) => void, secret?: boolean }) {
+  return (
+    <View style={{ gap: 4 }}>
+      <Text style={note}>{props.label}</Text>
+      <Input value={props.value} masked={!!props.secret} autoCorrect={false} autoCapitalize="none"
+        onChange={({ value }) => props.set(value)}
+        style={{ color: ink, backgroundColor: "#f4f8f6", borderRadius: 7, padding: 10, fontSize: 15 }} />
+    </View>
+  );
+}
+
+export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
+  const opened = signal(false);
+  const setup = signal(false);
+  const root = signal(process.dataDir ? process.dataDir + "/Library" : "");
+  const git = signal("");
+  const branch = signal("znsh-sync");
+  const user = signal("");
+  const token = signal("");
+  const media = signal("Git");
+  const endpoint = signal("");
+  const prefix = signal("");
+  const account = signal("");
+  const password = signal("");
+  const bucket = signal("");
+  const region = signal("us-east-1");
+  const virtualHost = signal(false);
+  const recovery = signal("");
+  const qr = signal("");
+  const folder = signal("");
+  const item = signal("");
+  const adjust = signal("");
+  const confirm = signal("");
+  const document = signal("");
+  const current = signal<Status>({ state: "Idle" });
+  const previous = signal<Status>({ state: "Idle" });
+  const command = (action: string, args: Record<string, unknown> = {}): Status =>
+    JSON.parse(props.bridge.command(JSON.stringify({ action, wifi: network().kind === "wifi", ...args })));
+  function send(action: string, args: Record<string, unknown> = {}) {
+    const status = command(action, args);
+    current.set(status);
+    if (status.report) previous.set(status);
+  }
+  const timer = setInterval(() => send("poll"), 2000);
+  cleanup(() => clearInterval(timer));
+  function clearSecrets() {
+    token.set(""); password.set(""); recovery.set(""); qr.set("");
+  }
+  function connect() {
+    send(qr() ? "create" : "connect", { profile: {
+      root: root(), git: git(), branch: branch(), user: user(), media: media(),
+      endpoint: endpoint(), prefix: prefix(), account: account(), bucket: bucket(),
+      region: region(), virtual_host: virtualHost(),
+      credentials: { git_token: token(), media_secret: password(), recovery: recovery() },
+    } });
+    clearSecrets();
+    setup.set(false);
+  }
+  async function pickQR() {
+    try {
+      const [picked] = await Picker.pickImages({ maxDimension: 1600, quality: 0.95 });
+      if (!picked) return;
+      const bytes = new Uint8Array(await picked.file.arrayBuffer());
+      let binary = "";
+      for (let i = 0; i < bytes.length; i += 4096) binary += String.fromCharCode(...bytes.subarray(i, i + 4096));
+      const result = command("readQR", { text: btoa(binary) });
+      if (result.key) { recovery.set(result.key); qr.set(""); }
+      else current.set(result);
+    } catch { current.set({ state: "WrongKey" }); }
+  }
+  function onItem(action: string, value = 0) {
+    if (["trash", "purge", "evict"].includes(action) && confirm() !== action) {
+      confirm.set(action);
+      return;
+    }
+    confirm.set("");
+    send(action, { path: item(), value, text: adjust() });
+  }
+  function select(path: string) {
+    item.set(path);
+    confirm.set("");
+  }
+  return (
+    <View style={{ flex: 1, backgroundColor: "#edf4f0" }}>
+      <View style={{ ...row, paddingHorizontal: 14, paddingVertical: 9, justifyContent: "space-between" }}>
+        <Action text={opened() ? "Back to library" : "Cloud sync"} active press={() => {
+          clearSecrets(); setup.set(false); opened.set(!opened());
+        }} />
+        <Text style={{ ...note, flexShrink: 1 }}>{messages[current().state] || current().state}</Text>
+      </View>
+      {!opened() ? props.children : (
+        <Scroll style={{ flex: 1 }}>
+          <View style={{ padding: 14, gap: 14, maxWidth: 760, width: "100%", alignSelf: "center" }}>
+            <View style={card}>
+              <Text style={{ color: ink, fontSize: 23, fontWeight: "600" }}>Private library</Text>
+              <Text style={note}>Encrypted edits, ratings, albums, presets and settings · original files are off by default.</Text>
+              {previous().root ? <Text style={note}>{previous().root} · {previous().media}</Text> : null}
+              {previous().report ? (
+                <Text style={note}>{String(previous().report?.items.length)} items · {String(previous().report?.uploaded)} uploaded · {String(previous().report?.downloaded)} downloaded</Text>
+              ) : null}
+              <View style={row}>
+                <Action text="Sync now" active press={() => send("sync")} />
+                <Action text={current().state === "Paused" ? "Resume" : "Pause"} press={() => send(current().state === "Paused" ? "resume" : "pause")} />
+                <Action text={setup() ? "Close setup" : "Connect storage"} press={() => { clearSecrets(); setup.set(!setup()); }} />
+              </View>
+            </View>
+            {setup() ? (
+              <View style={card}>
+                <Text style={heading}>Private Git · HTTPS</Text>
+                <Field label="Local library · absolute path" value={root()} set={root.set} />
+                <Field label="Private repository URL" value={git()} set={git.set} />
+                <Field label="Dedicated branch" value={branch()} set={branch.set} />
+                <Field label="Git username" value={user()} set={user.set} />
+                <Field label="Access token" secret value={token()} set={token.set} />
+                <Text style={heading}>Originals</Text>
+                <View style={row}>
+                  {["Git", "S3", "WebDAV"].map((kind) =>
+                    <Action text={kind === "Git" ? "Off" : kind} active={media() === kind} press={() => media.set(kind)} />
+                  )}
+                </View>
+                {media() === "Git" ? null : (
+                  <View style={{ gap: 9 }}>
+                    <Text style={{ color: "#983717" }}>Originals are stored unencrypted, including EXIF and GPS. Use private storage. Android transfers originals on Wi-Fi.</Text>
+                    <Field label="HTTPS endpoint" value={endpoint()} set={endpoint.set} />
+                    <Field label="Folder prefix · optional" value={prefix()} set={prefix.set} />
+                    {media() === "S3" ? (
+                      <View style={{ gap: 8 }}>
+                        <Field label="Bucket" value={bucket()} set={bucket.set} />
+                        <Field label="Region" value={region()} set={region.set} />
+                        <Action text={virtualHost() ? "Virtual host style" : "Path style"} press={() => virtualHost.set(!virtualHost())} />
+                      </View>
+                    ) : null}
+                    <Field label={media() === "S3" ? "Access key ID" : "WebDAV username"} value={account()} set={account.set} />
+                    <Field label={media() === "S3" ? "Secret access key" : "App password"} secret value={password()} set={password.set} />
+                  </View>
+                )}
+                <Text style={heading}>Recovery key</Text>
+                <Text style={note}>Keep an offline copy. Anyone with this key and repository access can read your library.</Text>
+                <View style={row}>
+                  <Action text="Generate new key" press={() => {
+                    const generated = command("generate");
+                    recovery.set(generated.key || ""); qr.set(generated.qr || "");
+                  }} />
+                  <Action text="Read QR image" press={() => { void pickQR(); }} />
+                </View>
+                {qr() ? (
+                  <View style={{ gap: 8 }}>
+                    <Image src={qr()} style={{ height: 240, width: 240, alignSelf: "center" }} />
+                    <Text style={{ color: ink, fontSize: 14 }} selectable>{recovery()}</Text>
+                  </View>
+                ) : <Field label="Enter recovery key" secret value={recovery()} set={recovery.set} />}
+                <Action text={qr() ? "Key backed up · create library" : "Connect existing library"} active press={connect} />
+              </View>
+            ) : null}
+            <View style={card}>
+              <Text style={heading}>Folder availability</Text>
+              <Text style={note}>Choose a relative folder. A blank field selects the entire library. Enabling originals uploads existing files in this folder in plaintext.</Text>
+              <Field label="Folder" value={folder()} set={folder.set} />
+              <View style={row}>
+                {["Off", "OnDemand", "Offline"].map((policy) =>
+                  <Action text={policy === "OnDemand" ? "On demand" : policy === "Offline" ? "Always offline" : "Off"}
+                    active={(previous().folders?.[folder()] || "Off") === policy}
+                    press={() => send("policy", { path: folder(), policy })} />
+                )}
+              </View>
+              {Object.entries(previous().folders || {}).map(([path, policy]) =>
+                <Action text={(path || "All folders") + " · " + policy} press={() => folder.set(path)} />
+              )}
+            </View>
+            <View style={card}>
+              <Text style={heading}>Library and trash</Text>
+              <Text style={note}>Same-name RAW and JPEG in one folder share ratings, labels and adjustments. Editing either changes both.</Text>
+              <Field label="Relative file path" value={item()} set={select} />
+              <View style={row}>
+                <Action text="Download" press={() => onItem("download")} />
+                <Action text="Remove local copy" press={() => onItem("evict")} />
+                <Action text="Move to trash" danger press={() => onItem("trash")} />
+                <Action text="Restore" press={() => onItem("restore")} />
+                {previous().report?.conflicts.includes(item()) ? <Action text="Keep as separate copy" press={() => onItem("keep")} /> : null}
+                <Action text="Purge after 30 days" danger press={() => onItem("purge")} />
+              </View>
+              {confirm() ? (
+                <View style={{ gap: 8 }}>
+                  <Text style={note}>{confirm() === "purge" ? "Permanently remove the managed object. Encrypted history remains in Git." : confirm() === "evict" ? "Remove only the verified local copy." : "Move to recoverable trash on all connected devices."}</Text>
+                  <Action danger text={"Confirm " + confirm() + " · " + item()} press={() => onItem(confirm())} />
+                  <Action text="Cancel" press={() => confirm.set("")} />
+                </View>
+              ) : null}
+              <Text style={note}>Rating</Text>
+              <View style={row}>{[0,1,2,3,4,5].map(n => <Action text={String(n) + " ★"} press={() => onItem("rating", n)} />)}</View>
+              <Text style={note}>Color label</Text>
+              <View style={row}>{[0,1,2,3,4,5,6,7,8,9].map(n => <Action text={String(n)} press={() => onItem("label", n)} />)}</View>
+              <Field label="Adjustment set · JSON" value={adjust()} set={adjust.set} />
+              <Action text="Apply adjustments" press={() => onItem("adjust")} />
+              <Text style={note}>Albums, presets and settings use relative paths such as albums/trip.json, presets/film.nxa and settings/editor.json. Leave passwords and device paths out.</Text>
+              <Field label="Library document · JSON" value={document()} set={document.set} />
+              <Action text="Save document at selected path" press={() => send("save", {path: item(), text: document()})} />
+              {Object.entries(previous().report?.deferred || {}).map(([path, reason]) =>
+                <Action text={path + " · " + (messages[reason] || reason)} press={() => select(path)} />
+              )}
+              {(previous().report?.trash || []).map(path => <Action text={"Trash · " + path} press={() => select(path)} />)}
+              {(previous().report?.conflicts || []).map(path => <Action text={"Conflict · " + path} press={() => select(path)} />)}
+              {(previous().report?.items || []).filter(path => path.includes(item())).slice(0, 60).map(path =>
+                <Action text={(previous().report?.online.includes(path) ? "Cloud · " : "") + path} press={() => select(path)} />
+              )}
+            </View>
+          </View>
+        </Scroll>
+      )}
+    </View>
+  );
+}

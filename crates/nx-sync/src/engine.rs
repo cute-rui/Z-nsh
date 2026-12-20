@@ -1,0 +1,881 @@
+use crate::{Error, Result};
+pub(crate) fn relative(path: &str) -> Result<()> {
+    if path.split('/').any(|s| {
+        s.is_empty()
+            || s.starts_with('.')
+            || s.ends_with([' ', '.'])
+            || s.contains([':', '\\'])
+            || s.chars().any(char::is_control)
+            || matches!(
+                s.split('.')
+                    .next()
+                    .unwrap_or_default()
+                    .to_ascii_uppercase()
+                    .as_str(),
+                "CON"
+                    | "PRN"
+                    | "AUX"
+                    | "NUL"
+                    | "COM1"
+                    | "COM2"
+                    | "COM3"
+                    | "COM4"
+                    | "COM5"
+                    | "COM6"
+                    | "COM7"
+                    | "COM8"
+                    | "COM9"
+                    | "LPT1"
+                    | "LPT2"
+                    | "LPT3"
+                    | "LPT4"
+                    | "LPT5"
+                    | "LPT6"
+                    | "LPT7"
+                    | "LPT8"
+                    | "LPT9"
+            )
+    }) {
+        return Err(Error::InvalidPath);
+    }
+    Ok(())
+}
+pub(crate) fn opaque(key: &str) -> bool {
+    key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+use crate::git::Files;
+use crate::{atomic, id, now, read_limited, ConfigStore, MediaStore, Recovery};
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File},
+    path::{Path, PathBuf},
+};
+
+const MONTH: u64 = 30 * 24 * 3600;
+const LIMIT: usize = 8 << 20;
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Policy {
+    #[default]
+    Off,
+    OnDemand,
+    Offline,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Debug)]
+struct Asset {
+    sha: String,
+    size: u64,
+    object: String,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Debug)]
+struct Record {
+    id: String,
+    path: String,
+    document: Option<Value>,
+    media: Option<Asset>,
+    deleted: Option<u64>,
+    conflict: Option<String>,
+}
+
+impl Record {
+    fn new(path: &str) -> Self {
+        Self {
+            id: id(),
+            path: path.to_owned(),
+            document: None,
+            media: None,
+            deleted: None,
+            conflict: None,
+        }
+    }
+    fn purged(&self) -> bool {
+        self.deleted.is_some() && self.document.is_none() && self.media.is_none()
+    }
+    fn validate(&self) -> Result<()> {
+        relative(&self.path)?;
+        if !opaque(&self.id) || self.document.is_some() && self.media.is_some() {
+            return Err(Error::Integrity);
+        }
+        if let Some(ref source) = self.conflict {
+            relative(source)?;
+        }
+        match kind(&self.path) {
+            Some(Kind::Document) => {
+                if !self.purged() {
+                    validate(&self.path, self.document.as_ref().ok_or(Error::Integrity)?)?;
+                }
+            }
+            Some(Kind::Media) => {
+                if !self.purged() {
+                    let asset = self.media.as_ref().ok_or(Error::Integrity)?;
+                    if !opaque(&asset.object)
+                        || asset.sha.len() != 64
+                        || !asset.sha.bytes().all(|b| b.is_ascii_hexdigit())
+                    {
+                        return Err(Error::Integrity);
+                    }
+                }
+            }
+            None => return Err(Error::InvalidPath),
+        }
+        Ok(())
+    }
+    fn file(&self) -> String {
+        format!("{}.age", self.id)
+    }
+}
+type Records = BTreeMap<String, Record>;
+#[derive(Serialize, Deserialize, Default)]
+struct State {
+    vault: Option<String>,
+    base: Records,
+    pending: Records,
+    folders: BTreeMap<String, Policy>,
+    uploads: BTreeMap<String, Asset>,
+    cleanup: BTreeSet<String>,
+    #[serde(default)]
+    cached: BTreeMap<String, (u64, u128, String)>,
+}
+
+#[derive(Serialize, Default)]
+pub struct Report {
+    pub items: Vec<String>,
+    pub conflicts: Vec<String>,
+    pub trash: Vec<String>,
+    pub online: Vec<String>,
+    pub downloaded: usize,
+    pub uploaded: usize,
+    pub deferred: BTreeMap<String, String>,
+    pub published: bool,
+}
+
+#[derive(PartialEq)]
+enum Kind {
+    Document,
+    Media,
+}
+fn kind(path: &str) -> Option<Kind> {
+    let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
+    match ext.as_str() {
+        "nxs" | "nxa" => Some(Kind::Document),
+        "json"
+            if ["albums/", "presets/", "settings/"]
+                .iter()
+                .any(|dir| path.starts_with(dir)) =>
+        {
+            Some(Kind::Document)
+        }
+        "jpg" | "jpeg" | "png" | "tif" | "tiff" | "heic" | "heif" | "avif" | "webp" | "nef"
+        | "nrw" | "dng" | "arw" | "cr2" | "cr3" | "raf" | "orf" | "rw2" | "mov" | "mp4" | "m4v"
+        | "avi" | "mkv" => Some(Kind::Media),
+        _ => None,
+    }
+}
+fn validate(path: &str, value: &Value) -> Result<()> {
+    if !value.is_object() {
+        return Err(Error::InvalidDocument);
+    }
+    nx_core::guard_document(value).map_err(|_| Error::InvalidDocument)?;
+    let size = serde_json::to_vec(value)?.len();
+    if size > LIMIT {
+        return Err(Error::TooLarge);
+    }
+    if path.to_ascii_lowercase().ends_with(".nxs") {
+        if size > 256 << 10 {
+            return Err(Error::TooLarge);
+        }
+        nx_core::sidecar_bytes(value).map_err(|_| Error::InvalidDocument)?;
+    } else if path.to_ascii_lowercase().ends_with(".nxa") {
+        if nx_contract::Nxa::from_json(&value.to_string())
+            .map_err(|_| Error::InvalidDocument)?
+            .is_read_only()
+        {
+            return Err(Error::InvalidDocument);
+        }
+    }
+    Ok(())
+}
+
+fn digest(path: &Path) -> Result<String> {
+    let mut sha = Sha256::new();
+    std::io::copy(&mut File::open(path)?, &mut sha)?;
+    Ok(format!("{:x}", sha.finalize()))
+}
+fn guard_link(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => Err(Error::InvalidPath),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+fn walk(root: &Path, dir: &Path, files: &mut Vec<String>) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let ty = entry.file_type()?;
+        if entry.file_name().to_string_lossy().starts_with('.') || ty.is_symlink() {
+            continue;
+        }
+        if ty.is_dir() {
+            walk(root, &path, files)?;
+        } else if ty.is_file() {
+            let name = path
+                .strip_prefix(root)
+                .map_err(|_| Error::InvalidPath)?
+                .to_str()
+                .ok_or(Error::InvalidPath)?
+                .replace(std::path::MAIN_SEPARATOR, "/");
+            if kind(&name).is_some() {
+                relative(&name)?;
+                files.push(name)
+            }
+        }
+    }
+    Ok(())
+}
+/// Object fields merge independently. Arrays and scalar edits are indivisible.
+fn merge_value(
+    base: Option<&Value>,
+    left: Option<&Value>,
+    right: Option<&Value>,
+) -> Result<Option<Value>> {
+    if left == base || left == right {
+        return Ok(right.cloned());
+    }
+    if right == base {
+        return Ok(left.cloned());
+    }
+    let (Some(Value::Object(l)), Some(Value::Object(r))) = (left, right) else {
+        return Err(Error::Conflict);
+    };
+    let b = base.and_then(Value::as_object);
+    let mut merged = serde_json::Map::new();
+    for k in l.keys().chain(r.keys()).collect::<BTreeSet<_>>() {
+        if let Some(value) = merge_value(b.and_then(|m| m.get(k)), l.get(k), r.get(k))? {
+            merged.insert(k.clone(), value);
+        }
+    }
+    Ok(Some(Value::Object(merged)))
+}
+
+fn reconcile(base: &Records, local: &Records, remote: &Records) -> Result<Records> {
+    let mut out = remote.clone();
+    for (path, l) in local {
+        let b = base.get(path);
+        if b == Some(l) {
+            continue;
+        }
+        let Some(r) = remote.get(path) else {
+            out.insert(path.clone(), l.clone());
+            continue;
+        };
+        if b == Some(r) {
+            out.insert(path.clone(), l.clone());
+            continue;
+        }
+        if l.deleted.is_some() && r.deleted.is_some() {
+            continue;
+        }
+        if l.deleted.is_none() && r.deleted.is_none() {
+            if l.media.is_some()
+                && l.media.as_ref().map(|m| &m.sha) == r.media.as_ref().map(|m| &m.sha)
+            {
+                continue;
+            }
+            if l.document.is_some() && r.document.is_some() {
+                if let Ok(Some(doc)) = merge_value(
+                    b.and_then(|v| v.document.as_ref()),
+                    l.document.as_ref(),
+                    r.document.as_ref(),
+                ) {
+                    let mut combined = r.clone();
+                    combined.document = Some(doc);
+                    combined.validate()?;
+                    out.insert(path.clone(), combined);
+                    continue;
+                }
+            }
+        }
+        // The non-deleted edit always survives under a second, explicit name.
+        let mut other = if l.deleted.is_some() {
+            out.insert(path.clone(), l.clone());
+            r.clone()
+        } else {
+            l.clone()
+        };
+        let (stem, ext) = path.rsplit_once('.').ok_or(Error::InvalidPath)?;
+        other.id = id();
+        other.conflict = Some(path.clone());
+        other.path = format!("{stem} (conflict {}).{ext}", &other.id[..8]);
+        out.insert(other.path.clone(), other);
+    }
+    Ok(out)
+}
+
+pub struct LibrarySync {
+    root: PathBuf,
+    work: PathBuf,
+    key: Recovery,
+    state: State,
+    _lock: File,
+}
+
+impl LibrarySync {
+    pub fn open(root: &Path, key: Recovery) -> Result<Self> {
+        let root = fs::canonicalize(root)?;
+        let work = root.join(".znsh");
+        guard_link(&work)?;
+        fs::create_dir_all(&work)?;
+        let lock = work.join("sync.lock");
+        guard_link(&lock)?;
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(lock)?;
+        FileExt::try_lock_exclusive(&lock).map_err(|_| Error::Locked)?;
+        let file = work.join("state.age");
+        guard_link(&file)?;
+        let state = if file.exists() {
+            serde_json::from_slice(&key.open(&fs::read(file)?)?)?
+        } else {
+            State::default()
+        };
+        Ok(Self {
+            root,
+            work,
+            key,
+            state,
+            _lock: lock,
+        })
+    }
+    fn save(&self) -> Result<()> {
+        atomic(
+            &self.work.join("state.age"),
+            &self.key.seal(&serde_json::to_vec(&self.state)?)?,
+        )
+    }
+    fn path(&self, name: &str) -> Result<PathBuf> {
+        relative(name)?;
+        let mut p = self.root.clone();
+        for part in name.split('/') {
+            p.push(part);
+            guard_link(&p)?;
+        }
+        Ok(p)
+    }
+    pub fn policy(&mut self, folder: &str, policy: Policy) -> Result<()> {
+        if !folder.is_empty() {
+            self.path(folder)?;
+        }
+        self.state.folders.insert(folder.to_owned(), policy);
+        self.save()
+    }
+    fn mode(&self, path: &str) -> Policy {
+        self.state
+            .folders
+            .iter()
+            .filter(|(f, _)| {
+                f.is_empty()
+                    || path
+                        .strip_prefix(f.as_str())
+                        .is_some_and(|tail| tail.starts_with('/'))
+            })
+            .max_by_key(|(f, _)| f.len())
+            .map(|(_, p)| *p)
+            .unwrap_or_default()
+    }
+    pub fn trash(&mut self, path: &str) -> Result<()> {
+        self.mark(path, true)
+    }
+    pub fn restore(&mut self, path: &str) -> Result<()> {
+        self.mark(path, false)
+    }
+    fn mark(&mut self, path: &str, delete: bool) -> Result<()> {
+        let mut item = self
+            .state
+            .pending
+            .get(path)
+            .or_else(|| self.state.base.get(path))
+            .cloned()
+            .ok_or(Error::NotFound)?;
+        if item.purged() {
+            return Err(Error::NotFound);
+        }
+        if delete && item.deleted.is_none() {
+            item.deleted = Some(now());
+        }
+        if !delete {
+            item.deleted = None;
+        }
+        self.state.pending.insert(path.to_owned(), item);
+        self.save()
+    }
+    pub fn purge(&mut self, path: &str) -> Result<()> {
+        let mut item = self.state.base.get(path).cloned().ok_or(Error::NotFound)?;
+        if !item
+            .deleted
+            .is_some_and(|t| now().saturating_sub(t) >= MONTH)
+            || self.state.pending.contains_key(path)
+        {
+            return Err(Error::Conflict);
+        }
+        item.document = None;
+        item.media = None;
+        self.state.pending.insert(path.to_owned(), item);
+        self.save()
+    }
+
+    fn unpack(&self, files: &Files) -> Result<(String, Records)> {
+        let header = files.get("vault.age").ok_or(Error::VaultMismatch)?;
+        let vault = String::from_utf8(self.key.open(header)?).map_err(|_| Error::VaultMismatch)?;
+        if !opaque(&vault)
+            || self
+                .state
+                .vault
+                .as_ref()
+                .is_some_and(|known| *known != vault)
+        {
+            return Err(Error::VaultMismatch);
+        }
+        let mut records = Records::new();
+        for (file, data) in files {
+            if file == "vault.age" {
+                continue;
+            }
+            let (owner, item): (String, Record) = serde_json::from_slice(&self.key.open(data)?)?;
+            if owner != vault || item.file() != *file {
+                return Err(Error::VaultMismatch);
+            }
+            item.validate()?;
+            self.path(&item.path)?;
+            if records.insert(item.path.clone(), item).is_some() {
+                return Err(Error::Integrity);
+            }
+        }
+        if self
+            .state
+            .base
+            .iter()
+            .any(|(path, v)| records.get(path).is_none_or(|r| r.id != v.id))
+        {
+            return Err(Error::VaultMismatch);
+        }
+        Ok((vault, records))
+    }
+
+    fn scan(&mut self, media: Option<&dyn MediaStore>, report: &mut Report) -> Result<Records> {
+        let mut local = self.state.base.clone();
+        let mut files = vec![];
+        walk(&self.root, &self.root, &mut files)?;
+        for path in files {
+            let p = self.path(&path)?;
+            let mut item = local
+                .get(&path)
+                .cloned()
+                .unwrap_or_else(|| Record::new(&path));
+            match kind(&path) {
+                Some(Kind::Document) => {
+                    let value = read_document(&p)?;
+                    validate(&path, &value)?;
+                    item.document = Some(value);
+                }
+                Some(Kind::Media) if self.mode(&path) != Policy::Off && media.is_some() => {
+                    let m = p.metadata()?;
+                    let stamp = m
+                        .modified()?
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_err(|_| Error::LocalIo)?
+                        .as_nanos();
+                    let sha = match self.state.cached.get(&path) {
+                        Some((len, t, s)) if *len == m.len() && *t == stamp => s.clone(),
+                        _ => digest(&p)?,
+                    };
+                    self.state
+                        .cached
+                        .insert(path.clone(), (m.len(), stamp, sha.clone()));
+                    if item.media.as_ref().is_none_or(|a| a.sha != sha) {
+                        let asset =
+                            self.state
+                                .uploads
+                                .entry(path.clone())
+                                .or_insert_with(|| Asset {
+                                    sha: sha.clone(),
+                                    size: m.len(),
+                                    object: id(),
+                                });
+                        if asset.sha != sha {
+                            *asset = Asset {
+                                sha,
+                                size: m.len(),
+                                object: id(),
+                            };
+                        }
+                        let asset = asset.clone();
+                        self.save()?;
+                        let checkpoint = self.work.join(format!("{}.upload", asset.object));
+                        guard_link(&checkpoint)?;
+                        let backend = media.ok_or(Error::NeedsMedia)?;
+                        match backend.put(&asset.object, &p, &checkpoint) {
+                            Err(Error::RemoteChanged) => {
+                                // A previous MOVE might have succeeded before a lost reply.
+                                let verify = self.work.join(format!("{}.verify", asset.object));
+                                guard_link(&verify)?;
+                                backend.get(&asset.object, &verify, asset.size)?;
+                                if digest(&verify)? != asset.sha {
+                                    return Err(Error::Integrity);
+                                }
+                                fs::remove_file(verify)?;
+                            }
+                            Err(
+                                error @ (Error::Network
+                                | Error::Auth
+                                | Error::Quota
+                                | Error::RateLimit
+                                | Error::Unsupported
+                                | Error::NotFound),
+                            ) => {
+                                report.deferred.insert(path.clone(), error.to_string());
+                                continue;
+                            }
+                            result => result?,
+                        }
+                        if digest(&p)? != asset.sha {
+                            return Err(Error::Conflict);
+                        }
+                        item.media = Some(asset);
+                        report.uploaded += 1;
+                    }
+                }
+                _ => continue,
+            }
+            if item.deleted.is_some() && self.state.base.get(&path) == Some(&item) {
+                // An offline or excluded folder can still have the original.
+                // Only an explicit restore revives an unchanged tombstone.
+                continue;
+            }
+            item.deleted = None;
+            if self.state.pending.contains_key(&path) && self.state.base.get(&path) != Some(&item) {
+                return Err(Error::Conflict);
+            }
+            local.insert(path, item);
+        }
+        local.extend(self.state.pending.clone());
+        Ok(local)
+    }
+    pub fn sync(
+        &mut self,
+        git: &mut dyn ConfigStore,
+        media: Option<&dyn MediaStore>,
+        initialize: bool,
+    ) -> Result<Report> {
+        let mut report = Report::default();
+        let mut local = None;
+        for _ in 0..3 {
+            let checkout = git.pull()?;
+            let fresh = checkout.is_none();
+            let mut files = checkout.unwrap_or_default();
+            let (vault, remote) = if fresh {
+                if !initialize || self.state.vault.is_some() {
+                    return Err(Error::VaultMismatch);
+                }
+                let vault = id();
+                files.insert("vault.age".into(), self.key.seal(vault.as_bytes())?);
+                (vault, Records::new())
+            } else {
+                self.unpack(&files)?
+            };
+            if local.is_none() {
+                local = Some(self.scan(media, &mut report)?);
+            }
+            let current = local.as_ref().ok_or(Error::LocalIo)?;
+            let merged = reconcile(&self.state.base, current, &remote)?;
+            if report
+                .deferred
+                .keys()
+                .any(|path| merged.get(path) != self.state.base.get(path))
+            {
+                // Do not advance the common ancestor past a pending local edit.
+                return Err(Error::Conflict);
+            }
+            let mut names = BTreeSet::new();
+            for path in merged.keys() {
+                if !names.insert(path.to_lowercase()) {
+                    return Err(Error::Conflict);
+                }
+            }
+            if merged != remote || fresh {
+                for (name, item) in &merged {
+                    item.validate()?;
+                    if Some(item) != remote.get(name) {
+                        let data = serde_json::to_vec(&(&vault, item))?;
+                        files.insert(item.file(), self.key.seal(&data)?);
+                    }
+                }
+                match git.publish(&files) {
+                    Err(Error::RemoteChanged) => continue,
+                    result => result?,
+                }
+                report.published = true;
+            }
+            for (path, item) in &merged {
+                let p = self.path(path)?;
+                let old = current.get(path);
+                if item.purged() {
+                    if let Some(asset) = self.state.base.get(path).and_then(|r| r.media.as_ref()) {
+                        if self.state.pending.get(path).is_some_and(Record::purged) {
+                            self.state.cleanup.insert(asset.object.clone());
+                        }
+                    }
+                    let parked = self.work.join(format!("{}.trash", item.id));
+                    guard_link(&parked)?;
+                    if parked.exists() {
+                        fs::remove_file(parked)?;
+                    }
+                    continue;
+                }
+                if item.deleted.is_some() {
+                    if p.exists() && (item.document.is_some() || self.mode(path) != Policy::Off) {
+                        let prior = self
+                            .state
+                            .base
+                            .get(path)
+                            .filter(|_| self.state.pending.contains_key(path))
+                            .or(old);
+                        if !matches_disk(&p, prior)? {
+                            return Err(Error::Conflict);
+                        }
+                        let parked = self.work.join(format!("{}.trash", item.id));
+                        guard_link(&parked)?;
+                        fs::rename(&p, parked)?;
+                    }
+                } else if let Some(doc) = &item.document {
+                    if p.exists() && matches_disk(&p, Some(item))? {
+                        continue;
+                    }
+                    if p.exists() && !matches_disk(&p, old)? {
+                        return Err(Error::Conflict);
+                    }
+                    fs::create_dir_all(p.parent().ok_or(Error::InvalidPath)?)?;
+                    if path.to_ascii_lowercase().ends_with(".nxs") {
+                        nx_core::write_sidecar(&p, &serde_json::to_vec(doc)?)
+                            .map_err(|_| Error::InvalidDocument)?;
+                    } else {
+                        atomic(&p, &serde_json::to_vec(doc)?)?;
+                    }
+                } else if let Some(ref asset) = item.media {
+                    let parked = self.work.join(format!("{}.trash", item.id));
+                    guard_link(&parked)?;
+                    if !p.exists() && parked.exists() && digest(&parked)? == asset.sha {
+                        fs::create_dir_all(p.parent().ok_or(Error::InvalidPath)?)?;
+                        fs::rename(parked, &p)?;
+                    }
+                    if p.exists()
+                        && self.mode(path) != Policy::Off
+                        && old.is_some_and(|r| r.media != item.media)
+                    {
+                        if !matches_disk(&p, old)? {
+                            return Err(Error::Conflict);
+                        }
+                        let replaced = self.work.join(format!("{}.previous", id()));
+                        fs::rename(&p, replaced)?;
+                    }
+                }
+            }
+            self.state.vault = Some(vault);
+            self.state.base = merged;
+            self.state.pending.clear();
+            self.state
+                .uploads
+                .retain(|path, _| report.deferred.contains_key(path) || media.is_none());
+            self.save()?;
+            for (path, item) in &self.state.base {
+                if item.deleted.is_some() {
+                    if !item.purged() {
+                        report.trash.push(path.clone());
+                    }
+                    continue;
+                }
+                report.items.push(path.clone());
+                if item.conflict.is_some() {
+                    report.conflicts.push(path.clone());
+                }
+                if item.media.is_some() && !self.path(path)?.exists() {
+                    fs::create_dir_all(self.path(path)?.parent().ok_or(Error::InvalidPath)?)?;
+                    if self.mode(path) == Policy::Offline && media.is_some() {
+                        match self.download(path, media.ok_or(Error::NeedsMedia)?) {
+                            Ok(()) => report.downloaded += 1,
+                            Err(error) => {
+                                report.deferred.insert(path.clone(), error.to_string());
+                                report.online.push(path.clone());
+                            }
+                        }
+                    } else {
+                        report.online.push(path.clone());
+                    }
+                }
+            }
+            if let Some(backend) = media {
+                for object in self.state.cleanup.clone() {
+                    if !self
+                        .state
+                        .base
+                        .values()
+                        .any(|r| r.media.as_ref().is_some_and(|a| a.object == object))
+                    {
+                        backend.remove(&object)?;
+                    }
+                    self.state.cleanup.remove(&object);
+                    self.save()?;
+                }
+            }
+            return Ok(report);
+        }
+        Err(Error::RemoteChanged)
+    }
+    fn asset(&self, path: &str) -> Result<&Asset> {
+        self.state
+            .base
+            .get(path)
+            .filter(|r| r.deleted.is_none())
+            .and_then(|r| r.media.as_ref())
+            .ok_or(Error::NotFound)
+    }
+    pub fn download(&self, path: &str, media: &dyn MediaStore) -> Result<()> {
+        let asset = self.asset(path)?;
+        let p = self.path(path)?;
+        if p.exists() {
+            return if digest(&p)? == asset.sha {
+                Ok(())
+            } else {
+                Err(Error::Conflict)
+            };
+        }
+        let part = self.work.join(format!("{}.part", asset.object));
+        guard_link(&part)?;
+        media.get(&asset.object, &part, asset.size)?;
+        if part.metadata()?.len() != asset.size || digest(&part)? != asset.sha {
+            fs::remove_file(part)?;
+            return Err(Error::Integrity);
+        }
+        fs::create_dir_all(p.parent().ok_or(Error::InvalidPath)?)?;
+        // Refuse to replace an original created during the download.
+        fs::hard_link(&part, &p)?;
+        fs::remove_file(part)?;
+        Ok(())
+    }
+    pub fn evict(&self, path: &str, media: &dyn MediaStore) -> Result<()> {
+        let asset = self.asset(path)?;
+        if self.mode(path) == Policy::Offline {
+            return Err(Error::Conflict);
+        }
+        let p = self.path(path)?;
+        let check = self.work.join(format!("{}.verify", asset.object));
+        guard_link(&check)?;
+        media.get(&asset.object, &check, asset.size)?;
+        let valid = digest(&check)? == asset.sha;
+        fs::remove_file(check)?;
+        if !valid {
+            return Err(Error::Integrity);
+        }
+        if digest(&p)? != asset.sha {
+            return Err(Error::Conflict);
+        }
+        fs::remove_file(p)?;
+        Ok(())
+    }
+}
+
+fn read_document(path: &Path) -> Result<Value> {
+    let bytes = read_limited(File::open(path)?, LIMIT)?;
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("nxs"))
+    {
+        nx_core::sidecar_value(&bytes).map_err(|_| Error::InvalidDocument)
+    } else {
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+}
+
+fn matches_disk(path: &Path, item: Option<&Record>) -> Result<bool> {
+    let Some(item) = item else { return Ok(false) };
+    if let Some(ref doc) = item.document {
+        let value = read_document(path)?;
+        return Ok(&value == doc);
+    }
+    if let Some(ref media) = item.media {
+        return Ok(digest(path)? == media.sha);
+    }
+    Ok(false)
+}
+
+impl LibrarySync {
+    pub fn keep_conflict(&mut self, path: &str) -> Result<()> {
+        let mut record = self.state.base.get(path).cloned().ok_or(Error::NotFound)?;
+        if record.deleted.is_some() || record.conflict.take().is_none() {
+            return Err(Error::Conflict);
+        }
+        self.state.pending.insert(path.to_owned(), record);
+        self.save()
+    }
+    pub fn save_document(&self, path: &str, text: &str) -> Result<()> {
+        if kind(path) != Some(Kind::Document) || path.to_ascii_lowercase().ends_with(".nxs") {
+            return Err(Error::InvalidPath);
+        }
+        let value: Value = serde_json::from_str(text)?;
+        validate(path, &value)?;
+        let p = self.path(path)?;
+        fs::create_dir_all(p.parent().ok_or(Error::InvalidPath)?)?;
+        if p.exists() {
+            validate(path, &read_document(&p)?)?;
+        }
+        atomic(&p, &serde_json::to_vec(&value)?)
+    }
+    pub fn policies(&self) -> &BTreeMap<String, Policy> {
+        &self.state.folders
+    }
+    pub(crate) fn edit_target(&self, path: &str) -> Result<PathBuf> {
+        if kind(path) != Some(Kind::Media) {
+            return Err(Error::InvalidPath);
+        }
+        let file = self.path(path)?;
+        if !file.is_file()
+            && !self
+                .state
+                .base
+                .get(path)
+                .is_some_and(|r| r.media.is_some() && r.deleted.is_none())
+        {
+            return Err(Error::NotFound);
+        }
+        fs::create_dir_all(file.parent().ok_or(Error::InvalidPath)?)?;
+        Ok(file)
+    }
+}
+
+/// Check local changes without opening files or making a network request.
+pub(crate) fn local_revision(root: &Path) -> Result<[u8; 32]> {
+    let mut paths = vec![];
+    walk(root, root, &mut paths)?;
+    paths.sort_unstable();
+    let mut hash = Sha256::new();
+    for path in paths {
+        let m = root.join(&path).metadata()?;
+        hash.update(path.as_bytes());
+        hash.update(m.len().to_le_bytes());
+        let modified = m
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        hash.update(modified.as_nanos().to_le_bytes());
+    }
+    Ok(hash.finalize().into())
+}

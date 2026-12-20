@@ -298,8 +298,9 @@ fn color_profile_rejects_tone_or_cube_outside_u16() {
 
 #[test]
 fn sidecar_label_and_crop_match_the_spec() {
-    assert_eq!(Label::parse("red").unwrap().as_str(), "red");
-    assert_eq!(Label::parse("pink"), Err(Error::Shape));
+    for (n,expected) in [(-1,None),(0,Some(0)),(9,Some(9)),(10,None)] {
+        assert_eq!(Label::new(n).ok().map(Label::value),expected);
+    }
     let crop = Crop::parse("1,2,3,4,0.5").unwrap();
     assert_eq!(
         (crop.x, crop.y, crop.w, crop.h, crop.angle),

@@ -19,7 +19,7 @@ test("shows folders, grid, and edit", async () => {
   expect(app.texts()).toContain("CC-BY");
   expect(app.texts()).toContain("bird");
   expect(app.texts()).toContain("protected");
-  expect(app.texts()).toContain("red");
+  expect(app.texts()).toContain("9");
   expect(app.texts()).toContain("1710000000");
   expect(app.texts()).toContain("37774900,-122419400");
   expect(app.texts()).toContain("10,20,30,40,0");
@@ -48,15 +48,15 @@ test("shows folders, grid, and edit", async () => {
   expect(app.texts()).toContain("recording");
   expect(app.texts()).toContain("running");
   expect(app.texts()).toContain("frames 1");
-  expect(app.texts()).toContain("frames 2");
-  expect(app.texts()).toContain("frames 3");
-  expect(app.texts()).toContain("frames 4");
-  expect(app.texts()).toContain("frames 5");
-  expect(app.texts()).toContain("frames 6");
-  expect(app.texts()).toContain("frames 7");
-  expect(app.texts()).toContain("frames 8");
-  expect(app.texts()).toContain("frames 9");
-  expect(app.texts()).toContain("frames 10");
-  expect(app.texts()).toContain("frames 11");
-  expect(app.texts()).toContain("frames 12");
+});
+
+test("private sync exposes storage choices and the linked editing notice", async () => {
+  const app = await open("./App.tsx", { platform: "linux" });
+  await app.press("text:Cloud sync");
+  expect(app.texts()).toContain("Folder availability");
+  expect(app.texts()).toContain("Same-name RAW and JPEG in one folder share ratings, labels and adjustments. Editing either changes both.");
+  await app.press("text:Connect storage");
+  expect(app.texts()).toContain("Private Git · HTTPS");
+  expect(app.texts()).toContain("S3");
+  expect(app.texts()).toContain("WebDAV");
 });
