@@ -209,7 +209,7 @@ pub(super) fn oldest(root: &Path) -> Result<Value> {
 pub(super) fn recover_reporting(
     library: &mut Catalog,
     request: &Request,
-    mut progress: impl FnMut(usize, usize) -> bool,
+    progress: impl Fn(usize, usize) -> bool,
 ) -> Result<Value> {
     ensure!(library.root == request.root, "Choose the original library");
     let file = Draft::open(&library.root, &request.name)?;
@@ -283,10 +283,10 @@ pub(super) fn recover_reporting(
             "applyNames" => {
                 let org: Organization = serde_json::from_value(edit.patch)?;
                 let mode = crate::Placement::parse(&org.placement, &org.folder)?;
-                library.apply_files(&targets, &org.pattern, mode, &org.digest, &mut progress)?;
+                library.apply_files(&targets, &org.pattern, mode, &org.digest, progress)?;
             }
             action => {
-                library.edit_reporting(&targets, &edit.patch, action, &mut progress)?;
+                library.edit_reporting(&targets, &edit.patch, action, progress)?;
                 library.flush_edits()?;
             }
         }
