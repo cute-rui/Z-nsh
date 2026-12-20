@@ -388,6 +388,12 @@ impl Worker {
                 self.send(json!({"message":"Program launched"}));
                 return Ok(());
             }
+            "detectEyes" => {
+                ensure!(paths.len() == 1, "Choose one portrait");
+                let eyes = session.detect_eyes(selected()?)?;
+                self.send(json!({"eyes":eyes,"token":request.token}));
+                return Ok(());
+            }
             "soundtrack" => {
                 let result = crate::soundtrack::track(session, name, &request.pattern);
                 self.send(json!({"soundtrack":result.unwrap_or_default(),"token":request.token}));

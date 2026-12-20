@@ -196,6 +196,14 @@ function Studio() {
   const strength=signal(0.5);
   const opacity=signal(100);
   const layers=():Fields[]=>edits().adjust?.local||[];
+  const eyeToken=()=>JSON.stringify([page().root,page().revision,selected(),edits()]);
+  const eyes=signal<{token:string,items:Fields[]}|null>(null);
+  const proposals=()=>eyes()?.token===eyeToken()&&section()==="Masks"&&right()==="Edit"&&!before()?eyes()?.items:undefined;
+  function findEyes(){
+    if(selected().length!==1){failure.set(t("Choose one portrait"));return;}
+    scope.set("Selection");paired.set(false);before.set(false);mark.set("");eyes.set(null);
+    view();submit("detectEyes",{token:eyeToken()});
+  }
   const white=()=>edits().adjust?.wb||{};
   function markPhoto(name:string){
     if(mark()===name){mark.set("");return;}
@@ -431,6 +439,7 @@ function Studio() {
       if (event.metadata) metadata.set(event.metadata);
       if(event.locations && event.token===String(placeRequest))places.set(event.locations);
       if(event.creditPreview) sample.set({token:event.token,src:event.creditPreview});
+      if(event.eyes && event.token===eyeToken()) eyes.set({token:event.token,items:event.eyes});
       if (event.names) namePlan.set({...event.names,token:event.token});
       if (event.trashRoot===page().root && event.localTrash) trash.set(event.localTrash);
       if (event.page) {
@@ -771,6 +780,7 @@ function Studio() {
                 <Text style={{color: "#ffffff"}}>{item.name + "  ·  " + item.frame.width + " × " + item.frame.height}</Text>
                 <DevelopCanvas frame={item.frame} zoom={zoom()} fitWidth={viewer().length===1?(expanded()?960:580):300}
                   mode={selected().length===1 && selected()[0]===item.name && !before() && right()==="Edit" && scope()==="Selection" ? mark() : ""}
+                  proposals={selected()[0]===item.name?proposals()?.map(p=>p.geometry):undefined}
                   radius={radius()/100} exposure={strength()} opacity={opacity()/100}
                   sample={(x,y)=>{mark.set("");apply("gray",{patch:{x,y}});}}
                   paint={layer=>{
@@ -940,6 +950,18 @@ function Studio() {
               </View>:null}
               {section()==="Masks"?<View style={{gap:8}}>
                 <Text style={small()}>{t("Choose a tool and drag on the photo. Choose it again to pan.")}</Text>
+                <Button text="Find red eyes" press={findEyes}/>
+                {proposals()?<View style={{gap:5}}>
+                  <Text style={small()}>{proposals()!.length?t("Check the rings on the photo")+" · "+proposals()!.length:t("No paired red eyes found. Use the red-eye brush to select a pupil.")}</Text>
+                  <View style={row}>
+                    {proposals()!.length?<Button active text="Correct marked eyes" press={()=>{
+                      const masks=proposals();
+                      if(!masks||masks.length+layers().length>64){failure.set("At most 64 masks per photo");return;}
+                      scope.set("Selection");edit({adjust:{local:[...layers(),...masks]}});eyes.set(null);
+                    }}/>:null}
+                    <Button text="Dismiss" press={()=>eyes.set(null)}/>
+                  </View>
+                </View>:null}
                 <Choices values={["point","radial","gradient","brush","redEye","heal","soften"]} value={mark()} choose={markPhoto}/>
                 <View style={row}>{(mark()==="heal"?[0.2,0.5,1,2,3]:[1,3,5,10,20,40]).map(n=><Button text={n+"%"} active={radius()===n} press={()=>radius.set(n)}/>)}</View>
                 <Text style={small()}>{t("Radius · percent of the shorter edge")}</Text>

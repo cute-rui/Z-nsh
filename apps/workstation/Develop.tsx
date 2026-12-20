@@ -37,6 +37,7 @@ export function stroke(type:string,path:Point[],width:number,height:number,radiu
 
 export function DevelopCanvas(props:{
   frame:Frame,zoom:string,fitWidth:number,mode:string,
+  proposals?:{x:number,y:number,radius:number}[],
   radius:number,exposure:number,opacity:number,
   sample:(x:number,y:number)=>void,paint:(item:Mark)=>void
 }){
@@ -72,6 +73,11 @@ export function DevelopCanvas(props:{
     onResponderRelease={finish}
     onResponderTerminate={()=>path.set([])}>
     <Image src={props.frame.src} style={{pointerEvents:"none",width:w(),height:h(),objectFit:"contain"}}/>
+    {(props.proposals||[]).map(eye=>{
+      const r=Math.max(6,eye.radius*Math.min(w(),h()));
+      return <View style={{pointerEvents:"none",position:"absolute",left:eye.x*w()-r,top:eye.y*h()-r,
+        width:2*r,height:2*r,borderRadius:r,borderWidth:2,borderColor:"#ffde61"}}/>;
+    })}
     {path().map(p=><View style={{pointerEvents:"none",position:"absolute",
       left:p[0]*w()-radius(),top:p[1]*h()-radius(),width:radius()*2,height:radius()*2,
       borderRadius:radius(),borderWidth:1,borderColor:"#ffffff",backgroundColor:"#10c9b23b"}}/>)}

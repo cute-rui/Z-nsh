@@ -425,3 +425,42 @@ fn projective_light_and_optical_controls_preserve_the_original() -> Result<()> {
     assert_eq!(std::fs::read(&path)?, bytes);
     Ok(())
 }
+
+#[test]
+fn paired_red_eye_proposals_are_non_destructive_and_keep_catchlights() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let path = root.join("portrait.tif");
+    let mut frame = ImageBuffer::from_pixel(240, 160, Rgb([43000u16, 34000, 32000]));
+    for (cx, cy) in [(81i32, 62i32), (147, 65), (41, 128)] {
+        for y in cy - 10..=cy + 10 {
+            for x in cx - 10..=cx + 10 {
+                let distance = (x - cx).pow(2) + (y - cy).pow(2);
+                if distance <= 100 {
+                    frame[(x as u32, y as u32)] = Rgb(if distance <= 25 {
+                        [54000, 4500, 6000]
+                    } else {
+                        [6000, 7000, 9000]
+                    });
+                }
+            }
+        }
+    }
+    frame[(81, 62)] = Rgb([65535; 3]);
+    frame.save(&path)?;
+    let mut catalog = nx_studio::catalog::Catalog::open(root)?;
+    catalog.scan(|_| true)?;
+    let proposed = catalog.detect_eyes("portrait.tif")?;
+    assert_eq!(proposed.len(), 2);
+    assert!(!root.join("portrait.nxs").exists());
+    let edit = json!({"adjust":{"local":proposed}});
+    catalog.edit(&["portrait.tif".to_string()], &edit, "edit")?;
+    let doc = nx_core::sidecar_value(&std::fs::read(root.join("portrait.nxs"))?)?;
+    let fixed = render(root, &path, &doc, &Output::default())?.pixels;
+    assert_eq!(fixed[(81, 62)], frame[(81, 62)]);
+    assert!(fixed[(82, 62)][0] < 12000);
+    assert!(fixed[(147, 65)][0] < 12000);
+    assert_eq!(fixed[(41, 128)], frame[(41, 128)]);
+    assert!(catalog.detect_eyes("portrait.tif")?.is_empty());
+    Ok(())
+}
