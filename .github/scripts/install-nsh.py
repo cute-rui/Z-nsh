@@ -8,6 +8,8 @@ import zipfile
 
 release = "0.8.1"
 digests = {
+    "macos-arm64.tar.gz": "9ecbf28fb7ecca8793c07adda622df5aaed51bf16bdd148c98738750f2f12c55",
+    "macos-linker.tar.gz": "bd1ee3f38c619407895bdb4d7856f15fca6f49e3d172a3e7acc21acda8ee2ebb",
     "linux-x86_64.tar.gz": "3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076",
     "windows-x86_64.zip": "8f9f818b5fa36c576adc910689842fe241c919b59fe4fff51d45caacda79d274",
     "linux-linker.tar.gz": "81c171a359083c927671bc6da4b3619b1f303bf42b12f8dba801b4dc1bcf9f13",
@@ -17,6 +19,8 @@ digests = {
 work = Path(os.environ["RUNNER_TEMP"]) / "native-shell"
 work.mkdir(exist_ok=True)
 cli = "windows-x86_64.zip" if os.name == "nt" else "linux-x86_64.tar.gz"
+if sys.platform == "darwin":
+    cli = "macos-arm64.tar.gz"
 for target in [cli] + [name + ".tar.gz" for name in sys.argv[1:]]:
     archive = work / ("nsh-" + target)
     url = f"https://github.com/longbridge/nsh/releases/download/v{release}/{archive.name}"

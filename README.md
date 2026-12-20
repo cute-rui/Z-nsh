@@ -4,6 +4,8 @@ The Android camera companion and desktop imaging workstation share Rust library 
 
 ## Workstation
 
+The PR builds include Windows x64, Linux x64 and macOS for Apple silicon. Keep the helpers together with the application. The macOS CI build uses ad hoc signatures for testing. Distribution requires a publisher identity and notarization.
+
 Open an existing folder by absolute path. **Refresh** indexes changes made outside the app. Choose **Import** for a mounted card, an optional backup volume, date or camera folders and a filename template. Originals with the same base name share one sequence number. Matching content is skipped and name collisions receive a suffix.
 
 **Watch this folder** checks the selected directory every two seconds while idle and reindexes that directory after an entry change. Use **Refresh** for edits made in place, nested folders, or a full scan. In the grid, **Sequence** groups nearby exposures. Choose **Set as cover** to pin a representative exposure. The edit scope defaults to the selection. Switch to **Cover** or **Sequence** to edit the representative or the entire group.

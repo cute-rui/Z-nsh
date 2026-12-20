@@ -36,7 +36,7 @@ def main():
                 url.password is not None or url.query or url.fragment):
             parser.error("Use a public HTTPS artifact URL without credentials or a query string")
         identity = (e["platform"], e["product"], e["build"])
-        if (identity in seen or e["platform"] not in {"android","linux","windows","firmware"}
+        if (identity in seen or e["platform"] not in {"android","linux","macos","windows","firmware"}
                 or type(e["build"]) is not int or not 0 < e["build"] < 2**63
                 or not e["version"] or not e["product"]):
             parser.error("Invalid or duplicate product, platform or build")

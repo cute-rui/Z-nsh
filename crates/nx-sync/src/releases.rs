@@ -160,6 +160,7 @@ fn stage(dir: &Path, e: &Entry, stop: &AtomicBool, status: &View) -> Result<Path
         "android" => "apk",
         "windows" => "exe",
         "linux" => "tar.gz",
+        "macos" => "zip",
         "firmware" => "bin",
         _ => return Err(Error::Unsupported),
     };

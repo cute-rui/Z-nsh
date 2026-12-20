@@ -20,7 +20,7 @@ Keep the Ed25519 signing key offline. Use the final platform-signed installers, 
 ]
 ```
 
-For `android`, `windows` and `linux` use the exact application ID and integer build value in the packaged application's `nsh.json`. Supply a single APK, a Windows installer or a Linux tar.gz archive for the target channel. Maintain a separate feed per CPU architecture. For `firmware` use the exact model string reported by the camera and a dotted numeric version. Unrecognized versions cannot be ordered safely.
+For `android`, `windows`, `macos` and `linux` use the exact application ID and integer build value in the packaged application's `nsh.json`. Supply a single APK, a Windows installer, a macOS ZIP containing the signed app or a Linux tar.gz archive for the target channel. Maintain a separate feed per CPU architecture. For `firmware` use the exact model string reported by the camera and a dotted numeric version. Unrecognized versions cannot be ordered safely.
 
 Use Python with the `cryptography` package and an existing Ed25519 PEM key. The tool writes a new file and prints the public key in base64. Keep the private key and input files outside the repository and PR workflows.
 

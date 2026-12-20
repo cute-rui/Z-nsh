@@ -21,7 +21,13 @@ if ($install.ExitCode) { throw "Install failed" }
 foreach ($name in "Imaging workstation.exe", "nxraw.exe", "nxexport.exe", "nxcalib.exe", "nxraw-source\COPYING.LESSER") {
     if (!(Test-Path (Join-Path $folder $name))) { throw "Missing $name" }
 }
+python .github/scripts/verify-desktop.py "$folder"
+if ($LASTEXITCODE) { throw "Packaged export failed" }
 Set-Content (Join-Path $folder "unrelated.txt") "keep"
+$upgrade = Start-Process $setup -ArgumentList "$argsSilent /DIR=""$folder""" -Wait -PassThru
+if ($upgrade.ExitCode -or (Get-Content (Join-Path $folder "unrelated.txt")) -ne "keep") {
+    throw "In-place install did not preserve local files"
+}
 $uninstaller = Get-ChildItem "$folder\unins*.exe" | Select-Object -First 1
 $uninstall = Start-Process $uninstaller.FullName -ArgumentList $argsSilent -Wait -PassThru
 if ($uninstall.ExitCode) { throw "Uninstall failed" }
