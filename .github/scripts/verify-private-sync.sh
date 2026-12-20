@@ -17,3 +17,4 @@ for port in 17941 17942; do
 done
 export NX_SYNC_SERVICES="$work"
 cargo test --locked -p nx-sync git_and_both_media_providers -- --ignored --nocapture
+bash .github/scripts/verify-file-delivery.sh "$work/$name/rclone"

@@ -40,6 +40,10 @@ In either library select files, then open **Tasks → Upload originals**. Review
 
 A multipart POST endpoint must accept a field named `file` and honor `Idempotency-Key` across retries. Choose a [tus 1.0 collection](https://tus.io/protocols/resumable-upload) with Creation support for resumable uploads. Resource URLs must be same-origin. A network failure, HTTP 408, 429 or 5xx schedules up to four retries. Ordinary PUT and form transfers restart from byte zero. A tus retry checks the remote length and offset before sending more data.
 
+For **SFTP**, enter the server as `sftp://host:22`, read its fingerprint and confirm the SHA-256 value with the server owner. The first upload pins the key to this server and port in the system keyring. A changed key blocks subsequent uploads. For **Explicit FTPS**, enter `ftps://host:21`. Both the control and passive data connections require TLS. Plain FTP credentials are unsupported.
+
+Both file services accept a relative destination folder. Use `{name}` for the source stem, and supply values for `{camera}` and `{date}` when using those placeholders. Uploads use unique names by default. Only enable **Replace matching names** when the receiving directory permits overwrites. Replacing an existing SFTP file requires the server's POSIX rename extension.
+
 **Apply to new transfers** sets the session's concurrency and rate per transfer. Pause or cancel stops the next read. A request already accepted by the server can still complete. Cancel does not delete a remote file. After a restart, review interrupted jobs and resume them individually. Signed URLs and custom headers remain in the system keyring until completion or cancellation. Replace expired credentials by cancelling the task and starting a new upload.
 
 ## Connect a private library

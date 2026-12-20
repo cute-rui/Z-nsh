@@ -228,3 +228,91 @@ fn reject_unsafe_requests_and_queue_tampering() -> Result<()> {
     assert_eq!(q.jobs[0].error, "Keyring");
     Ok(())
 }
+
+fn file_target(mode: Mode, url: &str) -> Target {
+    let mut t = Target::default();
+    t.mode = mode;
+    t.url = url.to_owned();
+    t.user = "fixture".into();
+    t.auth = "fixture-secret".into();
+    t.camera = "Z9".into();
+    t.date = "2026-01-02".into();
+    t.folder = "drop/{camera}/{date}/{name}".into();
+    t
+}
+
+#[test]
+fn file_destination_policies_require_safe_paths_tls_and_a_pin() -> Result<()> {
+    let mut t = file_target(Mode::Sftp, "sftp://example.org");
+    assert_eq!(validate(&t), Err(Error::InvalidConfig));
+    t.pin = format!("SHA256:{}", "X".repeat(43));
+    assert_eq!(validate(&t)?, "sftp://example.org:22");
+    assert_eq!(
+        files::remote(&t, "a/frame.jpg", "ab")?,
+        "drop/Z9/2026-01-02/frame/frame-ab.jpg"
+    );
+    t.replace = true;
+    assert_eq!(
+        files::remote(&t, "a/frame.jpg", "ab")?,
+        "drop/Z9/2026-01-02/frame/frame.jpg"
+    );
+    t.folder = "../escape".into();
+    assert!(files::remote(&t, "frame.jpg", "ab").is_err());
+    for url in [
+        "ftp://example.org",
+        "ftps://user:pw@example.org",
+        "ftps://example.org/path",
+        "ftps://example.org?secret=x",
+    ] {
+        assert_eq!(
+            validate(&file_target(Mode::Ftps, url)),
+            Err(Error::InvalidConfig)
+        )
+    }
+    let mut t = file_target(Mode::Ftps, "ftps://example.org");
+    t.auth.push_str("\r\nSYST");
+    assert_eq!(validate(&t), Err(Error::InvalidConfig));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires disposable SFTP and FTPS servers in the delivery job"]
+fn real_file_delivery() -> Result<()> {
+    let root = PathBuf::from(std::env::var_os("NX_UPLOAD_SERVICES").unwrap());
+    let dir = tempfile::tempdir()?;
+    let pixels: Vec<u8> = (0..1024 * 100).map(|i| (i % 253) as u8).collect();
+    fs::write(dir.path().join("shot.nef"), &pixels)?;
+    let mut q = Queue::open(dir.path(), Arc::new(MockVault::default()))?;
+    let url = "sftp://127.0.0.1:17943";
+    let (_, fingerprint) = files::probe(url)?;
+    assert_eq!(fingerprint, std::env::var("NX_SFTP_PIN").unwrap());
+    let mut bad = file_target(Mode::Sftp, url);
+    bad.pin = format!("SHA256:{}", "A".repeat(43));
+    q.enqueue(&["shot.nef".into()], bad)?;
+    drive(&mut q)?;
+    assert_eq!(q.jobs[0].error, "HostKey");
+    assert!(!root.join("sftp/drop").exists());
+    command(&mut q, "cancel", 0)?;
+    command(&mut q, "clear", 0)?;
+    for (mode, endpoint, name) in [
+        (Mode::Sftp, url, "sftp"),
+        (Mode::Ftps, "ftps://127.0.0.1:17944", "ftps"),
+    ] {
+        let mut t = file_target(mode, endpoint);
+        if mode == Mode::Sftp {
+            t.pin = fingerprint.clone()
+        }
+        q.enqueue(&["shot.nef".into()], t)?;
+        drive(&mut q)?;
+        let job = &q.jobs[0];
+        assert_eq!(job.state, State::Done, "{name} {}", job.error);
+        let folder = root.join(name).join("drop/Z9/2026-01-02/shot");
+        assert_eq!(
+            fs::read(folder.join(format!("shot-{}.nef", job.id)))?,
+            pixels
+        );
+        assert_eq!(fs::read_dir(folder)?.count(), 1);
+        command(&mut q, "clear", 0)?;
+    }
+    Ok(())
+}

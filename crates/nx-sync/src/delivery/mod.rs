@@ -1,5 +1,6 @@
 //! A device-local delivery queue, independent of private library sync. The
 //! worker owns persistence. Transfer threads never hold the UI status lock.
+mod files;
 mod http;
 use crate::{
     atomic,
@@ -29,6 +30,8 @@ enum Mode {
     Put,
     Form,
     Tus,
+    Sftp,
+    Ftps,
 }
 #[derive(Default, Serialize, Deserialize, Zeroize)]
 #[zeroize(drop)]
@@ -49,6 +52,18 @@ struct Target {
     resource: String,
     #[serde(default)]
     sha256: String,
+    #[serde(default)]
+    pin: String,
+    #[serde(default)]
+    user: String,
+    #[serde(default)]
+    camera: String,
+    #[serde(default)]
+    date: String,
+    #[serde(default)]
+    folder: String,
+    #[serde(default)]
+    replace: bool,
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Debug)]
 enum State {
@@ -78,6 +93,7 @@ struct Job {
 #[serde(default)]
 struct Command {
     action: String,
+    endpoint: String,
     root: PathBuf,
     paths: Vec<String>,
     id: String,
@@ -86,6 +102,34 @@ struct Command {
     workers: u8,
 }
 
+fn validate(target: &Target) -> Result<String> {
+    match target.mode {
+        Mode::Sftp | Mode::Ftps => files::validate(target),
+        _ => http::validate(target),
+    }
+}
+// Pins outlive queued files. A changed key never overwrites the trusted one.
+fn pin(app: &str, host: &str, actual: &str, confirm: bool) -> Result<bool> {
+    #[cfg(not(target_os = "android"))]
+    use keyring::Error as KeyError;
+    #[cfg(target_os = "android")]
+    use keyring_core::Error as KeyError;
+    let key = crate::service::keyring(&format!(
+        "{}-sftp-{:x}",
+        app,
+        Sha256::digest(host.as_bytes())
+    ))?;
+    match key.get_password() {
+        Ok(saved) if saved == actual => Ok(true),
+        Ok(_) => Err(Error::HostKey),
+        Err(KeyError::NoEntry) if confirm => {
+            key.set_password(actual).map_err(|_| Error::Keyring)?;
+            Ok(true)
+        }
+        Err(KeyError::NoEntry) => Ok(false),
+        Err(_) => Err(Error::Keyring),
+    }
+}
 fn source(root: &Path, path: &str) -> Result<File> {
     relative(path)?;
     if !is_media(path) || path.len() > 2048 {
@@ -174,7 +218,7 @@ impl Progress {
     fn run(&self) -> Result<()> {
         self.check()?;
         let mut target = self.vault.load(&self.key)?;
-        if target.mode != self.job.mode || http::validate(&target)? != self.job.host {
+        if target.mode != self.job.mode || validate(&target)? != self.job.host {
             return Err(Error::InvalidConfig);
         }
         let mut data = source(&self.root, &self.job.path)?;
@@ -202,6 +246,7 @@ impl Progress {
         self.check()?;
         let plugin: &dyn UploadTarget = match target.mode {
             Mode::Put | Mode::Form | Mode::Tus => &http::Http,
+            Mode::Sftp | Mode::Ftps => &files::Files,
         };
         plugin.put(&mut target, &mut data, self)
     }
@@ -333,7 +378,7 @@ impl Queue {
         atomic(&self.file, &bytes)
     }
     fn enqueue(&mut self, paths: &[String], target: Target) -> Result<()> {
-        let host = http::validate(&target)?;
+        let host = validate(&target)?;
         if !target.resource.is_empty()
             || !target.sha256.is_empty()
             || paths.is_empty()
@@ -346,6 +391,7 @@ impl Queue {
         }
         let mut batch = Vec::new();
         let mut seen = HashSet::new();
+        let mut destinations = HashSet::new();
         for path in paths {
             let bytes = source(&self.root, path)?.metadata()?.len();
             if bytes == 0
@@ -359,8 +405,14 @@ impl Queue {
             {
                 return Err(Error::Conflict);
             }
+            let id = id();
+            if matches!(target.mode, Mode::Sftp | Mode::Ftps)
+                && !destinations.insert(files::remote(&target, path, &id)?)
+            {
+                return Err(Error::Conflict);
+            }
             batch.push(Job {
-                id: id(),
+                id,
                 path: path.clone(),
                 host: host.clone(),
                 mode: target.mode,
@@ -540,6 +592,8 @@ impl Queue {
 }
 
 pub(super) struct Delivery {
+    app: &'static str,
+    probe: Arc<Mutex<Value>>,
     status: Arc<Mutex<Value>>,
     tx: mpsc::SyncSender<Command>,
 }
@@ -596,6 +650,13 @@ impl Delivery {
                             if cmd.root != selected {
                                 return Err(Error::InvalidPath);
                             }
+                            if cmd.action == "delivery.add" {
+                                if let Some(t) =
+                                    cmd.target.as_ref().filter(|t| t.mode == Mode::Sftp)
+                                {
+                                    pin(app, &validate(t)?, &t.pin, true)?;
+                                }
+                            }
                             queue.as_mut().ok_or(Error::InvalidPath)?.command(cmd)
                         })();
                         notice = result.err().map(|e| e.to_string()).unwrap_or_default()
@@ -616,13 +677,45 @@ impl Delivery {
                 *shared.lock().unwrap() = view;
             }
         });
-        Self { status, tx }
+        Self {
+            app,
+            probe: Arc::new(Mutex::new(json!({}))),
+            status,
+            tx,
+        }
     }
     pub(super) fn call(&self, input: &str) -> Result<Value> {
         if input.len() > 128 * 1024 {
             return Err(Error::TooLarge);
         }
         let cmd: Command = serde_json::from_str(input)?;
+        if cmd.action == "delivery.probe" {
+            let probe = self.probe.clone();
+            let app = self.app;
+            {
+                let mut result = probe.lock().unwrap();
+                if result["busy"] == true {
+                    return Err(Error::Locked);
+                }
+                *result = json!({"busy":true});
+            }
+            std::thread::spawn(move || {
+                let result = files::probe(&cmd.endpoint).and_then(|(host, actual)| {
+                    let trusted = pin(app, &host, &actual, false)?;
+                    Ok(json!({"url":cmd.endpoint,"host":host,"pin":actual,"trusted":trusted}))
+                });
+                *probe.lock().unwrap() = result.unwrap_or_else(|e| json!({"error":e.to_string()}));
+            });
+            return Ok(json!({"accepted":true}));
+        }
+        if matches!(cmd.action.as_str(), "delivery.add" | "delivery.review") {
+            if let Some(t) = cmd.target.as_ref().filter(|t| t.mode == Mode::Sftp) {
+                let proof = self.probe.lock().unwrap();
+                if proof["url"] != t.url || proof["pin"] != t.pin || proof["host"] != validate(t)? {
+                    return Err(Error::HostKey);
+                }
+            }
+        }
         if cmd.action == "delivery.review" {
             let target = cmd.target.ok_or(Error::InvalidConfig)?;
             if cmd.paths.is_empty()
@@ -631,10 +724,12 @@ impl Delivery {
             {
                 return Err(Error::InvalidConfig);
             }
-            return Ok(json!({"host":http::validate(&target)?}));
+            return Ok(json!({"host":validate(&target)?}));
         }
         if cmd.action == "delivery.status" {
-            return Ok(self.status.lock().unwrap().clone());
+            let mut data = self.status.lock().unwrap().clone();
+            data["probe"] = self.probe.lock().unwrap().clone();
+            return Ok(data);
         }
         self.tx.try_send(cmd).map_err(|_| Error::Locked)?;
         Ok(json!({"accepted":true}))

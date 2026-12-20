@@ -22,7 +22,7 @@ jobs:
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
           NX_FFMPEG="$(command -v ffmpeg)" cargo test -p nx-studio --locked --test presentation -- --ignored
-      - name: Exercise Git with authenticated S3 and WebDAV on loopback
+      - name: Exercise Git, S3, WebDAV, SFTP and FTPS on loopback
         run: bash .github/scripts/verify-private-sync.sh
       - name: Verify frozen camera profiles against the registered corpus
         shell: bash

@@ -3,6 +3,13 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Explicit FTPS":["显式 FTPS","明示的 FTPS"],"Checking server…":["正在检查服务器…","サーバーを確認中…"],"Read host fingerprint":["读取主机指纹","ホストの指紋を取得"],
+  "Verify this SHA-256 fingerprint with the server owner before trusting it.":["请与服务器管理员核对 SHA-256 指纹后再信任。","サーバー管理者に SHA-256 指紋を確認してから信頼してください。"],
+  "Matches saved fingerprint":["与已保存的指纹一致","保存した指紋と一致"],"Trust this fingerprint":["信任此指纹","この指紋を信頼"],"Host key changed or unconfirmed. Check the server fingerprint.":["主机密钥已变更或尚未确认，请核对服务器指纹。","ホスト鍵が変更されたか未確認です。指紋を確認してください。"],
+  "Remote folder · {camera}/{date}/{name}":["远程目录 · {camera}/{date}/{name}","転送先 · {camera}/{date}/{name}"],"Camera folder":["相机目录","カメラのフォルダー名"],"Date folder":["日期目录","日付のフォルダー名"],
+  "Use unique names":["使用唯一文件名","一意の名前で保存"],"Replace matching names":["覆盖同名文件","同名ファイルを上書き"],
+  "Username":["用户名","ユーザー名"],
+  "Password":["密码","パスワード"],
   "Uploads":["上传任务","アップロード"],"Upload originals":["上传原片","オリジナルを送信"],"Close upload setup":["关闭上传设置","送信設定を閉じる"],
   "Reload queue":["重新加载队列","キューを再読込"],"Original files may contain GPS and camera details. Uploads use the current network.":["原片可能包含 GPS 和相机信息，将通过当前网络上传。","位置情報やカメラ情報を含む可能性があります。現在のネットワークを使用します。"],
   "Presigned PUT":["预签名 PUT","署名付き PUT"],"Multipart POST":["表单 POST","フォーム POST"],"Resumable · tus":["断点续传 · tus","再開可能 · tus"],

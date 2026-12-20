@@ -17,6 +17,7 @@ type Status = {
 };
 
 const messages: Record<string, string> = {
+  HostKey:"Host key changed or unconfirmed. Check the server fingerprint.",
   Idle: "Choose a library to start",
   Connecting: "Connecting…", Syncing: "Checking edits and originals…",
   Synced: "Up to date", WaitingForWifi: "Edits synced · originals waiting for Wi-Fi",
@@ -383,12 +384,21 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
 }
 
 type Upload = { id:string, path:string, host:string, bytes:number, sent:number, state:string, error:string, retries:number };
-type Outbox = { root?:string, jobs?:Upload[], active?:string[], workers?:number, limit?:number, error?:string, state?:string, host?:string, accepted?:boolean };
+type Outbox = { probe?:{error?:string,pin?:string,url?:string,busy?:boolean,trusted?:boolean}, root?:string, jobs?:Upload[], active?:string[], workers?:number, limit?:number, error?:string, state?:string, host?:string, accepted?:boolean };
 export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
   const status=signal<Outbox>({});
   const expanded=signal(false);
   const message=signal("");
   const mode=signal("Put");
+  const user=signal("");
+  const folder=signal("");
+  const camera=signal("");
+  const date=signal("");
+  const replace=signal(false);
+  const pin=signal("");
+  const files=()=>mode()==="Sftp" || mode()==="Ftps";
+  const observed=()=>status().probe?.url===url()?status().probe?.pin||"":"";
+  const verify=()=>mode()==="Sftp" && (!pin() || pin()!==observed());
   const url=signal("");
   const auth=signal("");
   const header=signal("");
@@ -406,6 +416,7 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
     return result;
   }
   function clear(){
+    user.set("");folder.set("");camera.set("");date.set("");replace.set(false);pin.set("");
     auth.set(""); url.set(""); header.set(""); value.set(""); mime.set(""); host.set(""); reviewed.set([]);
   }
   function poll(){
@@ -427,7 +438,8 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
     if (!paths.length || paths.length>32 || (mode()==="Put" && paths.length!==1)) {
       message.set("Choose one original for PUT or up to 32 for other targets."); return;
     }
-    const data=send(review?"review":"add",{paths,target:{mode:mode(),url:url(),auth:auth(),header:header(),value:value(),mime:mime()}});
+    if (verify()){message.set("HostKey");return;}
+    const data=send(review?"review":"add",{paths,target:{mode:mode(),url:url(),auth:auth(),header:header(),value:value(),mime:mime(),pin:pin(),user:user(),camera:camera(),date:date(),folder:folder(),replace:replace()}});
     if (review && data.host) {host.set(data.host);reviewed.set(paths);}
     if (!review && data.accepted) {clear();expanded.set(false);}
   }
@@ -442,19 +454,45 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
       <Text style={note}>{t("Original files may contain GPS and camera details. Uploads use the current network.")}</Text>
       {host() ? <View style={{gap:7}}>
         <Text style={heading}>{host()}</Text>
+        {files()?<Text style={note}>{folder()+"  ·  "+t(replace()?"Replace matching names":"Use unique names")}</Text>:null}
+        {mode()==="Sftp"?<Text style={note}>{pin()}</Text>:null}
         {reviewed().map(path=><Text style={note}>{path}</Text>)}
         <View style={row}>
           <Action text="Start upload" active press={()=>submit(false)}/>
           <Action text="Back" press={()=>host.set("")}/>
         </View>
       </View> : <View style={{gap:7}}>
-        <View style={row}>{[["Put","Presigned PUT"],["Form","Multipart POST"],["Tus","Resumable · tus"]].map(([id,label])=>
+        <View style={row}>{[["Put","Presigned PUT"],["Form","Multipart POST"],["Tus","Resumable · tus"],["Sftp","SFTP"],["Ftps","Explicit FTPS"]].map(([id,label])=>
           <Action text={label} active={mode()===id} press={()=>{clear();mode.set(id);}}/>)}</View>
+        {files()?<View style={{gap:7}}>
+          <Field label={mode()==="Sftp"?"sftp://host:22":"ftps://host:21"} value={url()} set={v=>{url.set(v);pin.set("");}}/>
+          {mode()==="Sftp"?<View style={{gap:6}}>
+            <Action text={status().probe?.busy?"Checking server…":"Read host fingerprint"} press={()=>{pin.set("");send("probe",{endpoint:url()});}}/>
+            {status().probe?.error?<Text style={{fontSize:14,color:"#9d331c"}}>{t(messages[status().probe?.error||""]||status().probe?.error||"")}</Text>:null}
+            {observed()?<View style={{gap:7}}>
+              <Text style={note}>{t(status().probe?.trusted?"Matches saved fingerprint":"Verify this SHA-256 fingerprint with the server owner before trusting it.")}</Text>
+              <Text style={note}>{observed()}</Text>
+              <Action text="Trust this fingerprint" active={!verify()} press={()=>pin.set(observed())}/>
+            </View>:null}
+          </View>:null}
+          {!verify()?<View style={{gap:7}}>
+            <Field label="Username" value={user()} set={user.set}/>
+            <Field label="Password" value={auth()} set={auth.set} secret/>
+            <Field label="Remote folder · {camera}/{date}/{name}" value={folder()} set={folder.set}/>
+            {folder().includes("{camera}")?<Field label="Camera folder" value={camera()} set={camera.set}/>:null}
+            {folder().includes("{date}")?<Field label="Date folder" value={date()} set={date.set}/>:null}
+            <View style={row}>
+              <Action text="Use unique names" active={!replace()} press={()=>replace.set(false)}/>
+              <Action text="Replace matching names" danger={replace()} press={()=>replace.set(true)}/>
+            </View>
+          </View>:null}
+        </View>:<View style={{gap:7}}>
         <Field label={mode()==="Tus"?"HTTPS collection URL":"HTTPS upload URL"} value={url()} set={url.set} secret/>
         <Field label="Authorization · optional" value={auth()} set={auth.set} secret/>
         <Field label="Header name · X-… or API-Key" value={header()} set={header.set}/>
         <Field label="Header value" value={value()} set={value.set} secret/>
         {mode()!=="Tus"?<Field label="Content-Type · optional" value={mime()} set={mime.set}/>:null}
+        </View>}
         <Text style={note}>{t("Choose one original for PUT or up to 32 for other targets.")}</Text>
         <Field label="Simultaneous uploads · 1–4" value={workers()} set={workers.set}/>
         <Field label="KiB/s per transfer · 0 for unlimited" value={rate()} set={rate.set}/>

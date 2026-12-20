@@ -80,4 +80,9 @@ test("delivery targets are opt-in and distinguish resumable from single-object u
   await app.press("text:Resumable · tus");
   expect(app.texts()).toContain("HTTPS collection URL");
   expect(app.texts()).not.toContain("Start upload");
+  await app.press("text:SFTP");
+  expect(app.texts()).toContain("Read host fingerprint");
+  expect(app.texts()).not.toContain("Password");
+  await app.press("text:Explicit FTPS");
+  expect(app.texts()).toContain("Use unique names");
 });

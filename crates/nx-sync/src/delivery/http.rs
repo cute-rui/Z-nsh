@@ -111,6 +111,7 @@ impl UploadTarget for Http {
             &target.mime
         };
         match target.mode {
+            Mode::Sftp | Mode::Ftps => return Err(Error::InvalidConfig),
             Mode::Put => {
                 let mut req = request(&agent, target, "PUT", &target.url)
                     .set("Content-Length", &job.bytes.to_string());

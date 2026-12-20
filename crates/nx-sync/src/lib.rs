@@ -42,6 +42,7 @@ pub enum Error {
     NotFound,
     NeedsMedia,
     Keyring,
+    HostKey,
     InvalidDocument,
     TooLarge,
 }
