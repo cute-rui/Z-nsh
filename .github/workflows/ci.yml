@@ -225,6 +225,15 @@ jobs:
             android-crash.txt
           if-no-files-found: ignore
 
+  windows-integration:
+    name: Optional Explorer and COM integration
+    runs-on: windows-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: ./.github/scripts/verify-installer.ps1 -IntegrationOnly
+
   package-workstation-windows:
     name: package workstation windows
     concurrency:

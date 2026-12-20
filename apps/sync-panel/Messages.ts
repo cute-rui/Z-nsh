@@ -3,6 +3,11 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Browse…":["浏览…", "参照…"],
+  "Requested folder":["请求打开的文件夹", "開くフォルダー"],
+  "Switch library":["切换图库", "ライブラリを切り替える"],
+  "Open this directory":["打开此目录", "このフォルダーを開く"],
+  "Show entire folder":["显示整个文件夹", "フォルダー全体を表示"],
   "Update required":["需要更新", "アップデートが必要です"],
   "This build is below the publisher's minimum version. Install a current build or check again.":["当前版本低于发布方设定的最低版本。请安装新版本或重新检查。", "現在のバージョンは配信元の最低要件を満たしていません。更新するか再確認してください。"],
   "HEIF needs the nxheif component.":["HEIF 需要安装 nxheif 组件。", "HEIF には nxheif コンポーネントが必要です。"],

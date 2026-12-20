@@ -20,6 +20,13 @@ fn folders_filters_shared_edits_and_history_survive_reopen() -> Result<()> {
     };
     let paths = ["Trip/Port.jpg".to_owned(), "Trip/port.NEF".to_owned()];
     assert_eq!(catalog.page(&filter)?["total"], 3);
+    let focused = Filter {
+        addressed: vec![paths[0].clone()],
+        ..filter.clone()
+    };
+    let located = catalog.page(&focused)?;
+    assert_eq!(located["total"], 1);
+    assert_eq!(located["files"][0]["path"], paths[0]);
     catalog.favorite("Trip")?;
     let old = catalog.preview(&paths[0], 256, false)?;
     assert!(catalog.usage()? > 0);

@@ -7,7 +7,7 @@ import { VoiceMemo, Comparison, Watermark, type CreditMark, LocalTrash, Updates,
 import { CloudSync, Workstation } from "workstation-render";
 import { cleanup, Image, mount, openUrl, Scroll, signal, Storage, Text, Video, View, type VideoRef } from "nsh";
 import { Input } from "nsh/base";
-import { Window, displays } from "nsh/desktop";
+import { Application, Window, displays } from "nsh/desktop";
 
 const cloud = new CloudSync();
 const backend = new Workstation();
@@ -95,6 +95,12 @@ function Studio() {
   const edits = () => active()?.edits || {};
   const renderable = () => selected().length > 0 && page().files.every(a => !selected().includes(a.path) || editable.includes(a.format) || (page().heif && a.format==="HEIF") || (page().raw && a.format === "RAW"));
   const root = signal("");
+  const directories=signal<Fields|null>(null);
+  const location=signal<{folder:string,names:string[]}|null>(null);
+  const browse=(target="",id=0)=>submit("directories",{target,id});
+  function adopt(folder:string,names:string[]){
+    root.set(folder);location.set(null);directories.set(null);open(names);
+  }
   const left = signal("Folders");
   const right = signal("Edit");
   const tool = signal("Photo editor");
@@ -400,7 +406,7 @@ function Studio() {
   const pending = signal(0);
   function submit(action: string, options: Fields = {}) {
     failure.set("");
-    if (action !== "open" && !page().root) { failure.set("Open a library first"); return; }
+    if (!["open","directories","locate"].includes(action) && !page().root) { failure.set("Open a library first"); return; }
     const error = backend.command(JSON.stringify({action, filter: filters(), paths: selected(), ...options}));
     if (error) failure.set(error);
     else pending.set(pending() + 1);
@@ -442,6 +448,11 @@ function Studio() {
           summary:event.done+" / "+event.total+"   ·   "+event.elapsed+" s"+(rate?"   ·   "+rate+" / min":"")});
       }
       if (event.jobs) jobs.set(event.jobs);
+      if(event.directories) directories.set(event.directories);
+      if(event.location){
+        if(!page().root)adopt(event.location.folder,event.location.names);
+        else {location.set(event.location);expanded.set(false);}
+      }
       if (event.volumes) volumes.set(event.volumes);
       if (event.ingest) {
         const files:string[]=event.ingest.paths;
@@ -478,7 +489,7 @@ function Studio() {
         thumbnail.set({});
         const stillSelected = selected().filter(s => page().files.some(a => a.path === s));
         if (stillSelected.length !== selected().length || !stillSelected.some(s => page().files.find(a => a.path === s)?.sequence)) scope.set("Selection");
-        selected.set(stillSelected);
+        selected.set(event.page.addressed?page().files.map(f=>f.path):stillSelected);
         if(destinationFile && page().files.some(f=>f.path===destinationFile)){
           selected.set([destinationFile]);destinationFile="";
         }
@@ -507,15 +518,21 @@ function Studio() {
       const previous=await Storage.getItem("startup-library")||"";
       if(page().root||root()||pending())return;
       cacheBase.set(base);change("cacheBase",base);
-      if(previous){reopen.set(true);root.set(previous);open();}
+      reopen.set(!!previous);
+      const launch=backend.command("launch");
+      if(launch){submit("locate",{paths:JSON.parse(launch)});return;}
+      if(previous){root.set(previous);open();}
     }catch{failure.set("Could not read startup preferences");}
   }
+  cleanup(Application.on("secondInstance",({args})=>{
+    if(args[0]==="--znsh-open")submit("locate",{paths:args.slice(1)});
+  }));
   startup();
-  function open() {
+  function open(addressed:string[]=[]) {
     if (!root().trim()) { failure.set("Enter an absolute folder path"); return; }
     destinationFile="";placeRequest++;places.set(null);copiedPlace.set("");
     watch.set(false); scope.set("Selection"); reviewed.set(null); recipes.set([]); recipe.set(null); allMatches.set(false);
-    filters.set({...baseFilter}); history.set([""]); position.set(0);
+    filters.set({...baseFilter,addressed}); history.set([""]); position.set(0);
     volumes.set(null);incoming.set([]);importReview.set("");uploadOffset.set(-1);importErrors.set([]);
     selected.set([]); stopViewing(); thumbnail.set({});
     submit("open", {root: root().trim(),target:cacheBase()});
@@ -620,9 +637,30 @@ function Studio() {
         <Scroll style={{flex: 1}}><View style={panel}>
           <Field label="Library · absolute path" value={root()} change={v => root.set(v)} />
           <View style={row}>
-            <Button text="Open" active press={open} />
+            <Button text="Open" active press={()=>open()} />
+            <Button text="Browse…" press={()=>browse()} />
             <Button text="Refresh" press={() => submit("scan")} />
           </View>
+          {location()?<View style={{gap:5}}>
+            <Text style={title()}>{t("Requested folder")}</Text>
+            <Text style={small()}>{location()!.folder}</Text>
+            <Button text="Switch library" active press={()=>adopt(location()!.folder,location()!.names)}/>
+            <Button text="Cancel" press={()=>location.set(null)}/>
+          </View>:null}
+          {directories()?<View style={{gap:6}}>
+            <Text style={title()}>{directories()!.path}</Text>
+            <Button text="Open this directory" active press={()=>adopt(directories()!.path,[])}/>
+            <View style={row}>
+              {directories()!.parent?<Button text="Up" press={()=>browse(directories()!.parent)}/>:null}
+              <Button text="Cancel" press={()=>directories.set(null)}/>
+            </View>
+            {directories()!.items.map((item:Fields)=><Button literal text={item.name} press={()=>browse(item.path)}/>)}
+            <View style={row}>
+              {directories()!.offset>0?<Button text="Previous" press={()=>browse(directories()!.path,directories()!.offset-60)}/>:null}
+              {directories()!.offset+60<directories()!.total?<Button text="Next" press={()=>browse(directories()!.path,directories()!.offset+60)}/>:null}
+            </View>
+          </View>:null}
+          {filters().addressed?.length?<Button text="Show entire folder" press={()=>filter({addressed:[]})}/>:null}
           <Choices values={["Folders", "Search", "Import", "Cache", "Settings", "Tools"]} value={left()} choose={v => left.set(v)} />
           {left() === "Folders" ? <View style={{gap: 8}}>
             <View style={row}>

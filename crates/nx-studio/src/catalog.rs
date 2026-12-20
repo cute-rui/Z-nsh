@@ -21,6 +21,8 @@ use std::{
 #[derive(Serialize, Deserialize, Clone, Default, Debug)]
 #[serde(default)]
 pub struct Filter {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub addressed: Vec<String>,
     pub folder: String,
     pub children: bool,
     pub query: String,
@@ -534,7 +536,8 @@ impl Catalog {
         query: impl FnOnce(&str, &str, &[&dyn rusqlite::ToSql]) -> Result<T>,
     ) -> Result<T> {
         let mut f = filter.clone();
-        let mut members = None::<String>;
+        ensure!(f.addressed.len() <= 48, "Choose up to 48 files");
+        let mut members = (!f.addressed.is_empty()).then(|| json!(f.addressed).to_string());
         if !filter.album.is_empty() {
             let rule: String = self.db.query_row(
                 "SELECT rule_json FROM album WHERE name=?",

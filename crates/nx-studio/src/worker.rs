@@ -73,6 +73,16 @@ impl Worker {
         }) {
             self.flush()?;
         }
+        if request.action == "directories" {
+            let list = crate::volumes::browse(&request.target, request.id.try_into()?)?;
+            self.send(json!({"directories":list}));
+            return Ok(());
+        }
+        if request.action == "locate" {
+            let location = crate::volumes::locate(&request.paths)?;
+            self.send(json!({"location":location}));
+            return Ok(());
+        }
         if request.action == "open" {
             ensure!(
                 request.root.is_absolute(),
@@ -742,7 +752,10 @@ impl Worker {
             _ => anyhow::bail!("Unknown command"),
         }
         let session = self.session.as_ref().unwrap();
-        let page = session.page(filter)?;
+        let mut page = session.page(filter)?;
+        if request.action == "open" && !filter.addressed.is_empty() {
+            page["addressed"] = json!(filter.addressed);
+        }
         self.previews.show(session, page, &message)
     }
 }
@@ -808,6 +821,20 @@ impl Studio {
     }
     pub fn command(&self, text: &str) -> String {
         match text {
+            "launch" => {
+                let mut args = std::env::args_os().skip(1);
+                if args.next().as_deref() != Some(std::ffi::OsStr::new("--znsh-open")) {
+                    return String::new();
+                }
+                let Some(paths) = args
+                    .take(49)
+                    .map(|p| p.into_string().ok())
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    return String::new();
+                };
+                return json!(paths).to_string();
+            }
             "poll" => return self.events.try_recv().unwrap_or_default(),
             "cancel" => {
                 self.cancel.store(true, Ordering::Release);
