@@ -57,8 +57,21 @@ pub struct CloudSync {
 impl CloudSync {
     /// Start an idle worker. It connects only to a configured library.
     pub fn new() -> Self {
+        #[cfg(target_os = "android")]
+        let installer: Option<nx_sync::Installer> =
+            if option_env!("ZNSH_ANDROID_SIDELOAD") == Some("1") {
+                Some(android::install)
+            } else {
+                None
+            };
+        #[cfg(not(target_os = "android"))]
+        let installer = None;
         Self {
-            service: nx_sync::SyncService::new("companion"),
+            service: nx_sync::SyncService::with_releases(
+                "companion",
+                include_str!("../../../nsh.json"),
+                installer,
+            ),
         }
     }
 

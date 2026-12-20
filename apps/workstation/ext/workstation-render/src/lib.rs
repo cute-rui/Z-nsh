@@ -32,7 +32,11 @@ impl CloudSync {
     /// Connect only to a configured library.
     pub fn new() -> Self {
         Self {
-            service: nx_sync::SyncService::new("workstation"),
+            service: nx_sync::SyncService::with_releases(
+                "workstation",
+                include_str!("../../../nsh.json"),
+                None,
+            ),
         }
     }
     /// Enqueue an operation or read public status.

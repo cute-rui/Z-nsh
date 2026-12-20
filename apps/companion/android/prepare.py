@@ -20,5 +20,14 @@ with tempfile.TemporaryDirectory() as temp:
         for path in sorted(out.rglob("*.class")):
             jar.write(path, path.relative_to(out))
     with ZipFile(here / "radio.aar", "w") as aar:
-        aar.write(here / "AndroidManifest.xml", "AndroidManifest.xml")
+        manifest = (here / "AndroidManifest.xml").read_text()
+        if os.environ.get("ZNSH_ANDROID_SIDELOAD") == "1":
+            if not all(os.environ.get(name) for name in ["ZNSH_UPDATE_PUBLIC_KEY", "ZNSH_UPDATE_FEED"]):
+                raise SystemExit("Configure the signed update feed before enabling APK installation")
+            manifest = manifest.replace("<application>", (
+                '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>'
+                '<application><activity android:name="org.znsh.radio.ReleaseInstaller" '
+                'android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>'
+            ))
+        aar.writestr("AndroidManifest.xml", manifest)
         aar.write(out / "classes.jar", "classes.jar")

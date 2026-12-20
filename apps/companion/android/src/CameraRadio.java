@@ -143,6 +143,7 @@ public final class CameraRadio {
             ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
             Intent transfer = new Intent(context, Transfers.class);
             switch (data.getString("operation")) {
+                case "installRelease": return ReleaseInstaller.request(context, data);
                 case "socket": return new JSONObject().put("fd", socket(cm, data.getString("host"), data.getInt("port"))).toString();
                 case "permissions":
                     context.startActivity(new Intent(context, RequestAccess.class)

@@ -144,3 +144,14 @@ impl SocketFactory for Wifi {
         Ok(unsafe { TcpStream::from_raw_fd(fd) })
     }
 }
+
+/// Only the signed release worker can call this operation.
+pub fn install(path: &std::path::Path, digest: &str, build: u64) -> nx_sync::Result<String> {
+    let answer =
+        invoke(&json!({"operation":"installRelease","path":path,"build":build,"digest":digest}))
+            .map_err(|_| nx_sync::Error::Integrity)?;
+    Ok(answer["message"]
+        .as_str()
+        .ok_or(nx_sync::Error::Unsupported)?
+        .to_owned())
+}

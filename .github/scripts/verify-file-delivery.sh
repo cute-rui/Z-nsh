@@ -41,3 +41,4 @@ for port in 17943 17944; do
 done
 NX_FTPS_CA="$work/ca.der" NX_UPLOAD_SERVICES="$work" \
     cargo test --locked -p nx-sync real_file_delivery -- --ignored --nocapture
+bash .github/scripts/verify-releases.sh "$work/py/bin/python"

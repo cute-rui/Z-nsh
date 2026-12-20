@@ -127,6 +127,10 @@ jobs:
           grep 'org.znsh.radio.Transfers' "$RUNNER_TEMP/manifest.xml"
           grep 'org.znsh.radio.RequestAccess' "$RUNNER_TEMP/manifest.xml"
           grep 'FOREGROUND_SERVICE_DATA_SYNC' "$RUNNER_TEMP/manifest.xml"
+          if grep -E 'REQUEST_INSTALL_PACKAGES|org.znsh.radio.ReleaseInstaller' "$RUNNER_TEMP/manifest.xml"; then
+            echo 'Default Android packages must omit the optional installer'
+            exit 1
+          fi
       - name: Enable hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

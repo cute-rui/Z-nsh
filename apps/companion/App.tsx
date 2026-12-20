@@ -1,6 +1,6 @@
 import { PhotoDialog, type PhotoFrame } from "./PhotoDialog";
 import process from "process";
-import { UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
+import { Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CameraLink, CloudSync, Gallery } from "companion-camera";
 import { cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, signal, Storage, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -596,6 +596,7 @@ function Companion() {
             <Button text="Save camera rule" active press={() => doCamera("rule", {rule:rule(),reserve:Number(get("reserve"))})} />
           </View>}
           <Button text="Clear previews" press={() => local("clear", {name: ""})} />
+          <Updates bridge={cloud} model={state().info?.model} firmware={state().info?.firmware}/>
           <Button text="Allow transfer notifications" press={() => radio("permissions", {purpose: "notifications"})} />
         </View> : null}
       </View>

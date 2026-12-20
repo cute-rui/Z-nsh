@@ -1,0 +1,39 @@
+# Signed updates
+
+The **Settings → Signed updates** panel stays disabled until a distributor supplies both a catalog URL and the matching public key when building the apps. It never reads these settings from a library or a downloaded configuration. The application and camera use separate entries.
+
+## Prepare a catalog
+
+Keep the Ed25519 signing key offline. Use the final platform-signed installers, archives or manufacturer-authorized firmware images. Place an input array beside the artifacts. For example, a test fixture for an imaginary camera could contain the following entry.
+
+```json
+[
+  {
+    "platform": "firmware",
+    "product": "Fixture",
+    "version": "1.10",
+    "build": 10,
+    "notes": "Example for an isolated test",
+    "url": "https://example.org/fixture.bin",
+    "file": "fixture.bin"
+  }
+]
+```
+
+For `android`, `windows` and `linux` use the exact application ID and integer build value in the packaged application's `nsh.json`. Supply a single APK, a Windows installer or a Linux tar.gz archive for the target channel. Maintain a separate feed per CPU architecture. For `firmware` use the exact model string reported by the camera and a dotted numeric version. Unrecognized versions cannot be ordered safely.
+
+Use Python with the `cryptography` package and an existing Ed25519 PEM key. The tool writes a new file and prints the public key in base64. Keep the private key and input files outside the repository and PR workflows.
+
+```sh
+python3 tools/sign-release.py entries.json --key /offline/publisher.pem --output signed.json --days 14
+```
+
+The catalog contains SHA-256 digests, sizes and an expiration time. The signature covers the raw JSON bytes prefixed by `Z-nsh release catalog v1` and a newline. Publish the signed envelope and artifacts on a trusted HTTPS server. Use direct URLs without redirects, credentials or query strings. Enable byte ranges to resume interrupted transfers.
+
+## Package and distribute
+
+Set `ZNSH_UPDATE_PUBLIC_KEY` to the public key and `ZNSH_UPDATE_FEED` to the HTTPS location of the signed envelope in the build environment. The app checks the embedded product ID, platform and build before offering an update. Select **Download and verify** to stage the file in the private `signed-updates` folder. The client checks the final digest before publishing a staged file. Desktop installation remains manual.
+
+Only direct-distribution Android builds intended to request installation should set `ZNSH_ANDROID_SIDELOAD=1` during **both** AAR preparation and APK packaging. The default manifest omits installation access. On Android 9 or later the optional installer checks the package ID, exact higher version code and [current signing certificates](https://developer.android.com/reference/android/content/pm/SigningInfo.html), verifies the bytes copied to the session and requests [user action](https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams). Signing key rotation requires a separately reviewed migration.
+
+A firmware download does not authorize a write to the camera. Follow the manufacturer's model-specific instructions. The current release workflow has no manufacturer flashing protocol, delta generation, forced upgrade or remote rollback. Use the PR fixtures only for validation. Before a real rollout, test an upgrade from a signed previous build on each target platform and verify operator recovery.

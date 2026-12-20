@@ -5,6 +5,8 @@ mod delivery;
 mod engine;
 mod git;
 mod media;
+mod releases;
+pub use releases::Installer;
 mod service;
 pub use service::SyncService;
 

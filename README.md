@@ -56,6 +56,10 @@ Both file services accept a relative destination folder. Use `{name}` for the so
 
 **Privacy** — Git receives age-encrypted records. Originals and videos retain their original bytes, including location metadata. Restrict access to media storage. Do not put passwords, local filesystem paths or access tokens in portable settings. A lost key cannot be reconstructed from Git.
 
+## Updates
+
+**Settings → Signed updates** checks a distributor-configured feed. Builds without an embedded publisher key and endpoint show an unavailable message. Camera firmware is download-only. See [preparing signed updates](docs/updates.md) for build options and verification.
+
 ## Data and diagnostics
 
 Open **Privacy** to review the versioned notice. Local diagnostics start disabled. **Errors** records failures and **Activity** includes successful operations. The report holds up to 256 events in memory. It includes OS, architecture, operation categories, timestamps, elapsed time and completion status. A Rust worker panic can leave a timestamp for the next launch. Operating-system crashes and forced termination may leave no timestamp. **Clear report** or **Off** removes the diagnostic history. Acknowledgement can be withdrawn independently of the cloud connection.

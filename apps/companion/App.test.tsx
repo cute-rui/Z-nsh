@@ -29,6 +29,7 @@ test("private sync exposes storage choices and the linked editing notice", async
 test("switches the app and the private library together", async () => {
   const app = await open("./App.tsx", {height: 960, width: 1280, platform:"android"});
   await app.press("text:Settings");
+  expect(app.texts()).toContain("Signed updates");
   await app.press("text:中文");
   expect(app.texts()).toContain("保存设置");
   expect(app.texts()).toContain("云同步");

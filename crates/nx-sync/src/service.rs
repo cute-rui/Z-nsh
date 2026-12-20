@@ -234,6 +234,7 @@ fn run(
 /// transfer are queued. A large file never blocks a UI callback.
 pub struct SyncService {
     delivery: crate::delivery::Delivery,
+    releases: crate::releases::Releases,
     tx: mpsc::SyncSender<Request>,
     status: Status,
     next: Instant,
@@ -242,6 +243,13 @@ pub struct SyncService {
 }
 impl SyncService {
     pub fn new(app: &'static str) -> Self {
+        Self::with_releases(app, "{}", None)
+    }
+    pub fn with_releases(
+        app: &'static str,
+        meta: &'static str,
+        installer: Option<crate::Installer>,
+    ) -> Self {
         let (tx, rx) = mpsc::sync_channel::<Request>(8);
         let status = Arc::new(Mutex::new(json!({"state":"Idle"})));
         let shared = status.clone();
@@ -284,6 +292,7 @@ impl SyncService {
         });
         Self {
             delivery: crate::delivery::Delivery::new(app),
+            releases: crate::releases::Releases::new(meta, installer),
             tx,
             status,
             next: Instant::now(),
@@ -299,6 +308,9 @@ impl SyncService {
     }
     fn call(&mut self, input: &str) -> Result<Value> {
         let mut request: Request = serde_json::from_str(input)?;
+        if request.action.starts_with("release.") {
+            return self.releases.call(input);
+        }
         if request.action.starts_with("delivery.") {
             return self.delivery.call(input);
         }

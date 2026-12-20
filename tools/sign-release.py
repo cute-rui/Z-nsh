@@ -1,0 +1,68 @@
+"""Create an offline catalog with the publisher's existing Ed25519 PEM key."""
+import argparse
+import base64
+import getpass
+import hashlib
+import json
+from pathlib import Path
+import time
+from urllib.parse import urlsplit
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_pem_private_key
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("catalog", type=Path, help="JSON array with one local file per entry")
+    parser.add_argument("--key", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--days", type=int, default=14, choices=range(1, 91), metavar="1..90")
+    args = parser.parse_args()
+    raw = args.key.read_bytes()
+    secret = getpass.getpass("Signing key passphrase > ").encode() if b"ENCRYPTED" in raw else None
+    key = load_pem_private_key(raw, password=secret)
+    if not isinstance(key, Ed25519PrivateKey):
+        parser.error("An Ed25519 key is required")
+    entries = json.loads(args.catalog.read_text(encoding="utf-8"))
+    if not isinstance(entries, list) or not 1 <= len(entries) <= 512:
+        parser.error("Supply 1 to 512 entries")
+    seen = set()
+    for e in entries:
+        if set(e) != {"platform", "product", "version", "build", "notes", "url", "file"}:
+            parser.error("Check the entry fields against docs/updates.md")
+        url = urlsplit(e["url"])
+        if (url.scheme != "https" or not url.hostname or url.username is not None or
+                url.password is not None or url.query or url.fragment):
+            parser.error("Use a public HTTPS artifact URL without credentials or a query string")
+        identity = (e["platform"], e["product"], e["build"])
+        if (identity in seen or e["platform"] not in {"android","linux","windows","firmware"}
+                or type(e["build"]) is not int or not 0 < e["build"] < 2**63
+                or not e["version"] or not e["product"]):
+            parser.error("Invalid or duplicate product, platform or build")
+        seen.add(identity)
+        source = args.catalog.parent / e.pop("file")
+        digest = hashlib.sha256()
+        size = 0
+        with source.open("rb") as binary:
+            while chunk := binary.read(1024 * 1024):
+                digest.update(chunk)
+                size += len(chunk)
+        if not 0 < size <= 2**31:
+            parser.error("Artifact must be between one byte and two GiB")
+        e.update(size=size, sha256=digest.hexdigest())
+    data = json.dumps(dict(schema=1, expires=int(time.time()) + args.days * 86400, entries=entries),
+                      separators=(",",":"), ensure_ascii=False).encode()
+    signature = key.sign(b"Z-nsh release catalog v1\n" + data)
+    envelope = json.dumps(dict(manifest=base64.b64encode(data).decode(),
+                               signature=base64.b64encode(signature).decode()))
+    if len(envelope) > 1024 * 1024:
+        parser.error("Catalog exceeds one MiB")
+    with args.output.open("x", encoding="ascii") as out:
+        out.write(envelope)
+    public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    print(base64.b64encode(public).decode())
+
+
+if __name__ == "__main__":
+    main()

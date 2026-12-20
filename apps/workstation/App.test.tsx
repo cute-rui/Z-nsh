@@ -35,6 +35,7 @@ test("private sync exposes storage choices and the linked editing notice", async
 test("shortcut editor rejects a collision with a default command", async () => {
   const app = await open("./App.tsx", {height: 960, width: 1280, platform:"linux"});
   await app.press("text:Settings");
+  expect(app.texts()).toContain("Signed updates");
   expect(app.texts()).toContain("Library preferences");
   expect(app.texts()).toContain("Next photo   arrowright");
   const commands = [{ action:"Next photo", key:"arrowright", run:() => {} },

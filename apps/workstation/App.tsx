@@ -1,5 +1,5 @@
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
-import { UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
+import { Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CloudSync, Workstation } from "workstation-render";
 import { cleanup, Image, mount, openUrl, Scroll, signal, Storage, Text, Video, View, type VideoRef } from "nsh";
 import { Input } from "nsh/base";
@@ -438,6 +438,7 @@ function Studio() {
           </View> : null}
           {left() === "Settings" ? <View style={{gap: 9}}>
             <Text style={title}>{t("Library preferences")}</Text>
+            <Updates bridge={cloud}/>
             <Text style={small}>{t("Language")}</Text>
             <Choices values={["English", "中文", "日本語"]} value={language()} choose={v => language.set(v)} />
             <Text style={small}>{t("Save layout, spacing, profile paths, slideshow and shortcut changes across devices.")}</Text>

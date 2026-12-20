@@ -520,3 +520,47 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
     </View>)}
   </View>;
 }
+
+type Release = {state:string,error?:string,product?:string,model?:string,version?:string,notes?:string,
+  path?:string,install?:boolean,message?:string,received?:number,size?:number};
+export function Updates(props:{bridge:Bridge,model?:string,firmware?:string}) {
+  const result=signal<Release>({state:"Ready"});
+  const request=(action:string,camera=false)=>{
+    const response=props.bridge.command(JSON.stringify({action:"release."+action,
+      root:process.dataDir||"",model:camera?props.model:"",firmware:camera?props.firmware:""}));
+    if(response)result.set(JSON.parse(response));
+  };
+  request("status");
+  const timer=setInterval(()=>{
+    if(["Checking","Downloading"].includes(result().state)) request("status");
+  },450);
+  cleanup(()=>clearInterval(timer));
+  const working=()=>["Checking","Downloading"].includes(result().state);
+  const issue=()=>result().error||"";
+  return <View style={{gap:8}}>
+    <Text style={heading}>{t("Signed updates")}</Text>
+    {result().state==="Unconfigured"?<Text style={note}>{t("No publisher feed is configured for this build.")}</Text>:
+    <View style={{gap:8}}>
+      {!working()?<View style={row}>
+        <Action text="Check for updates" press={()=>request("check")}/>
+        {props.model && props.firmware?<Action text="Check camera firmware" press={()=>request("check",true)}/>:null}
+      </View>:null}
+      {working()?<Text style={note}>{t("Checking release…")+(result().size?" "+Math.floor((result().received||0)*100/(result().size||1))+"%":"")}</Text>:null}
+      {result().state==="Downloading"?<Action text="Pause" press={()=>request("pause")}/>:null}
+      {result().state==="Current"?<Text style={note}>{t("No newer release in this catalog.")}</Text>:null}
+      {result().product?<View style={{gap:6}}>
+        <Text style={heading}>{result().product+"  ·  "+result().version}</Text>
+        <Text style={note}>{result().notes||""}</Text>
+        <Text style={note}>{((result().size||0)/1048576).toFixed(1)+" MiB"}</Text>
+        {result().model?<Text style={note}>{t("Download only. Follow the manufacturer's upgrade instructions.")}</Text>:null}
+        {result().state==="Available"?<Action text="Download and verify" active press={()=>request("download")}/>:null}
+        {result().state==="Verified"?<View style={{gap:7}}>
+          <Text style={note}>{t("Verified file")+"  "+result().path}</Text>
+          {result().install?<Action text="Install" active press={()=>request("install")}/>:null}
+          {result().message?<Text style={note}>{t(result().message||"")}</Text>:null}
+        </View>:null}
+      </View>:null}
+      {issue()?<Text style={{color:"#943114",fontSize:14}}>{issue()==="Paused"?t("Paused"):t("Update check failed")+" · "+issue()}</Text>:null}
+    </View>}
+  </View>;
+}

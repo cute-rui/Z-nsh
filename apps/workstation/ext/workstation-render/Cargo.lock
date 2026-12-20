@@ -2576,6 +2576,7 @@ dependencies = [
  "nx-library",
  "qrcode",
  "rqrr",
+ "ring",
  "russh",
  "russh-sftp",
  "rust-git",
