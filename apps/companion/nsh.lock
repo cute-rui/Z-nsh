@@ -6,6 +6,14 @@
       "version": "0.1.0",
       "path": "ext/companion-camera",
       "module": "companion-camera"
+    },
+    {
+      "name": "sync-panel",
+      "version": "0.1.0",
+      "path": "../sync-panel",
+      "exports": {
+        "sync-panel": "Panel.tsx"
+      }
     }
   ]
 }

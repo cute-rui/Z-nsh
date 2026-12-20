@@ -2,6 +2,14 @@
   "version": 2,
   "packages": [
     {
+      "name": "sync-panel",
+      "version": "0.1.0",
+      "path": "../sync-panel",
+      "exports": {
+        "sync-panel": "Panel.tsx"
+      }
+    },
+    {
       "name": "workstation-render",
       "version": "0.1.0",
       "path": "ext/workstation-render",

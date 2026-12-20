@@ -49,3 +49,14 @@ test("shows folders, grid, and edit", async () => {
   expect(app.texts()).toContain("running");
   expect(app.texts()).toContain("frames 1");
 });
+
+test("private sync exposes storage choices and the linked editing notice", async () => {
+  const app = await open("./App.tsx", { platform: "linux" });
+  await app.press("text:Cloud sync");
+  expect(app.texts()).toContain("Folder availability");
+  expect(app.texts()).toContain("Same-name RAW and JPEG in one folder share ratings, labels and adjustments. Editing either changes both.");
+  await app.press("text:Connect storage");
+  expect(app.texts()).toContain("Private Git · HTTPS");
+  expect(app.texts()).toContain("S3");
+  expect(app.texts()).toContain("WebDAV");
+});

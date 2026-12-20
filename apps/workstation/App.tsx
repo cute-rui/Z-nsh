@@ -1,4 +1,5 @@
-import { ExposurePreview, FailedTask, ManualAlbum, ScannedRating, StoredAperture, StoredElapsed, StoredExposure, StoredFineTune, StoredFlash, StoredFocusMode, StoredFocusPoint, StoredFrameCap, StoredInterval, StoredIntervalFrames, StoredIntervalRun, StoredIso, StoredRecording, StoredSelfTimer, StoredShutter, StoredWhiteBalance } from "workstation-render";
+import { SyncPanel } from "sync-panel";
+import { CloudSync, ExposurePreview, FailedTask, ManualAlbum, ScannedRating, StoredAperture, StoredElapsed, StoredExposure, StoredFineTune, StoredFlash, StoredFocusMode, StoredFocusPoint, StoredFrameCap, StoredInterval, StoredIntervalFrames, StoredIntervalRun, StoredIso, StoredRecording, StoredSelfTimer, StoredShutter, StoredWhiteBalance } from "workstation-render";
 import { Text, View, mount } from "nsh";
 import { Window } from "nsh/desktop";
 
@@ -42,10 +43,13 @@ const taskElapsed = task.elapsed();
 const taskError = task.error();
 const taskLine = task.line();
 
+const cloud = new CloudSync();
+
 function App() {
   const channel = String(preview.channel());
   return (
     <Window id="main" title="Imaging workstation">
+      <SyncPanel bridge={cloud}>
       <View class="flex-1 flex-row bg-background">
         <View class="w-56 border-r border-border p-3" role="region">
           <Text class="text-sm font-medium text-foreground">Folders</Text>
@@ -96,6 +100,7 @@ function App() {
           <Text class="text-sm text-foreground">{taskLine}</Text>
         </View>
       </View>
+      </SyncPanel>
     </Window>
   );
 }

@@ -66,6 +66,7 @@ jobs:
       - name: Build Android native code with the preinstalled NDK
         run: |
           export CC_aarch64_linux_android="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
           export AR_aarch64_linux_android="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
           cargo build --locked --target aarch64-linux-android --manifest-path apps/companion/ext/companion-camera/Cargo.toml
 
