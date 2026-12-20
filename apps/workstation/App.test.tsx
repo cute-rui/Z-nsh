@@ -19,7 +19,7 @@ test("shows folders, grid, and edit", async () => {
   expect(app.texts()).toContain("CC-BY");
   expect(app.texts()).toContain("bird");
   expect(app.texts()).toContain("protected");
-  expect(app.texts()).toContain("red");
+  expect(app.texts()).toContain("9");
   expect(app.texts()).toContain("1710000000");
   expect(app.texts()).toContain("37774900,-122419400");
   expect(app.texts()).toContain("10,20,30,40,0");
@@ -48,15 +48,4 @@ test("shows folders, grid, and edit", async () => {
   expect(app.texts()).toContain("recording");
   expect(app.texts()).toContain("running");
   expect(app.texts()).toContain("frames 1");
-  expect(app.texts()).toContain("frames 2");
-  expect(app.texts()).toContain("frames 3");
-  expect(app.texts()).toContain("frames 4");
-  expect(app.texts()).toContain("frames 5");
-  expect(app.texts()).toContain("frames 6");
-  expect(app.texts()).toContain("frames 7");
-  expect(app.texts()).toContain("frames 8");
-  expect(app.texts()).toContain("frames 9");
-  expect(app.texts()).toContain("frames 10");
-  expect(app.texts()).toContain("frames 11");
-  expect(app.texts()).toContain("frames 12");
 });

@@ -221,7 +221,7 @@ impl fmt::Display for LibraryError {
             LibraryError::Author => f.write_str("author is empty"),
             LibraryError::Rights => f.write_str("rights is empty"),
             LibraryError::Subject => f.write_str("subject is empty"),
-            LibraryError::NotAJpeg => f.write_str("only a jpeg stores a sidecar"),
+            LibraryError::NotAJpeg => f.write_str("select a JPEG or RAW image"),
             LibraryError::Document => f.write_str("sidecar document cannot be updated"),
             LibraryError::NotInLibrary => f.write_str("file is not in the library"),
             LibraryError::MissingAlbum => f.write_str("album is missing"),
@@ -346,8 +346,8 @@ impl Library {
                 FileSort::Format => left.format.cmp(&right.format),
                 FileSort::Rating => missing_below(left.rating.map(|rating| rating.value()))
                     .cmp(&missing_below(right.rating.map(|rating| rating.value()))),
-                FileSort::Label => missing_below(left.label.map(label_rank))
-                    .cmp(&missing_below(right.label.map(label_rank))),
+                FileSort::Label => missing_below(left.label.map(Label::value))
+                    .cmp(&missing_below(right.label.map(Label::value))),
             };
             let order = by_field.then(left.id.0.cmp(&right.id.0));
             if descending {
@@ -554,7 +554,7 @@ impl Library {
     }
 
     pub fn set_rating(jpeg: &Path, stars: i64) -> Result<(), LibraryError> {
-        if format_of(jpeg) != "jpeg" {
+        if !editable(&format_of(jpeg)) {
             return Err(LibraryError::NotAJpeg);
         }
         let rating = Rating::new(stars).map_err(|_| LibraryError::Rating)?;
@@ -574,21 +574,27 @@ impl Library {
 
     fn move_rating(&mut self, id: FileId, from: RatingStack) -> Option<Rating> {
         let path = self.jpeg_path(id)?;
-        let key = fs::canonicalize(&path).ok()?;
+        let key = fs::canonicalize(shared_sidecar(&path).ok()?).ok()?;
         let restored = pop_rating(&key, from)?;
         let current = stored_rating(&path);
-        let value = Value::from(u64::from(restored.value()));
+        let value = restored
+            .map(|v| Value::from(v.value()))
+            .unwrap_or(Value::Null);
         if write_jpeg_field(&path, "rating", value).is_err() {
             push_rating(&key, from, restored);
             return None;
         }
-        if let Some(current) = current {
-            push_rating(&key, from.other(), current);
+        push_rating(&key, from.other(), current);
+        for file in self.files.values_mut() {
+            if file.id == id
+                || self.relations.iter().any(|r| {
+                    (r.a_id == id && r.b_id == file.id) || (r.b_id == id && r.a_id == file.id)
+                })
+            {
+                file.rating = restored;
+            }
         }
-        if let Some(file) = self.files.values_mut().find(|file| file.id == id) {
-            file.rating = Some(restored);
-        }
-        Some(restored)
+        restored
     }
 
     fn jpeg_path(&self, id: FileId) -> Option<PathBuf> {
@@ -601,7 +607,7 @@ impl Library {
     }
 
     pub fn set_gps(jpeg: &Path, latitude: i64, longitude: i64) -> Result<(), LibraryError> {
-        if format_of(jpeg) != "jpeg" {
+        if !editable(&format_of(jpeg)) {
             return Err(LibraryError::NotAJpeg);
         }
         let gps = Gps::new(latitude, longitude).map_err(|_| LibraryError::Gps)?;
@@ -609,7 +615,7 @@ impl Library {
     }
 
     pub fn set_capture_time(jpeg: &Path, seconds: u64) -> Result<(), LibraryError> {
-        if format_of(jpeg) != "jpeg" {
+        if !editable(&format_of(jpeg)) {
             return Err(LibraryError::NotAJpeg);
         }
         let capture_time = CaptureTime::new(seconds);
@@ -620,23 +626,23 @@ impl Library {
         )
     }
 
-    pub fn set_label(jpeg: &Path, name: &str) -> Result<(), LibraryError> {
-        if format_of(jpeg) != "jpeg" {
+    pub fn set_label(jpeg: &Path, number: i64) -> Result<(), LibraryError> {
+        if !editable(&format_of(jpeg)) {
             return Err(LibraryError::NotAJpeg);
         }
-        let label = Label::parse(name).map_err(|_| LibraryError::Label)?;
-        write_jpeg_field(jpeg, "label", Value::from(label.as_str()))
+        let label = Label::new(number).map_err(|_| LibraryError::Label)?;
+        write_jpeg_field(jpeg, "label", Value::from(label.value()))
     }
 
     pub fn set_protect(jpeg: &Path, protect: bool) -> Result<(), LibraryError> {
-        if format_of(jpeg) != "jpeg" {
+        if !editable(&format_of(jpeg)) {
             return Err(LibraryError::NotAJpeg);
         }
         write_jpeg_field(jpeg, "protect", Value::from(protect))
     }
 
     pub fn set_crop(jpeg: &Path, text: &str) -> Result<(), LibraryError> {
-        if format_of(jpeg) != "jpeg" {
+        if !editable(&format_of(jpeg)) {
             return Err(LibraryError::NotAJpeg);
         }
         let crop = Crop::parse(text).map_err(|_| LibraryError::Crop)?;
@@ -644,7 +650,7 @@ impl Library {
     }
 
     pub fn set_style(jpeg: &Path, id: &str) -> Result<(), LibraryError> {
-        if format_of(jpeg) != "jpeg" {
+        if !editable(&format_of(jpeg)) {
             return Err(LibraryError::NotAJpeg);
         }
         if id.is_empty() || id.contains('/') || id.contains('\\') {
@@ -654,7 +660,7 @@ impl Library {
     }
 
     pub fn set_adjust(jpeg: &Path, text: &str) -> Result<(), LibraryError> {
-        if format_of(jpeg) != "jpeg" {
+        if !editable(&format_of(jpeg)) {
             return Err(LibraryError::NotAJpeg);
         }
         let adjust = Adjust::from_json(text).map_err(|_| LibraryError::Adjust)?;
@@ -664,7 +670,7 @@ impl Library {
     }
 
     pub fn set_headline(jpeg: &Path, text: &str) -> Result<(), LibraryError> {
-        if format_of(jpeg) != "jpeg" {
+        if !editable(&format_of(jpeg)) {
             return Err(LibraryError::NotAJpeg);
         }
         if text.is_empty() {
@@ -674,7 +680,7 @@ impl Library {
     }
 
     pub fn set_caption(jpeg: &Path, text: &str) -> Result<(), LibraryError> {
-        if format_of(jpeg) != "jpeg" {
+        if !editable(&format_of(jpeg)) {
             return Err(LibraryError::NotAJpeg);
         }
         if text.is_empty() {
@@ -684,7 +690,7 @@ impl Library {
     }
 
     pub fn set_author(jpeg: &Path, text: &str) -> Result<(), LibraryError> {
-        if format_of(jpeg) != "jpeg" {
+        if !editable(&format_of(jpeg)) {
             return Err(LibraryError::NotAJpeg);
         }
         if text.is_empty() {
@@ -694,7 +700,7 @@ impl Library {
     }
 
     pub fn set_rights(jpeg: &Path, text: &str) -> Result<(), LibraryError> {
-        if format_of(jpeg) != "jpeg" {
+        if !editable(&format_of(jpeg)) {
             return Err(LibraryError::NotAJpeg);
         }
         if text.is_empty() {
@@ -704,7 +710,7 @@ impl Library {
     }
 
     pub fn set_subject(jpeg: &Path, keywords: &[&str]) -> Result<(), LibraryError> {
-        if format_of(jpeg) != "jpeg" {
+        if !editable(&format_of(jpeg)) {
             return Err(LibraryError::NotAJpeg);
         }
         if keywords.is_empty() || keywords.iter().any(|keyword| keyword.is_empty()) {
@@ -818,16 +824,6 @@ fn missing_below(rank: Option<u8>) -> i16 {
     }
 }
 
-fn label_rank(label: Label) -> u8 {
-    match label {
-        Label::Red => 0,
-        Label::Yellow => 1,
-        Label::Green => 2,
-        Label::Blue => 3,
-        Label::Purple => 4,
-    }
-}
-
 fn walk(root: &Path) -> io::Result<Snapshot> {
     let root = fs::canonicalize(root)?;
     let mut snapshot = Snapshot {
@@ -848,7 +844,7 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
     for entry in fs::read_dir(path)? {
         let entry = entry?;
         let file_type = entry.file_type()?;
-        if file_type.is_symlink() {
+        if file_type.is_symlink() || entry.file_name() == ".znsh" {
             continue;
         }
         let child = entry.path();
@@ -857,7 +853,7 @@ fn visit(path: &Path, parent: Option<PathBuf>, snapshot: &mut Snapshot) -> io::R
         } else if file_type.is_file() && !is_nxs(&child) {
             let meta = entry.metadata()?;
             let format = format_of(&child);
-            let fields = if format == "jpeg" {
+            let fields = if editable(&format) {
                 jpeg_fields(&child)?
             } else {
                 JpegFields::default()
@@ -932,7 +928,7 @@ fn pair_raw_jpeg<'a>(files: impl Iterator<Item = &'a File>) -> Vec<Relation> {
     for file in files {
         let side = match file.format.as_str() {
             "jpeg" => PairSide::Jpeg,
-            "nef" => PairSide::Nef,
+            kind if editable(kind) => PairSide::Nef,
             _ => continue,
         };
         let Some(stem) = file_stem_key(&file.name) else {
@@ -973,11 +969,52 @@ fn format_of(path: &Path) -> String {
     match ext.as_str() {
         "jpg" | "jpeg" => "jpeg",
         "nef" => "nef",
+        "nrw" | "arw" | "cr2" | "cr3" | "raf" | "dng" | "orf" | "rw2" => "raw",
         "heif" | "heic" => "heif",
         "mov" => "mov",
         _ => "unknown",
     }
     .to_owned()
+}
+
+fn editable(format: &str) -> bool {
+    matches!(format, "jpeg" | "nef" | "raw")
+}
+
+/// Resolve one sidecar for a same-directory RAW/JPEG pair, including mixed-case stems.
+pub fn shared_sidecar(path: &Path) -> io::Result<PathBuf> {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or(ErrorKind::InvalidInput)?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut jpeg = None;
+    let mut existing = None;
+    for entry in fs::read_dir(parent)? {
+        let e = entry?;
+        let file = e.path();
+        if !file
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case(stem))
+        {
+            continue;
+        }
+        if is_nxs(&file) {
+            if !e.file_type()?.is_file() || existing.is_some() {
+                return Err(ErrorKind::InvalidData.into());
+            }
+            existing = Some(file);
+        } else if format_of(&file) == "jpeg" && e.file_type()?.is_file() {
+            jpeg = Some(file.with_extension("nxs"));
+        }
+    }
+    Ok(existing
+        .or(jpeg)
+        .unwrap_or_else(|| path.with_extension("nxs")))
 }
 
 fn is_nxs(path: &Path) -> bool {
@@ -1004,7 +1041,7 @@ struct JpegFields {
 }
 
 fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
-    match read_sidecar(&path.with_extension("nxs")) {
+    match read_sidecar(&shared_sidecar(path)?) {
         Ok(document) => {
             let gps = document
                 .gps()
@@ -1039,11 +1076,11 @@ fn jpeg_fields(path: &Path) -> io::Result<JpegFields> {
 const SIDECAR_EDITOR: &str = "Native Shell/1.0";
 
 fn write_jpeg_field(jpeg: &Path, key: &str, value: Value) -> Result<(), LibraryError> {
-    let sidecar = jpeg.with_extension("nxs");
+    let sidecar = shared_sidecar(jpeg).map_err(LibraryError::Io)?;
     let mut document = match fs::read(&sidecar) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| LibraryError::Document)?,
+        Ok(bytes) => nx_core::sidecar_value(&bytes).map_err(LibraryError::Sidecar)?,
         Err(err) if err.kind() == ErrorKind::NotFound => serde_json::json!({
-            "schema": 1,
+            "schema": 2,
             "editor": SIDECAR_EDITOR,
         }),
         Err(err) => return Err(LibraryError::Io(err)),
@@ -1051,7 +1088,15 @@ fn write_jpeg_field(jpeg: &Path, key: &str, value: Value) -> Result<(), LibraryE
     let Some(map) = document.as_object_mut() else {
         return Err(LibraryError::Document);
     };
-    map.insert(key.to_owned(), value);
+    if !matches!(map.get("schema").and_then(Value::as_u64), Some(1 | 2)) {
+        return Err(LibraryError::Document);
+    }
+    map.insert("schema".into(), Value::from(2));
+    if value.is_null() {
+        map.remove(key);
+    } else {
+        map.insert(key.to_owned(), value);
+    }
     let bytes = serde_json::to_vec(&document).map_err(|_| LibraryError::Document)?;
     write_sidecar(&sidecar, &bytes).map_err(LibraryError::Sidecar)
 }
@@ -1073,19 +1118,19 @@ impl RatingStack {
 
 #[derive(Default)]
 struct RatingHistory {
-    undo: Vec<Rating>,
-    redo: Vec<Rating>,
+    undo: Vec<Option<Rating>>,
+    redo: Vec<Option<Rating>>,
 }
 
 impl RatingHistory {
-    fn pop(&mut self, stack: RatingStack) -> Option<Rating> {
+    fn pop(&mut self, stack: RatingStack) -> Option<Option<Rating>> {
         match stack {
             RatingStack::Undo => self.undo.pop(),
             RatingStack::Redo => self.redo.pop(),
         }
     }
 
-    fn push(&mut self, stack: RatingStack, rating: Rating) {
+    fn push(&mut self, stack: RatingStack, rating: Option<Rating>) {
         match stack {
             RatingStack::Undo => self.undo.push(rating),
             RatingStack::Redo => self.redo.push(rating),
@@ -1099,13 +1144,13 @@ fn rating_histories() -> &'static Mutex<HashMap<PathBuf, RatingHistory>> {
     &HISTORIES
 }
 
-fn pop_rating(key: &Path, stack: RatingStack) -> Option<Rating> {
+fn pop_rating(key: &Path, stack: RatingStack) -> Option<Option<Rating>> {
     let mut histories = rating_histories().lock().unwrap();
     let entry = histories.get_mut(key)?;
     entry.pop(stack)
 }
 
-fn push_rating(key: &Path, stack: RatingStack, rating: Rating) {
+fn push_rating(key: &Path, stack: RatingStack, rating: Option<Rating>) {
     rating_histories()
         .lock()
         .unwrap()
@@ -1115,20 +1160,18 @@ fn push_rating(key: &Path, stack: RatingStack, rating: Rating) {
 }
 
 fn stored_rating(jpeg: &Path) -> Option<Rating> {
-    read_sidecar(&jpeg.with_extension("nxs"))
+    read_sidecar(&shared_sidecar(jpeg).ok()?)
         .ok()
         .and_then(|document| document.rating)
 }
 
 fn remember_rating(jpeg: &Path, previous: Option<Rating>) {
-    let key = match fs::canonicalize(jpeg) {
+    let key = match shared_sidecar(jpeg).and_then(fs::canonicalize) {
         Ok(key) => key,
         Err(_) => return,
     };
     let mut histories = rating_histories().lock().unwrap();
     let entry = histories.entry(key).or_default();
-    if let Some(previous) = previous {
-        entry.push(RatingStack::Undo, previous);
-    }
+    entry.push(RatingStack::Undo, previous);
     entry.redo.clear();
 }

@@ -448,7 +448,7 @@ impl LibrarySync {
                 .unwrap_or_else(|| Record::new(&path));
             match kind(&path) {
                 Some(Kind::Document) => {
-                    let value = serde_json::from_slice(&read_limited(File::open(&p)?, LIMIT)?)?;
+                    let value = read_document(&p)?;
                     validate(&path, &value)?;
                     item.document = Some(value);
                 }
@@ -599,7 +599,12 @@ impl LibrarySync {
                         return Err(Error::Conflict);
                     }
                     fs::create_dir_all(p.parent().ok_or(Error::InvalidPath)?)?;
-                    atomic(&p, &serde_json::to_vec(doc)?)?;
+                    if path.to_ascii_lowercase().ends_with(".nxs") {
+                        nx_core::write_sidecar(&p, &serde_json::to_vec(doc)?)
+                            .map_err(|_| Error::InvalidDocument)?;
+                    } else {
+                        atomic(&p, &serde_json::to_vec(doc)?)?;
+                    }
                 } else if let Some(ref asset) = item.media {
                     let parked = self.work.join(format!("{}.trash", item.id));
                     guard_link(&parked)?;
@@ -715,10 +720,22 @@ impl LibrarySync {
     }
 }
 
+fn read_document(path: &Path) -> Result<Value> {
+    let bytes = read_limited(File::open(path)?, LIMIT)?;
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("nxs"))
+    {
+        nx_core::sidecar_value(&bytes).map_err(|_| Error::InvalidDocument)
+    } else {
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+}
+
 fn matches_disk(path: &Path, item: Option<&Record>) -> Result<bool> {
     let Some(item) = item else { return Ok(false) };
     if let Some(ref doc) = item.document {
-        let value: Value = serde_json::from_slice(&read_limited(File::open(path)?, LIMIT)?)?;
+        let value = read_document(path)?;
         return Ok(&value == doc);
     }
     if let Some(ref media) = item.media {

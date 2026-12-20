@@ -10,8 +10,9 @@ description = "Renders one mid-gray pixel at exposure +1, reads back a scanned s
 keywords = ["nshm"]
 
 [dependencies]
-nsh-core = "0.8.1"
+nsh-core = "=0.8.1"
 nx-camera = { path = "../../../../crates/nx-camera" }
 nx-contract = { path = "../../../../crates/nx-contract" }
 nx-library = { path = "../../../../crates/nx-library" }
 nx-render = { path = "../../../../crates/nx-render" }
+nx-sync = { path = "../../../../crates/nx-sync" }

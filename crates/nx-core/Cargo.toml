@@ -8,3 +8,5 @@ publish = false
 [dependencies]
 nx-contract = { path = "../nx-contract" }
 serde_json = "1.0.133"
+roxmltree = "0.21"
+tempfile = "3"

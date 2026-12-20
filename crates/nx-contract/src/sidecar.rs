@@ -27,34 +27,19 @@ impl Rating {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Label {
-    Red,
-    Yellow,
-    Green,
-    Blue,
-    Purple,
-}
+pub struct Label(u8);
 
 impl Label {
-    pub fn parse(text: &str) -> Result<Self, Error> {
-        match text {
-            "red" => Ok(Label::Red),
-            "yellow" => Ok(Label::Yellow),
-            "green" => Ok(Label::Green),
-            "blue" => Ok(Label::Blue),
-            "purple" => Ok(Label::Purple),
-            _ => Err(Error::Shape),
+    pub fn new(number: i64) -> Result<Self, Error> {
+        if (0..=9).contains(&number) {
+            Ok(Self(number as u8))
+        } else {
+            Err(Error::Shape)
         }
     }
 
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Label::Red => "red",
-            Label::Yellow => "yellow",
-            Label::Green => "green",
-            Label::Blue => "blue",
-            Label::Purple => "purple",
-        }
+    pub fn value(self) -> u8 {
+        self.0
     }
 }
 
@@ -105,7 +90,10 @@ impl Orientation {
 
     pub fn to_json(self) -> Result<String, Error> {
         let mut map = Object::new();
-        map.insert(Self::KEY.to_string(), Value::String(self.as_str().to_string()));
+        map.insert(
+            Self::KEY.to_string(),
+            Value::String(self.as_str().to_string()),
+        );
         json::to_text(&Value::Object(map))
     }
 }
@@ -327,26 +315,42 @@ mod tests {
             ("img.jpeg", "img.nxs"),
         ];
         for (image, sidecar) in cases {
-            assert_eq!(nxs_path(Path::new(image)), PathBuf::from(sidecar), "{image}");
+            assert_eq!(
+                nxs_path(Path::new(image)),
+                PathBuf::from(sidecar),
+                "{image}"
+            );
         }
     }
 
     #[test]
     fn inscribed_crop_matches_ratio_and_reset_clears() {
         let crop = Crop::inscribed(4, 2, 1, 1).unwrap();
-        assert_eq!((crop.x, crop.y, crop.w, crop.h, crop.angle), (1.0, 0.0, 2.0, 2.0, 0.0));
+        assert_eq!(
+            (crop.x, crop.y, crop.w, crop.h, crop.angle),
+            (1.0, 0.0, 2.0, 2.0, 0.0)
+        );
         assert_eq!(Crop::inscribed(4, 2, 1, 0), Err(Error::Shape));
         assert_eq!(Crop::inscribed(0, 2, 1, 1), Err(Error::Shape));
         let reset = Crop::reset();
-        assert_eq!((reset.x, reset.y, reset.w, reset.h, reset.angle), (0.0, 0.0, 0.0, 0.0, 0.0));
+        assert_eq!(
+            (reset.x, reset.y, reset.w, reset.h, reset.angle),
+            (0.0, 0.0, 0.0, 0.0, 0.0)
+        );
     }
 
     #[test]
     fn orientation_json_missing_rotate90_and_unknown() {
-        assert_eq!(Orientation::from_json("{}").unwrap(), Orientation::Horizontal);
+        assert_eq!(
+            Orientation::from_json("{}").unwrap(),
+            Orientation::Horizontal
+        );
         let stored = Orientation::Rotate90.to_json().unwrap();
         assert_eq!(stored, r#"{"orientation":"Rotate90"}"#);
-        assert_eq!(Orientation::from_json(&stored).unwrap(), Orientation::Rotate90);
+        assert_eq!(
+            Orientation::from_json(&stored).unwrap(),
+            Orientation::Rotate90
+        );
         assert_eq!(
             Orientation::from_json(r#"{"orientation":"nope"}"#),
             Err(Error::Shape)

@@ -46,7 +46,7 @@ fn sample_document() -> &'static str {
       "adjust": { "exposure": 0.3 },
       "crop": "1,2,3,4,0",
       "rating": 4,
-      "label": "green",
+      "label": 9,
       "protect": true,
       "subject": ["bride", "hall"],
       "rights": "studio",
@@ -80,7 +80,7 @@ fn sidecar_round_trips_into_the_contract_type() {
         (1.0, 2.0, 3.0, 4.0, 0.0)
     );
     assert_eq!(sidecar.rating.map(|rating| rating.value()), Some(4));
-    assert_eq!(sidecar.label.map(|label| label.as_str()), Some("green"));
+    assert_eq!(sidecar.label.map(|label| label.value()), Some(9));
     assert_eq!(sidecar.protect, Some(true));
     assert_eq!(sidecar.subject, ["bride", "hall"]);
     assert_eq!(sidecar.rights.as_deref(), Some("studio"));
@@ -91,7 +91,7 @@ fn sidecar_round_trips_into_the_contract_type() {
 }
 
 #[test]
-fn second_write_of_the_same_bytes_leaves_one_file() {
+fn atomic_rewrite_does_not_trample_unrelated_temp_files() {
     let dir = scratch();
     let path = dir.join("photo.nxs");
     let document = sample_document().as_bytes();
@@ -99,7 +99,7 @@ fn second_write_of_the_same_bytes_leaves_one_file() {
     write_sidecar(&path, document).expect("first");
     let first = fs::read(&path).expect("first bytes");
     write_sidecar(&path, document).expect("second");
-    assert_eq!(names(&dir), vec!["photo.nxs".to_string()]);
+    assert_eq!(fs::read(dir.join("photo.nxs.tmp")).unwrap(),b"partial");
     assert_eq!(fs::read(&path).expect("second bytes"), first);
     assert_eq!(first, document);
     let _ = fs::remove_dir_all(&dir);
