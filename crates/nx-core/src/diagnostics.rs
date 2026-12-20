@@ -17,6 +17,8 @@ pub enum Area {
     Library,
     Transfer,
     Sync,
+    Delivery,
+    Update,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Level {
@@ -41,7 +43,40 @@ fn now() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
+fn remember(log: &Ring, at: u64) {
+    if log.level == Level::Off {
+        return;
+    }
+    if let Some(path) = &log.marker {
+        if let Some(parent) = path.parent() {
+            if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(parent) {
+                if tmp
+                    .write_all(&at.to_le_bytes())
+                    .and_then(|_| tmp.as_file().sync_all())
+                    .is_ok()
+                {
+                    let _ = tmp.persist(path);
+                }
+            }
+        }
+    }
+}
+
 pub fn configure(level: Level, data: &Path) -> io::Result<()> {
+    // A release build can abort before Operation::drop runs. Never record
+    // panic payloads, backtraces, arguments or source paths in the marker.
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    if level != Level::Off {
+        INSTALL.call_once(|| {
+            let previous = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                if let Ok(log) = LOG.try_lock() {
+                    remember(&log, now());
+                }
+                previous(info);
+            }));
+        });
+    }
     let mut log = LOG.lock().unwrap_or_else(|e| e.into_inner());
     log.level = level;
     let path = (data.is_absolute() && data.is_dir() && !data.is_symlink())
@@ -138,6 +173,11 @@ impl Operation {
             "evict",
             "save",
             "transfer",
+            "upload",
+            "bracket",
+            "release.check",
+            "release.download",
+            "release.install",
             "radio",
         ];
         let action = NAMES
@@ -164,21 +204,6 @@ impl Drop for Operation {
         }
         let panic = std::thread::panicking();
         let at = now();
-        if panic {
-            if let Some(path) = &log.marker {
-                if let Some(parent) = path.parent() {
-                    if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(parent) {
-                        if tmp
-                            .write_all(&at.to_le_bytes())
-                            .and_then(|_| tmp.as_file().sync_all())
-                            .is_ok()
-                        {
-                            let _ = tmp.persist(path);
-                        }
-                    }
-                }
-            }
-        }
         if log.rows.len() == LIMIT {
             log.rows.pop_front();
         }

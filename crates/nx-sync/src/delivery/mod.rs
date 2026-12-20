@@ -634,9 +634,14 @@ impl Queue {
             let lease = self.lease.clone();
             self.active.insert(job.id.clone(), ctrl);
             std::thread::spawn(move || {
-                let result =
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| progress.run()))
-                        .unwrap_or(Err(Error::LocalIo));
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    use nx_core::diagnostics::{Area, Operation};
+                    let op = Operation::start(Area::Delivery, "upload");
+                    let result = progress.run();
+                    op.finish(result.is_ok());
+                    result
+                }))
+                .unwrap_or(Err(Error::LocalIo));
                 drop(lease);
                 let _ = tx.send((progress.job.id, result));
             });

@@ -17,7 +17,7 @@ type Status = {
   state: string, report?: Report, revision?:string, root?: string, media?: string,
   folders?: Record<string, string>, time?: number, key?: string, qr?: string,
   shares?:{id:string,path:string,expires:number}[],ready?:string,link?:string,
-  diagnostics?: Diagnostics, saved?:boolean,
+  diagnostics?: Diagnostics, saved?:boolean, destination?:string,delivery?:{state:string,interruption?:number},
 };
 
 const messages: Record<string, string> = {
@@ -77,6 +77,10 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
   const privacy = signal(false);
   const snapshot = signal<Diagnostics | null>(null);
   const saved = signal("");
+  const reportTo=signal("");
+  const automaticSummary=signal(false);
+  const confirmReport=signal(false);
+  const sendingReport=signal(false);
   const output = signal("");
   const noticeVersion = "1";
   const accepted = signal(false);
@@ -131,14 +135,40 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
   const previous = signal<Status>({ state: "Idle" });
   const command = (action: string, args: Record<string, unknown> = {}): Status =>
     JSON.parse(props.bridge.command(JSON.stringify({ action, wifi: network().kind === "wifi", ...args })));
+  function checkDelivery(status:Status){
+    sendingReport.set(status.delivery?.state==="Sending");
+    if(sendingReport()) return;
+    if(status.delivery?.state==="Sent"){
+      saved.set("Report sent");
+      if(status.delivery.interruption && automaticSummary())Storage.setItem("reported-interruption",JSON.stringify([reportTo(),status.delivery.interruption])).catch(()=>saved.set("Could not save the diagnostic setting"));
+    }else saved.set("Report could not be delivered");
+  }
+  function submitReport(summary:boolean){
+    if(!accepted()||!reportTo()||sendingReport()||snapshot()?.level==="Off")return;
+    if(summary?!automaticSummary():!confirmReport()) return;
+    confirmReport.set(false);
+    checkDelivery(command(summary?"sendInterruption":"sendReport",{text:reportTo()}));
+  }
+  async function chooseSummary(enable:boolean){
+    try{
+      await Storage.setItem("summary-destination",enable?reportTo():"");
+      automaticSummary.set(enable);
+    }catch{saved.set("Could not save the diagnostic setting");}
+  }
   function inspect(action = "reviewReport", level = "") {
+    confirmReport.set(false);
     const result=command(action,{path:process.dataDir || "", text:level});
     saved.set("");
+    if(action==="clearReport")Storage.removeItem("reported-interruption").catch(()=>saved.set("Could not save the diagnostic setting"));
     if (result.diagnostics) snapshot.set(result.diagnostics);
     else saved.set(messages[result.state] || result.state);
   }
   async function preference(level: string) {
     try {
+      if(level==="Off"){
+        automaticSummary.set(false);inspect("diagnosticLevel","Off");
+        await Storage.removeItem("summary-destination");await Storage.removeItem("reported-interruption");
+      }
       await Storage.setItem("diagnostic-level",level);
       inspect("diagnosticLevel",level);
     } catch { saved.set("Could not save the diagnostic setting"); }
@@ -156,7 +186,15 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
   async function restorePreferences() {
     try {
       accepted.set(await Storage.getItem("privacy-version")===noticeVersion);
-      if (accepted()) inspect("diagnosticLevel",await Storage.getItem("diagnostic-level") || "Off");
+      reportTo.set(command("reportDestination").destination||"");
+      if (accepted()){
+        inspect("diagnosticLevel",await Storage.getItem("diagnostic-level") || "Off");
+        if(reportTo()&&snapshot()?.level!=="Off" && await Storage.getItem("summary-destination")===reportTo()){
+          automaticSummary.set(true);
+          const at=snapshot()?.lastWorkerPanic;
+          if(at && await Storage.getItem("reported-interruption")!==JSON.stringify([reportTo(),at]))submitReport(true);
+        }
+      }
     } finally { loaded.set(true); }
   }
   restorePreferences().catch(() => saved.set("Could not read privacy settings"));
@@ -196,7 +234,10 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
       refreshList();
     }
   }
-  const timer = setInterval(() => send("poll",{known:previous().revision||""}), 2000);
+  const timer = setInterval(() => {
+    if(sendingReport())checkDelivery(command("reportDestination"));
+    send("poll",{known:previous().revision||""});
+  }, 2000);
   cleanup(() => clearInterval(timer));
   function clearSecrets() {
     visibleLink.set("");shareReview.set("");
@@ -270,7 +311,7 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
           </View>
           <View style={card()}>
             <Text style={heading()}>{t("Local diagnostics")}</Text>
-            <Text style={note()}>{t("Up to 256 events stay in memory. A worker interruption time can persist until cleared. Reports exclude filenames and credentials. Nothing is sent automatically.")}</Text>
+            <Text style={note()}>{t("Up to 256 events stay in memory. A worker interruption time can persist until cleared. Reports exclude filenames and credentials.")}</Text>
             <View style={row}>
               {(accepted() ? ["Off","Errors","Activity"] : ["Off"]).map(mode =>
                 <Action text={mode} active={(snapshot()?.level || "Off")===mode} press={() => preference(mode)} />)}
@@ -284,6 +325,15 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
                 event.area + " · " + event.operation + " · " + event.outcome + " · " + event.ms + " ms"}</Text>)}
               {!props.saveReport ? <Field label="New JSON report · absolute path" value={output()} set={output.set} /> : null}
               <Action text="Save report" press={exportReport} />
+              {accepted()&&reportTo()&&snapshot()?.level!=="Off"?<View style={{gap:8}}>
+                <Text selectable style={note()}>{t("Report destination")+" · "+reportTo()}</Text>
+                <Text style={note()}>{t("An optional restart summary sends only platform, architecture and the last interruption time. The server also sees your network address.")}</Text>
+                <Action text="Send interruption summaries on restart" active={automaticSummary()} press={()=>chooseSummary(!automaticSummary())}/>
+                {sendingReport()?<Text style={note()}>{t("Sending report…")}</Text>:
+                <Action text={confirmReport()?"Confirm sending these events":"Send reviewed report"} press={()=>{
+                  if(confirmReport())submitReport(false);else confirmReport.set(true);
+                }}/>}
+              </View>:null}
             </View> : null}
             {saved() ? <Text style={note()}>{t(saved())}</Text> : null}
           </View>

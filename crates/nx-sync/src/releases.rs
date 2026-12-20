@@ -278,6 +278,8 @@ impl Releases {
         std::thread::spawn(move || {
             let mut offer: Option<Offer> = None;
             while let Ok(r) = rx.recv() {
+                use nx_core::diagnostics::{Area, Operation};
+                let op = Operation::start(Area::Update, &r.action);
                 let result = (|| {
                     if !configured {
                         return Ok(json!({"state":"Unconfigured"}));
@@ -334,6 +336,7 @@ impl Releases {
                     }
                     Ok(selected.status(installer.is_some()))
                 })();
+                op.finish(result.is_ok());
                 *shared.lock().unwrap() = result.unwrap_or_else(|e| {
                     let mut view = offer
                         .as_ref()

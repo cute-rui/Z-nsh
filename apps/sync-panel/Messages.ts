@@ -3,6 +3,14 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Report destination":["报告接收地址", "レポートの送信先"],
+  "An optional restart summary sends only platform, architecture and the last interruption time. The server also sees your network address.":["可选的重启摘要只发送平台、处理器架构和上次异常时间。服务器也能看到你的网络地址。", "再起動時の概要にはプラットフォーム、アーキテクチャ、前回の異常終了時刻だけを含みます。サーバーには接続元のアドレスも伝わります。"],
+  "Send interruption summaries on restart":["重启时发送异常摘要", "再起動時に異常終了の概要を送信"],
+  "Sending report…":["正在发送报告…", "レポートを送信中…"],
+  "Confirm sending these events":["确认发送这些事件", "このイベント一覧を送信する"],
+  "Send reviewed report":["发送已预览的报告", "確認したレポートを送信"],
+  "Report sent":["已发送报告", "レポートを送信しました"],
+  "Report could not be delivered":["报告发送失败", "レポートを送信できませんでした"],
   "Use monitor profile for thumbnails":["缩略图应用显示器配置", "サムネイルにもモニタープロファイルを適用"],
   "Color management":["色彩管理", "カラーマネジメント"],
   "Reopen last library at startup":["启动时打开上次图库", "起動時に前回のライブラリを開く"],
@@ -233,7 +241,7 @@ const strings: Record<string, [string, string]> = {
   "Edits and albums stay beside your library until you delete them. Clear previews in the app. Forget a camera to remove its saved connection and queue.":["编辑和相册保存在图库中，直到手动删除。可在应用内清理预览。移除相机会清除已保存的连接和任务队列。","調整とアルバムは削除するまでライブラリに残ります。プレビューはアプリで消去できます。カメラの登録解除で接続記録とキューを削除できます。"],
   "Cloud storage is optional. Git receives encrypted settings and edits. Enabled folders send unencrypted media, including GPS, to your selected endpoint. Disconnect storage to remove local credentials.":["云存储可选。Git 保存加密的设置和编辑。启用原片同步的目录会将含 GPS 信息的媒体以明文上传到指定服务。断开云存储可清除本机凭据。","クラウドの使用は任意です。設定と調整は暗号化して Git に保存します。対象フォルダのメディアは GPS を含め暗号化せず指定先に送信します。接続解除で端末の認証情報を削除します。"],
   "Acknowledge notice":["确认已阅读","確認しました"],"Withdraw acknowledgement":["撤回确认","確認を取り消す"],"Local diagnostics":["本机诊断","端末の診断"],
-  "Up to 256 events stay in memory. A worker interruption time can persist until cleared. Reports exclude filenames and credentials. Nothing is sent automatically.":["内存中最多保留 256 条事件。后台任务异常终止的时间可能会保留至手动清除。报告不含文件名或凭据，不会自动发送。","メモリには最大 256 件のイベントを保持します。処理の異常終了時刻は消去するまで残る場合があります。レポートにファイル名や認証情報は含まれず、自動送信しません。"],
+  "Up to 256 events stay in memory. A worker interruption time can persist until cleared. Reports exclude filenames and credentials.":["内存中最多保留 256 条事件。后台任务异常终止的时间可能会保留至手动清除。报告不含文件名或凭据。","メモリには最大 256 件のイベントを保持します。処理の異常終了時刻は消去するまで残る場合があります。レポートにファイル名や認証情報は含まれません。"],
   "Errors":["仅错误","エラーのみ"],"Activity":["全部活动","すべての操作"],"Clear report":["清空记录","記録を消去"],"Worker interruption":["异常中断","処理の異常終了"],
   "New JSON report · absolute path":["新建 JSON 报告绝对路径","新規 JSON レポートの絶対パス"],"Save report":["保存报告","レポートを保存"],"Report saved":["已保存报告","保存しました"],
   "Choose a new JSON file":["请选择新的 JSON 文件","新しい JSON ファイルを選択してください"],

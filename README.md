@@ -102,7 +102,9 @@ Both file services accept a relative destination folder. Use `{name}` for the so
 
 Open **Privacy** to review the versioned notice. Local diagnostics start disabled. **Errors** records failures and **Activity** includes successful operations. The report holds up to 256 events in memory. It includes OS, architecture, operation categories, timestamps, elapsed time and completion status. A Rust worker panic can leave a timestamp for the next launch. Operating-system crashes and forced termination may leave no timestamp. **Clear report** or **Off** removes the diagnostic history. Acknowledgement can be withdrawn independently of the cloud connection.
 
-Select **Refresh** to inspect a report before saving. Choose a new JSON path on desktop or use the document picker on Android. The app does not automatically upload reports. Library files, the catalog and saved camera settings remain separate from diagnostics.
+Select **Refresh** to inspect a report before saving. Choose a new JSON path on desktop or use the document picker on Android. The complete event list is only sent after you confirm the preview and destination. Library files, the catalog and saved camera settings remain separate from diagnostics.
+
+Reporting requires a publisher-provided HTTPS endpoint in the build variable `ZNSH_DIAGNOSTIC_URL`. The default build has none. A receiving service accepts a JSON POST, returns a 2xx status and must avoid redirects. It can observe the network address. The client sends no account credentials. The separate **Send interruption summaries on restart** switch is off by default and tied to the displayed endpoint. It can send the schema, OS, architecture and interruption timestamp on the next launch. A failed delivery can retry on a later launch. Switching diagnostics off clears that choice.
 
 ## Recovery and verification
 

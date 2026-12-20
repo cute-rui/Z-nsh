@@ -304,6 +304,7 @@ pub struct SyncService {
     next: Instant,
     local_check: Instant,
     reviewed: Option<Value>,
+    reporter: crate::reports::Reporter,
 }
 impl SyncService {
     pub fn new(app: &'static str) -> Self {
@@ -363,6 +364,7 @@ impl SyncService {
             next: Instant::now(),
             local_check: Instant::now(),
             reviewed: None,
+            reporter: Default::default(),
         }
     }
     pub fn command(&mut self, input: String) -> String {
@@ -396,6 +398,14 @@ impl SyncService {
                 }
                 self.reviewed = Some(diagnostics::report());
                 return Ok(json!({"diagnostics":self.reviewed}));
+            }
+            "reportDestination" => return Ok(self.reporter.view()),
+            "sendReport" | "sendInterruption" => {
+                return self.reporter.send(
+                    self.reviewed.as_ref().ok_or(Error::InvalidDocument)?,
+                    request.action == "sendInterruption",
+                    &request.text,
+                )
             }
             "exportReport" => {
                 nx_core::diagnostics::export(
