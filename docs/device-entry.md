@@ -14,12 +14,13 @@ Keep `Install-Workstation.cmd` beside `workstation-setup.exe` and run `Install-W
 Start-Process .\workstation-setup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /TASKS=""' -Wait
 ```
 
-Set `/DIR="C:\Users\Alex\Imaging workstation"` to choose a location. Both optional tasks are unchecked on first install. The zip distribution leaves the registry alone.
+Set `/DIR="C:\Users\Alex\Imaging workstation"` to choose a location. All optional tasks are unchecked on first install. The zip distribution leaves the registry alone.
 
-- `explorer` adds a directory and an image context menu. Default handlers are unchanged. Thumbnails depend on the codecs installed in Explorer.
+- `explorer` adds a directory and an image context menu. Default handlers are unchanged.
+- `thumbnails` registers a [stream-based thumbnail provider](https://learn.microsoft.com/en-us/windows/win32/shell/building-thumbnail-providers) for NEF, NRW and NEFX if the extension or its file type has no existing handler. Explorer keeps process isolation enabled. The provider asks Windows Imaging Component for a thumbnail or preview, then falls back to scaling a decodable frame. The installed WIC codecs determine which camera files are readable. The provider has no path to the photo library or the user's edits.
 - `automation` registers an [out-of-process COM server](https://learn.microsoft.com/en-us/dotnet/api/system.runtime.interopservices.registrationservices.registertypeforcomclients?view=netframework-4.8.1) for the current Windows user. An existing third-party `NxView.Application` registration prevents installation of this task.
 
-To enable both from an unattended installer, include `/TASKS="explorer,automation"`. Close any automation clients before uninstalling. The server exits after the last object is released and an idle interval. The uninstaller removes the owned registrations and shortcuts. It preserves photo directories, library databases and unrelated files in the install folder.
+To enable all three from an unattended installer, include `/TASKS="explorer,automation,thumbnails"`. Close any automation clients before uninstalling. The server exits after the last object is released and an idle interval. The uninstaller removes the owned registrations and shortcuts. It preserves photo directories, library databases and unrelated files in the install folder.
 
 A local Windows PowerShell client can use either of the following calls. Check that these paths exist before trying them.
 

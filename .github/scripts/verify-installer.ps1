@@ -22,6 +22,8 @@ DefaultDirName={localappdata}\Trial
 Source: "$bundle\*"; DestDir: "{app}"
 "@
 }
+& .\tools\windows-integration\BuildThumbnail.cmd "$bundle"
+if ($LASTEXITCODE) { throw "Building the thumbnail handler failed" }
 $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 & $csc /nologo /target:winexe /platform:x64 "/out:$bundle\NxViewBridge.exe" "$PWD\tools\windows-integration\NxViewBridge.cs"
 if ($LASTEXITCODE) { throw "Building the COM server failed" }
@@ -40,7 +42,15 @@ $argsSilent = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-"
 Copy-Item tools/windows-integration/Install-Workstation.cmd dist/
 & .\dist\Install-Workstation.cmd /s "$folder"
 if ($LASTEXITCODE) { throw "Install failed" }
+$handler = '\ShellEx\{e357fccd-a995-4576-b01f-234630154e96}'
+$thumbnail = "HKCU:\Software\Classes\.nefx$handler"
+$existing = "HKCU:\Software\Classes\.nrw$handler"
+$another = "{5d9170ea-6d23-4de2-a409-c7bafff0153a}"
+if (Test-Path $existing) { throw "Expected a fresh runner for association tests" }
+New-Item -Path $existing -Force | Out-Null
+Set-Item -Path $existing -Value $another
 $registrations = @(
+    'HKCU:\Software\Classes\CLSID\{b74e9110-064b-4787-9219-5afe65fc7ba2}\InprocServer32',
     'HKCU:\Software\Classes\Directory\shell\ZnshWorkstation\command',
     'HKCU:\Software\Classes\SystemFileAssociations\image\shell\ZnshWorkstation\command',
     'HKCU:\Software\Classes\NxView.Application\CLSID',
@@ -85,7 +95,7 @@ if (!$IntegrationOnly) {
     }
 }
 Set-Content (Join-Path $folder "unrelated.txt") "keep"
-$upgrade = Start-Process $setup -ArgumentList "$argsSilent /TASKS=""explorer,automation"" /DIR=""$folder""" -Wait -PassThru
+$upgrade = Start-Process $setup -ArgumentList "$argsSilent /TASKS=""explorer,automation,thumbnails"" /DIR=""$folder""" -Wait -PassThru
 if ($upgrade.ExitCode -or (Get-Content (Join-Path $folder "unrelated.txt")) -ne "keep") {
     throw "In-place install did not preserve local files"
 }
@@ -95,6 +105,14 @@ foreach ($key in $registrations) {
     if ($key.EndsWith("\command") -and $value -ne """$folder\Imaging workstation.exe"" --znsh-open ""%1""") { throw $value }
     if ($key.EndsWith("\LocalServer32") -and $value -ne """$folder\NxViewBridge.exe""") { throw $value }
 }
+if ((Get-Item $existing).GetValue("") -ne $another) { throw "Replaced a previous handler" }
+if ((Get-Item $thumbnail).GetValue("") -ne "{b74e9110-064b-4787-9219-5afe65fc7ba2}") {
+    throw "Expected the optional NEFX handler"
+}
+& "$env:RUNNER_TEMP\ThumbnailSmoke.exe"
+if ($LASTEXITCODE) { throw "Thumbnail provider test failed at step $LASTEXITCODE" }
+# The user may switch to another handler before uninstall.
+Set-Item -Path $thumbnail -Value $another
 $automation = Start-Process "$folder\NxViewBridge.exe" -ArgumentList "--self-test" -PassThru
 if (!$automation.WaitForExit(30000) -or $automation.ExitCode) { throw "COM smoke failed $($automation.ExitCode)" }
 $uninstaller = Get-ChildItem "$folder\unins*.exe" | Select-Object -First 1
@@ -108,4 +126,13 @@ if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Imaging workst
 }
 foreach ($key in $registrations) {
     if (Test-Path $key) { throw "Stale $key after uninstall" }
+}
+
+foreach ($association in $existing, $thumbnail) {
+    if ((Get-Item $association).GetValue("") -ne $another) { throw "Uninstall removed a third-party handler" }
+    Remove-Item -Path $association
+}
+$nef = "HKCU:\Software\Classes\.nef$handler"
+if ((Test-Path $nef) -and (Get-Item $nef).GetValue("") -eq "{b74e9110-064b-4787-9219-5afe65fc7ba2}") {
+    throw "Uninstall left an orphaned thumbnail association"
 }
