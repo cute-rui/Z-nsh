@@ -7,6 +7,7 @@ mod color;
 pub mod credit;
 mod chroma;
 mod local;
+mod locations;
 mod develop;
 pub use develop::register_still_decoder;
 

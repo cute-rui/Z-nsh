@@ -96,6 +96,7 @@ pub(crate) fn metadata(path: &Path) -> Result<Value> {
     let mut stream = BufReader::new(fs::File::open(path)?);
     if let Ok(exif) = exif::Reader::new().read_from_container(&mut stream) {
         use exif::{In, Tag};
+        crate::locations::embedded(&exif, &mut record);
         for (key, tag) in [
             ("camera", Tag::Model),
             ("serial", Tag::BodySerialNumber),
@@ -168,13 +169,13 @@ impl Catalog {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         ensure!(
-            version <= 3,
+            version <= 4,
             "Newer library.db. Open this library with an updated workstation."
         );
         db.execute_batch(
             "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;",
         )?;
-        if version < 3 {
+        if version < 4 {
             if db.query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type='table'",
                 [],
@@ -195,7 +196,11 @@ impl Catalog {
             if version < 2 {
                 tx.execute_batch(include_str!("catalog-v2.sql"))?;
             }
-            tx.execute_batch(include_str!("catalog-v3.sql"))?;
+            if version < 3 {
+                tx.execute_batch(include_str!("catalog-v3.sql"))?;
+            }
+            // Parse DMS and direction directly from EXIF on the next refresh.
+            tx.execute_batch("UPDATE file SET mtime=-1; PRAGMA user_version=4;")?;
             tx.commit()?;
         }
         db.execute_batch(
@@ -517,7 +522,7 @@ impl Catalog {
         self.load_albums()
     }
 
-    fn with_selection<T>(
+    pub(crate) fn with_selection<T>(
         &self,
         filter: &Filter,
         query: impl FnOnce(&str, &str, &[&dyn rusqlite::ToSql]) -> Result<T>,
@@ -615,10 +620,14 @@ impl Catalog {
         let mut cursor = statement.query(args)?;
         let mut files = Vec::new();
         while let Some(row) = cursor.next()? {
+            let doc=serde_json::from_str::<Value>(&row.get::<_,String>(4)?)?;
+            let exif=serde_json::from_str::<Value>(&row.get::<_,String>(5)?)?;
+            let problem=row.get::<_,Option<String>>(6)?;
+            let location=problem.is_none().then(||crate::locations::location(&doc,&exif));
             files.push(json!({
                 "path":row.get::<_,String>(0)?,"name":row.get::<_,String>(1)?,"bytes":row.get::<_,u64>(2)?,
-                "format":row.get::<_,String>(3)?,"edits":serde_json::from_str::<Value>(&row.get::<_,String>(4)?)?,
-                "exif":serde_json::from_str::<Value>(&row.get::<_,String>(5)?)?,"problem":row.get::<_,Option<String>>(6)?,"linked":row.get::<_,bool>(7)?,
+                "format":row.get::<_,String>(3)?,"edits":doc,"location":location,
+                "exif":exif,"problem":problem,"linked":row.get::<_,bool>(7)?,
                 "sequence":row.get::<_,Option<usize>>(8)?, "cover":row.get::<_,bool>(9)?
             }));
         }
@@ -678,7 +687,14 @@ impl Catalog {
                         after.as_object_mut().unwrap().remove(field);
                     }
                 }
-                "edit" => merge(&mut after, patch)?,
+                "edit" => {
+                    merge(&mut after, patch)?;
+                    if patch["hideGps"] == "1" {
+                        after.as_object_mut().unwrap().remove("gps");
+                    } else if patch["gps"].is_string() {
+                        after.as_object_mut().unwrap().remove("hideGps");
+                    }
+                }
                 "paste" => after["adjust"] = patch.clone(),
                 "preset" => {
                     after["adjust"] = patch["adjust"].clone();
@@ -972,6 +988,12 @@ pub(crate) fn merge(document: &mut Value, patch: &Value) -> Result<()> {
             !matches!(key.as_str(), "schema" | "editor"),
             "This field is managed by the editor"
         );
+        if matches!(key.as_str(), "hideGps" | "hideHeading") {
+            ensure!(
+                value.is_null() || value == "1",
+                "Invalid location visibility"
+            );
+        }
         if key == "gps" && !value.is_null() {
             nx_contract::Gps::parse(
                 value

@@ -309,6 +309,12 @@ impl Worker {
                 self.send(json!({"metadata":metadata}));
                 return Ok(());
             }
+            "locations" => {
+                let map =
+                    session.locations(filter, name.parse().ok(), request.id.max(0) as usize)?;
+                self.send(json!({"locations":map,"token":request.token}));
+                return Ok(());
+            }
             "table" => {
                 let n = session.export_table(paths, &request.target, name)?;
                 self.send(json!({"message":format!("Exported {n} rows")}));

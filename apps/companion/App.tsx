@@ -656,11 +656,13 @@ function Companion() {
             <Button text={original()?.edits.protect ? "Unprotect" : "Protect"} press={() => local("edit", {patch: {protect: !original()?.edits.protect}})} />
             <Text style={title}>{t("Location")}</Text>
             <Text style={note}>{t("Read one phone location. Confirm to save it to the selected sidecars. Linked files share coordinates.")}</Text>
-            {original()?.edits.gps?<Text style={note}>{original().edits.gps+" µ°"}</Text>:null}
+            {original()?.location?.gps?<Text style={note}>{original().location.gps+" µ°"}</Text>:null}
+            <Text style={note}>{t("Original EXIF stays unchanged. Copies omit EXIF after location edits.")}</Text>
             <View style={row}>
               <Button text="Allow location" press={()=>radio("permissions",{purpose:"location"})}/>
               <Button text="Read phone location" press={locate}/>
-              {original()?.edits.gps?<Button text="Remove sidecar location" press={()=>changePhoto({gps:null})}/>:null}
+              <Button text="Remove location" press={()=>changePhoto({gps:null,hideGps:"1",hideHeading:"1"})}/>
+              <Button text="Use original location" press={()=>changePhoto({gps:null,hideGps:null,hideHeading:null})}/>
             </View>
             {fix().id && fixSelection===locationSelection()?<View style={{gap:5}}>
               {fix().message?<Text style={note}>{t(fix().message)}</Text>:<View style={{gap:6}}>

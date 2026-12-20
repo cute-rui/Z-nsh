@@ -54,3 +54,11 @@ GitHub Actions verifies registered sets under `calibration/<camera>/` and upload
 Enable Watermark on an export or print page. Enter a single line of text or the library-relative path of a transparent PNG (up to 4 megapixels and 12 MiB). Choose the width as a percentage of the image, position and opacity. Preview watermark uses the first selection. Print preview also includes the mark. Very tall marks scale down to fit 32% of image height.
 
 Credits are off by default. The output recipe can contain your text or logo path. Supply the PNG separately on another device. Use a PNG for exact typography, complex scripts or text missing from installed fonts. The renderer composites the mark after developing the image and before output color conversion. Source pixels and sidecars stay unchanged.
+
+## Offline locations
+
+The desktop Map uses [Natural Earth land polygons](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/) under its [public domain terms](https://www.naturalearthdata.com/about/terms-of-use/). The bundled coordinates are rounded to tenths of a degree. No tile or geocoding service receives library coordinates. Counts cover the current filter across pages. Choose a region to browse its coordinates, then a path to reveal the photo in the catalog. Photos with an unreadable sidecar stay off the map.
+
+Location edits use signed integer microdegrees in the shared sidecar. The Info panel copies the first selected location into an in-memory clipboard cleared on library change. Removing location clears the sidecar coordinates and masks both original coordinates and heading. Use original location restores the embedded fields. Like other edits, these actions apply to linked files. Index version 4 refreshes the embedded fields once after migration.
+
+An export with an override or removal skips the entire original EXIF block even when EXIF copying is enabled. Explicit XMP export can include the replacement coordinates. Removing a location does not scrub original files, cloud originals, old exports or history.

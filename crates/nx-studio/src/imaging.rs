@@ -195,7 +195,8 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
     );
     let orientation = decoder.orientation()?;
     let icc = decoder.icc_profile()?;
-    let mut exif = if settings.keep_exif {
+    // A raw APP1 copy would disclose hidden or superseded location data.
+    let mut exif = if settings.keep_exif && !crate::locations::overrides_exif(document) {
         decoder.exif_metadata()?
     } else {
         None

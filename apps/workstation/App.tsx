@@ -1,3 +1,4 @@
+import { Places, degrees, type PlacesPage } from "./Places";
 import { DevelopCanvas, automatic, temperatures } from "./Develop";
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
 import { Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
@@ -9,7 +10,7 @@ import { Window } from "nsh/desktop";
 const cloud = new CloudSync();
 const backend = new Workstation();
 type Fields = Record<string, any>;
-type Asset = { path: string, name: string, bytes: number, format: string, problem?: string, linked: boolean, sequence?: number, cover?: boolean, edits: Fields, exif: Fields };
+type Asset = { path: string, name: string, bytes: number, format: string, location?:{gps?:string,heading?:number}, problem?: string, linked: boolean, sequence?: number, cover?: boolean, edits: Fields, exif: Fields };
 type Page = {
   root: string, revision?: number, raw?: boolean, folders: {path: string, favorite: boolean}[], albums: string[],
   files: Asset[], total: number, offset: number, cache: number,
@@ -131,6 +132,18 @@ function Studio() {
   const expanded = signal(false);
   const multi = signal(false);
   const layout = signal("Grid");
+  const places=signal<PlacesPage|null>(null);
+  const copiedPlace=signal("");
+  let placeRequest=0, destinationFile="";
+  function regions(cell:number|null=null,offset=0){
+    if(!page().root)return;
+    submit("locations",{name:cell===null?"":String(cell),id:offset,token:String(++placeRequest)});
+  }
+  function showPlace(path:string,index:number){
+    layout.set("Grid");right.set("Info");
+    destinationFile=path;
+    filter({offset:Math.floor(index/48)*48});
+  }
   const edge = signal(148);
   const clipboard = signal<Fields | null>(null);
   const pasteKeys = signal<string[]>([]);
@@ -364,16 +377,21 @@ function Studio() {
       if (event.recipe) recipe.set(event.recipe);
       if (event.preferences) preferences(event.preferences);
       if (event.metadata) metadata.set(event.metadata);
+      if(event.locations && event.token===String(placeRequest))places.set(event.locations);
       if(event.creditPreview) sample.set({token:event.token,src:event.creditPreview});
       if (event.trashRoot===page().root && event.localTrash) trash.set(event.localTrash);
       if (event.page) {
-        if (event.page.root!==page().root) {trash.set([]);credit.set(null);sample.set({token:"",src:""});}
+        if (event.page.root!==page().root) {places.set(null);copiedPlace.set("");trash.set([]);credit.set(null);sample.set({token:"",src:""});}
         if (event.page.root!==page().root) preparation.set({active:false,summary:""});
         page.set(event.page);
         thumbnail.set({});
         const stillSelected = selected().filter(s => page().files.some(a => a.path === s));
         if (stillSelected.length !== selected().length || !stillSelected.some(s => page().files.find(a => a.path === s)?.sequence)) scope.set("Selection");
         selected.set(stillSelected);
+        if(destinationFile && page().files.some(f=>f.path===destinationFile)){
+          selected.set([destinationFile]);destinationFile="";
+        }
+        if(layout()==="Map") regions(places()?.selected??null);
         if (viewer().length && !selected().length) viewer.set([]);
       }
       if (event.path && event.thumbnail) thumbnail.set({...thumbnail(), [event.path]: event.thumbnail});
@@ -394,6 +412,7 @@ function Studio() {
   cleanup(() => clearInterval(timer));
   function open() {
     if (!root().trim()) { failure.set("Enter an absolute folder path"); return; }
+    destinationFile="";placeRequest++;places.set(null);copiedPlace.set("");
     watch.set(false); scope.set("Selection"); reviewed.set(null); recipes.set([]); recipe.set(null); allMatches.set(false);
     filters.set({...baseFilter}); history.set([""]); position.set(0);
     volumes.set(null);incoming.set([]);importReview.set("");uploadOffset.set(-1);importErrors.set([]);
@@ -637,7 +656,10 @@ function Studio() {
           if (command) command.run();
         }}>
         <View style={row}>
-          <Choices values={["Grid", "List"]} value={viewer().length || media() ? "" : layout()} choose={v => {layout.set(v); stopViewing();}} />
+          <Choices values={["Grid", "List","Map"]} value={viewer().length || media() ? "" : layout()} choose={v => {
+            layout.set(v); stopViewing(); destinationFile="";
+            if(v==="Map"){places.set(null);regions();}
+          }} />
           <Button text="View / Compare" active={!!viewer().length} press={view} />
           <Button text={playing() ? "Stop show" : "Slideshow"} active={playing()} press={() => {
             if (playing()) {playing.set(false); expanded.set(false);}
@@ -689,7 +711,10 @@ function Studio() {
               </View>)}
             </View>
           </Scroll>
-        </Scroll> : <Scroll style={{flex: 1}}>
+        </Scroll> : layout()==="Map" ? (places()?
+          <Places data={places()!} load={regions} open={showPlace}/>:
+          <Text style={{flex:1,color:"#d2e5e2"}}>{t(page().root?"Loading map…":"Open a library first")}</Text>
+        ) : <Scroll style={{flex: 1}}>
           {!page().files.length ? <View style={{gap: 12, paddingVertical: 54, paddingHorizontal: 20}}>
             <Text style={{fontSize: 23, color: "#ffffff"}}>{t(page().root ? "No matches" : "Your photo library")}</Text>
             <Text style={{color: "#c5d6d3"}}>{t(page().root ? "Choose another folder or clear search filters." : "Enter a library path to index photos or import a card. Originals stay in place.")}</Text>
@@ -717,7 +742,7 @@ function Studio() {
             </View>)}
           </View>
         </Scroll>}
-        {page().total > 48 ? <View style={row}>
+        {layout()!=="Map" && page().total > 48 ? <View style={row}>
           <Button text="Previous page" press={() => filter({offset: Math.max(0, page().offset - 48)})} />
           <Text style={{color: "#ffffff"}}>{1 + page().offset / 48 + " / " + Math.ceil(page().total / 48)}</Text>
           <Button text="Next page" press={() => filter({offset: page().offset + 48})} />
@@ -870,9 +895,21 @@ function Studio() {
             </View> : selected().length ? <Text style={small}>{t("The selection contains a format without a development decoder. You can still edit metadata.")}</Text> : null}
           </View> : null}
           {right() === "Info" ? <View style={{gap: 10}}>
+            <Text style={title}>{t("Location")}</Text>
+            <Text style={small}>{active()?.location?.gps?degrees(active()!.location!.gps!):t("No coordinates")}</Text>
+            {active()?.location?.heading!=null?<Text style={small}>{t("Heading")+"  "+active()!.location!.heading!.toFixed(1)+"°"}</Text>:null}
+            <View style={row}>
+              {active()?.location?.gps?<Button text="Copy location" press={()=>copiedPlace.set(active()?.location?.gps||"")}/>:null}
+              {copiedPlace()?<Button text="Paste location" press={()=>edit({gps:copiedPlace()})}/>:null}
+              <Button text="Remove location" press={()=>edit({hideGps:"1",hideHeading:"1",gps:null})}/>
+              <Button text="Remove heading" press={()=>edit({hideHeading:"1"})}/>
+              <Button text="Use original location" press={()=>edit({gps:null,hideGps:null,hideHeading:null})}/>
+            </View>
+            {copiedPlace()?<Text style={small}>{t("Paste location")+" · "+degrees(copiedPlace())}</Text>:null}
+            <Text style={small}>{t("Original EXIF stays unchanged. Copies omit EXIF after location edits.")}</Text>
             {["headline", "caption", "author", "rights", "subject", "gps", "captureTime"].map(k =>
               <View style={{gap: 4}}>
-                <Field label={k === "subject" ? "Keywords · comma-separated" : k}
+                <Field label={k === "subject" ? "Keywords · comma-separated" : k==="gps"?"Latitude,longitude · µ°":k}
                   value={fields()["info." + k] ?? (k === "subject" ? (edits().subject || []).join(", ") : edits()[k] || "")}
                   change={v => change("info." + k, v)} />
                 <Button text={"Save " + k} press={() => {
@@ -919,6 +956,7 @@ function Studio() {
             {output().size !== "original" ? field("length", output().size === "percent" ? "Percentage" : "Pixels") : null}
             {[["enlarge", "Allow enlargement"], ["keep_icc", "Embed ICC"], ["keep_xmp", "Include XMP"], ["keep_exif", "JPEG · keep EXIF and GPS"]].map(([key, label]) =>
               key !== "keep_exif" || output().format === "jpeg" ? <Button text={label} active={!!output()[key]} press={() => output.set({...output(), [key]: !output()[key]})} /> : null)}
+            <Text style={small}>{t("Original EXIF stays unchanged. Copies omit EXIF after location edits.")}</Text>
             <Text style={small}>{t("Existing files are kept. XMP may include GPS coordinates and author details.")}</Text>
             <Watermark value={credit()} set={credit.set} request={requestStamp} preview={sample().token===stampToken()?sample().src:""}/>
             <Button text="Estimate size" press={() => exportImages("estimate")} />
