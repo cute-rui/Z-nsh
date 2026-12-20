@@ -508,25 +508,6 @@ impl<P: Platform> Worker<P> {
             bail!("Stop camera recording first");
         }
         match text("action") {
-            "external" => {
-                ensure!(
-                    self.link.is_none() && self.target.is_none() && self.external.is_none(),
-                    "Disconnect the current camera first"
-                );
-                ensure!(
-                    self.dir.is_dir() && !id.is_empty(),
-                    "Open a library and choose an external camera"
-                );
-                let edge = number("edge")?;
-                ensure!(matches!(edge, 1280 | 1920), "Choose HD or Full HD");
-                self.external = Some(self.platform.external(id, edge as u32)?);
-                self.reset_frame();
-                self.live = true;
-                self.last_image = Instant::now();
-                self.next_frame = Instant::now();
-                self.bandwidth = Bandwidth::default();
-                self.send(json!({"external":true,"live":true,"liveControls":{"view":true},"status":"External video"}));
-            }
             "radio" => {
                 let response = self.platform.radio(r)?;
                 if text("operation") == "updates" {
@@ -551,7 +532,27 @@ impl<P: Platform> Worker<P> {
             _ => ensure!(self.registry.guid.is_some(), "Choose a library first"),
         }
         match text("action") {
+            "external" => {
+                ensure!(
+                    self.link.is_none() && self.target.is_none() && self.external.is_none(),
+                    "Disconnect the current camera first"
+                );
+                ensure!(
+                    self.dir.is_dir() && !id.is_empty(),
+                    "Open a library and choose an external camera"
+                );
+                let edge = number("edge")?;
+                ensure!(matches!(edge, 1280 | 1920), "Choose HD or Full HD");
+                self.external = Some(self.platform.external(id, edge as u32)?);
+                self.reset_frame();
+                self.live = true;
+                self.last_image = Instant::now();
+                self.next_frame = Instant::now();
+                self.bandwidth = Bandwidth::default();
+                self.send(json!({"external":true,"live":true,"liveControls":{"view":true},"status":"External video"}));
+            }
             "connect" => {
+                ensure!(self.external.is_none(), "Stop external video first");
                 let t = if r.get("usb").is_some() {
                     Target {
                         address: None,
