@@ -60,7 +60,7 @@ impl Catalog {
         Ok(json!(items))
     }
 
-    pub fn move_to_trash(&self, name: &str) -> Result<()> {
+    pub fn move_to_trash(&self, name: &str) -> Result<String> {
         let source = relative(&self.root, name)?;
         let (size, changed): (u64, i64) =
             self.db
@@ -97,7 +97,7 @@ impl Catalog {
         let dir = temp.keep();
         fs::rename(&source, dir.join("original"))
             .context("Could not move the original to this library's trash")?;
-        Ok(())
+        Ok(dir.file_name().unwrap().to_string_lossy().into_owned())
     }
 
     pub fn restore_local(&self, id: &str) -> Result<()> {

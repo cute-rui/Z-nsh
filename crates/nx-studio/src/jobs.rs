@@ -45,7 +45,7 @@ fn available(path: &Path) -> Result<PathBuf> {
     anyhow::bail!("Too many existing copies")
 }
 
-fn verified_copy(input: &Path, dest: &Path) -> Result<()> {
+fn verified_stage(input: &Path, dest: &Path) -> Result<tempfile::NamedTempFile> {
     let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().context("Missing folder")?)?;
     let mut source = fs::File::open(input)?;
     std::io::copy(&mut source, &mut tmp)?;
@@ -54,8 +54,19 @@ fn verified_copy(input: &Path, dest: &Path) -> Result<()> {
         hash(input)? == hash(tmp.path())?,
         "Copy verification failed"
     );
-    tmp.persist_noclobber(dest)?;
+    Ok(tmp)
+}
+fn verified_copy(input: &Path, dest: &Path) -> Result<()> {
+    verified_stage(input, dest)?.persist_noclobber(dest)?;
     Ok(())
+}
+
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+pub enum Collision {
+    #[default]
+    Rename,
+    Skip,
+    Replace,
 }
 
 #[derive(Default, Deserialize)]
@@ -66,6 +77,10 @@ pub struct Import {
     pub folder: String,
     pub template: String,
     pub edits: Value,
+    pub collision: Collision,
+    pub card: String,
+    pub preset: String,
+    pub confirmed: bool,
 }
 #[derive(Default)]
 struct SourceGroup {
@@ -103,7 +118,8 @@ impl SourceGroup {
             seq as u64,
         )?;
         component(&filename)?;
-        let folder = nx_contract::render_subdir(&plan.folder, &date, &camera)?;
+        let folder =
+            nx_contract::render_subdir(&plan.folder.replace("{card}", &plan.card), &date, &camera)?;
         let parent = if folder.is_empty() {
             root.to_path_buf()
         } else {
@@ -123,7 +139,13 @@ impl SourceGroup {
                     .context("Missing extension")?;
                 let target = relative(&parent, &format!("{base}.{ext}"))?;
                 if target.try_exists()? && !same_file(file, &target)? {
-                    break;
+                    match plan.collision {
+                        Collision::Skip => return Ok(vec![]),
+                        Collision::Rename => break,
+                        Collision::Replace => {
+                            ensure!(plan.confirmed, "Review replacement before importing")
+                        }
+                    }
                 }
                 ensure!(!dest.contains(&target), "Duplicate source extension");
                 dest.push(target);
@@ -145,6 +167,10 @@ impl Import {
             self.source.is_absolute() && self.source.is_dir(),
             "Source volume is unavailable"
         );
+        if self.folder.contains("{card}") {
+            component(&self.card)?;
+            ensure!(!self.card.contains(['{', '}']), "Invalid card label");
+        }
         let mut pending = vec![self.source.canonicalize()?];
         let mut groups = BTreeMap::<PathBuf, SourceGroup>::new();
         while let Some(dir) = pending.pop() {
@@ -222,6 +248,28 @@ impl Catalog {
                 "Choose an independent backup destination"
             );
         }
+        let mut edits = plan.edits.clone();
+        ensure!(
+            edits.is_null() || edits.is_object(),
+            "Enter an object of import edits"
+        );
+        if !plan.preset.is_empty() {
+            ensure!(!plan.preset.contains('/'), "Choose an adjustment set name");
+            let file = relative(&self.root, &format!("presets/{}.nxa", plan.preset))?;
+            let data = String::from_utf8(crate::bounded(&file, 8 << 20)?)?;
+            let preset = nx_contract::Nxa::from_json(&data)?;
+            ensure!(!preset.is_read_only(), "Newer adjustment set");
+            let preset: Value = serde_json::from_str(&preset.to_json()?)?;
+            edits["adjust"] = preset["adjust"].clone();
+            if let Some(style) = preset.get("styleId") {
+                edits["styleId"] = style.clone();
+            }
+        }
+        if edits.is_object() {
+            let mut sample = crate::catalog::empty_document();
+            crate::catalog::merge(&mut sample, &edits)?;
+            nx_core::sidecar_bytes(&sample)?;
+        }
         let groups = plan.collect()?;
         let total = groups.iter().map(|g| g.files.len()).sum::<usize>();
         let mut entries = vec![];
@@ -239,6 +287,12 @@ impl Catalog {
                     continue;
                 }
             };
+            if destinations.is_empty() {
+                for input in &group.files {
+                    entries.push(json!({"index":index,"name":input.file_name().and_then(|s|s.to_str()),"state":"skipped"}));
+                }
+                continue;
+            }
             for (input, dest) in group.files.iter().zip(destinations) {
                 let result = (|| -> Result<Option<String>> {
                     let relative_path = dest
@@ -247,12 +301,36 @@ impl Catalog {
                         .context("Invalid destination")?
                         .replace(std::path::MAIN_SEPARATOR, "/");
                     let exists = dest.try_exists()?;
+                    let replace = exists && !same_file(input, &dest)?;
+                    if replace {
+                        ensure!(
+                            plan.collision == Collision::Replace && plan.confirmed,
+                            "Review replacement before importing"
+                        );
+                        // Do not silently attach the old photo's metadata to a new exposure.
+                        let (side, _) = self.asset(&relative_path)?;
+                        let side = relative(&self.root, &side)?;
+                        if side.try_exists()? {
+                            ensure!(
+                                group
+                                    .sidecars
+                                    .first()
+                                    .is_some_and(|s| same_file(s, &side).unwrap_or(false)),
+                                "Existing edits differ. Use Rename to preserve both exposures."
+                            );
+                        } else {
+                            ensure!(
+                                group.sidecars.is_empty(),
+                                "Use Rename to import this sidecar separately."
+                            );
+                        }
+                    }
                     let mut targets = vec![];
                     if let Some(b) = &backup {
                         targets.push(relative(b, &relative_path)?);
                     }
                     if !exists {
-                        targets.push(dest);
+                        targets.push(dest.clone());
                     }
                     for target in targets {
                         fs::create_dir_all(target.parent().unwrap())?;
@@ -278,7 +356,17 @@ impl Catalog {
                             verified_copy(input, &target)?;
                         }
                     }
-                    Ok((!exists).then_some(relative_path))
+                    if replace {
+                        let staged = verified_stage(input, &dest)?;
+                        let id = self.move_to_trash(&relative_path)?;
+                        if let Err(error) = staged.persist_noclobber(&dest) {
+                            self.restore_local(&id).context(
+                                "Original retained in local trash. Restore it before retrying.",
+                            )?;
+                            return Err(error.into());
+                        }
+                    }
+                    Ok((!exists || replace).then_some(relative_path))
                 })();
                 entries.push(match result {
                     Ok(Some(path)) => {
@@ -290,14 +378,18 @@ impl Catalog {
                 });
             }
         }
-        let report = json!({"files":entries,"imported":imported.len(),"total":total});
+        let failed = entries
+            .iter()
+            .filter(|row| row["state"] == "failed")
+            .count();
+        let report = json!({"files":entries,"imported":imported.len(),"total":total,"failed":failed,"cancelled":entries.len()<total});
         install(
             &self.root.join(".znsh/import-report.json"),
             &serde_json::to_vec_pretty(&report)?,
         )?;
         self.scan(|_| true)?;
-        if !imported.is_empty() && plan.edits.is_object() {
-            self.edit(&imported, &plan.edits, "edit")?;
+        if !imported.is_empty() && edits.is_object() {
+            self.edit(&imported, &edits, "edit")?;
         }
         Ok(report)
     }

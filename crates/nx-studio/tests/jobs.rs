@@ -29,6 +29,7 @@ fn ingest_verifies_a_second_copy_and_follows_the_paired_sidecar() -> Result<()> 
         folder: "Travel/{date}".into(),
         template: "{stem}".into(),
         edits: json!({"author":"Alice","label":9}),
+        ..Default::default()
     };
     let mut library = Catalog::open(root.path())?;
     assert_eq!(plan.summary()?["files"], 2);
@@ -297,5 +298,58 @@ fn preview_worker_prepares_both_sizes_and_reports_cache_use() -> Result<()> {
     library.cache_limit(0)?;
     assert_eq!(library.usage()?, 0);
     assert_eq!(fs::read_dir(root.join(".znsh/Cache"))?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn import_conflicts_card_templates_presets_and_recovery() -> Result<()> {
+    use nx_studio::jobs::Collision;
+    let card = tempfile::tempdir()?;
+    let root = tempfile::tempdir()?;
+    fs::write(card.path().join("image.jpg"), b"new photo")?;
+    fs::write(card.path().join("image.NEF"), b"raw")?;
+    let folder = root.path().join("A");
+    fs::create_dir(&folder)?;
+    let old = folder.join("image.jpg");
+    fs::write(&old, b"old photo")?;
+    let mut db = Catalog::open(root.path())?;
+    db.scan(|_| true)?;
+    let mut plan = Import {
+        source: card.path().to_owned(),
+        folder: "{card}".into(),
+        card: "A".into(),
+        collision: Collision::Skip,
+        ..Default::default()
+    };
+    let skipped = db.import(&plan, |_, _| true)?;
+    assert_eq!(skipped["imported"], 0);
+    assert!(!folder.join("image.NEF").exists());
+    plan.collision = Collision::Replace;
+    assert_eq!(db.import(&plan, |_, _| true)?["failed"], 2);
+    assert_eq!(fs::read(&old)?, b"old photo");
+    plan.collision = Collision::Rename;
+    assert_eq!(db.import(&plan, |_, _| true)?["imported"], 2);
+    assert_eq!(fs::read(folder.join("image_2.NEF"))?, b"raw");
+    assert_eq!(fs::read(folder.join("image_2.jpg"))?, b"new photo");
+    plan.collision = Collision::Replace;
+    plan.confirmed = true;
+    plan.preset = "Sun".into();
+    fs::create_dir(root.path().join("presets"))?;
+    fs::write(
+        root.path().join("presets/Sun.nxa"),
+        br#"{"schema":1,"name":"Sun","adjust":{"exposure":0.5}}"#,
+    )?;
+    assert_eq!(db.import(&plan, |_, _| true)?["imported"], 2);
+    assert_eq!(fs::read(&old)?, b"new photo");
+    let doc = nx_core::sidecar_value(&fs::read(folder.join("image.nxs"))?)?;
+    assert_eq!(doc["adjust"]["exposure"], 0.5);
+    let items = db.local_trash()?;
+    assert_eq!(items[0]["path"], "A/image.jpg");
+    fs::write(card.path().join("image.jpg"), b"third photo")?;
+    assert_eq!(db.import(&plan, |_, _| true)?["failed"], 1);
+    assert_eq!(fs::read(&old)?, b"new photo");
+    assert!(db.restore_local(items[0]["id"].as_str().unwrap()).is_err());
+    plan.card = "../unsafe".into();
+    assert!(plan.summary().is_err());
     Ok(())
 }

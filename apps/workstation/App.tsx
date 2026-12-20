@@ -105,6 +105,13 @@ function Studio() {
   const thumbnail = signal<Record<string, string>>({});
   const batch=signal<{root:string,active:boolean,summary:string}>({root:'',active:false,summary:''});
   const jobs = signal<Job[]>([]);
+  const volumes = signal<string[]|null>(null);
+  const collision = signal("Rename");
+  const postImport = signal("Stay here");
+  const importReview = signal("");
+  const incoming = signal<string[]>([]);
+  const uploadOffset = signal(-1);
+  const importErrors = signal<string[]>([]);
   const filters = signal<Fields>({...baseFilter});
   const fields = signal<Fields>({shortcut: "arrowright", tableColumns: "path,format,camera,lens,shot_at,iso,aperture,rating,label", rows: "3", columns: "2", margin: "10", gutter: "4", dpi: "300", fps: "30", seconds: "4", cache: "2048", folder: "{date}/{camera}", rename: "{stem}", exportName: "{stem}-{seq}", length: "2048"});
   const lookup = (name: string) => fields()[name] || "";
@@ -333,6 +340,22 @@ function Studio() {
           summary:event.done+" / "+event.total+"   ·   "+event.elapsed+" s"+(rate?"   ·   "+rate+" / min":"")});
       }
       if (event.jobs) jobs.set(event.jobs);
+      if (event.volumes) volumes.set(event.volumes);
+      if (event.ingest) {
+        const files:string[]=event.ingest.paths;
+        incoming.set(files);
+        importErrors.set(event.ingest.cancelled?[t("Import stopped"),...event.ingest.errors]:event.ingest.errors);
+        uploadOffset.set(-1);
+        if(files.length && !event.ingest.cancelled) {
+          if(event.ingest.post==="Open first folder"){
+            filters.set({...baseFilter,children:false});
+            navigate(files[0].slice(0,Math.max(0,files[0].lastIndexOf("/"))));
+            left.set("Folders");
+          } else if(event.ingest.post==="Review upload") {
+            uploadOffset.set(0);right.set("Tasks");
+          }
+        }
+      }
       if (event.recipes) {recipes.set(event.recipes);recipe.set(null);}
       if (event.recipe) recipe.set(event.recipe);
       if (event.preferences) preferences(event.preferences);
@@ -368,6 +391,7 @@ function Studio() {
     if (!root().trim()) { failure.set("Enter an absolute folder path"); return; }
     watch.set(false); scope.set("Selection"); reviewed.set(null); recipes.set([]); recipe.set(null); allMatches.set(false);
     filters.set({...baseFilter}); history.set([""]); position.set(0);
+    volumes.set(null);incoming.set([]);importReview.set("");uploadOffset.set(-1);importErrors.set([]);
     selected.set([]); stopViewing(); thumbnail.set({});
     submit("open", {root: root().trim()});
   }
@@ -423,9 +447,16 @@ function Studio() {
     return Number((child ? v?.[child] : v) ?? (name === "wb.temp" ? 6500 : name === "whitePoint" ? 100 : 0));
   }
   const step = (name: string) => name === "wb.temp" ? 100 : name === "exposure" || name === "sharpen.radius" ? 0.1 : 1;
+  const planToken=()=>JSON.stringify([page().root,fields(),collision(),postImport()]);
   function ingest(action: string) {
-    parse(lookup("defaults"), edits => submit(action, {import: {source: lookup("source"), folder: lookup("folder"),
-      template: lookup("rename"), backup: lookup("backup") || null, edits}}));
+    parse(lookup("defaults"), edits => {
+      const confirmed=importReview()===planToken();
+      if(action==="import"&&collision()==="Replace"&&!confirmed){importReview.set(planToken());return;}
+      importReview.set("");
+      submit(action, {scope:postImport(),import: {source: lookup("source"), folder: lookup("folder"),
+        template: lookup("rename"), backup: lookup("backup") || null, edits, card:lookup("cardNumber"),
+        preset:lookup("initialPreset"),collision:collision(),confirmed}});
+    });
   }
   function exportImages(action: string) {
     submit(action, {name: lookup("exportName"), target: lookup("destination"), output: {...output(), length: Number(lookup("length"))}});
@@ -499,14 +530,27 @@ function Studio() {
             }} />
           </View> : null}
           {left() === "Import" ? <View style={{gap: 9}}>
+            <Button text="Find mounted cards" press={()=>submit("volumes")}/>
+            {volumes()?.length===0?<Text style={small}>{t("No mounted cards found. Enter a folder path.")}</Text>:null}
+            {(volumes()||[]).map(path=><Button literal text={path} active={lookup("source")===path} press={()=>change("source",path)}/>)}
             {field("source", "Card or volume path")}
             <Button text="Count files" press={() => ingest("inspectSource")} />
             {field("backup", "Optional second volume")}
             {field("folder", "Library subfolder template")}
+            <Text style={small}>{"{date} / {camera} / {card}"}</Text>
+            {lookup("folder").includes("{card}")?field("cardNumber","Card label"):null}
             {field("rename", "Filename template")}
+            {field("initialPreset","Initial adjustment set")}
             {field("defaults", "Optional edits · JSON")}
-            <Text style={small}>{t("Matching files are skipped. Other name collisions get a numeric suffix. Copies are verified before import.")}</Text>
-            <Button text="Start import" active press={() => ingest("import")} />
+            <Text style={title}>{t("Different content with the same name")}</Text>
+            <Choices values={["Rename","Skip","Replace"]} value={collision()} choose={v=>{collision.set(v);importReview.set("");}}/>
+            {collision()==="Replace"?<Text style={{color:"#963c21"}}>{t("Existing originals go to local trash. Protected files, conflicting edits and existing backup files are never replaced.")}</Text>:null}
+            <Text style={title}>{t("After import")}</Text>
+            <Choices values={["Stay here","Open first folder","Review upload"]} value={postImport()} choose={v=>postImport.set(v)} />
+            <Button text={importReview()===planToken()?"Confirm replacement":"Start import"} active press={() => ingest("import")} />
+            {importErrors().map(error=><Text style={{color:"#963c21"}}>{error}</Text>)}
+            {field("reportPath","New report path · .json")}
+            <Button text="Save import report" press={()=>submit("saveReport",{target:lookup("reportPath")})}/>
           </View> : null}
           {left() === "Settings" ? <View style={{gap: 9}}>
             <Text style={title}>{t("Library preferences")}</Text>
@@ -940,7 +984,16 @@ function Studio() {
             }} /> : null}
           </View> : null}
           {right() === "Tasks" ? <View style={{gap: 10}}>
-          <UploadPanel bridge={cloud} root={page().root} paths={selected()} />
+          {incoming().length?<View style={{gap:7}}>
+            <Button text="Review upload" active={uploadOffset()>=0} press={()=>uploadOffset.set(uploadOffset()>=0?-1:0)}/>
+            {uploadOffset()>=0?<View style={row}>
+              <Text style={small}>{t("Imported files")+" · "+(uploadOffset()+1)+"–"+Math.min(uploadOffset()+32,incoming().length)+" / "+incoming().length}</Text>
+              {uploadOffset()>0?<Button text="Previous" press={()=>uploadOffset.set(uploadOffset()-32)}/>:null}
+              {uploadOffset()+32<incoming().length?<Button text="Next" press={()=>uploadOffset.set(uploadOffset()+32)}/>:null}
+              <Button text="Use current selection" press={()=>uploadOffset.set(-1)}/>
+            </View>:null}
+          </View>:null}
+          <UploadPanel bridge={cloud} root={page().root} paths={uploadOffset()>=0?incoming().slice(uploadOffset(),uploadOffset()+32):selected()} />
             {batch().root===page().root ? <View style={row}>
               <Text style={small}>{batch().summary}</Text>
               {batch().active?<Button text="Cancel exports" press={()=>submit("cancelExports")}/>:null}

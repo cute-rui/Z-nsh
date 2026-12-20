@@ -406,6 +406,30 @@ impl Worker {
                 install(&path, &serde_json::to_vec_pretty(&failures)?)?;
                 message = "Saved .znsh/failures.json".into();
             }
+            "volumes" => {
+                let sources = crate::volumes::mounted(&session.root);
+                self.send(json!({"volumes":sources}));
+                return Ok(());
+            }
+            "saveReport" => {
+                let path = &request.target;
+                ensure!(
+                    path.is_absolute()
+                        && path
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("json")),
+                    "Choose a new absolute .json path"
+                );
+                let report = bounded(&session.root.join(".znsh/import-report.json"), 32 << 20)?;
+                let mut copy = tempfile::NamedTempFile::new_in(
+                    path.parent().context("Missing report folder")?,
+                )?;
+                std::io::Write::write_all(&mut copy, &report)?;
+                copy.as_file().sync_all()?;
+                copy.persist_noclobber(path)?;
+                self.send(json!({"message":"Saved import report"}));
+                return Ok(());
+            }
             "inspectSource" => {
                 let stats = request.import.summary()?;
                 message = format!("{} files · {} bytes", stats["files"], stats["bytes"]);
@@ -413,9 +437,20 @@ impl Worker {
             "import" => {
                 let report = session.import(&request.import, |i, n| check("Importing", i, n))?;
                 message = format!(
-                    "Imported {} of {} · .znsh/import-report.json",
-                    report["imported"], report["total"]
+                    "Imported {} of {} · {} failed · .znsh/import-report.json",
+                    report["imported"], report["total"], report["failed"]
                 );
+                let files = report["files"].as_array().unwrap();
+                let added = files
+                    .iter()
+                    .filter_map(|f| f["path"].as_str())
+                    .collect::<Vec<_>>();
+                let errors = files
+                    .iter()
+                    .filter_map(|f| f["error"].as_str())
+                    .take(5)
+                    .collect::<Vec<_>>();
+                let _=events.send(json!({"ingest":{"paths":added,"errors":errors,"cancelled":report["cancelled"],"post":request.scope}}).to_string());
             }
             "view" => {
                 ensure!(

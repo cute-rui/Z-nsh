@@ -966,7 +966,7 @@ impl Catalog {
     }
 }
 
-fn merge(document: &mut Value, patch: &Value) -> Result<()> {
+pub(crate) fn merge(document: &mut Value, patch: &Value) -> Result<()> {
     for (key, value) in patch.as_object().context("Expected a field patch")? {
         ensure!(
             !matches!(key.as_str(), "schema" | "editor"),
