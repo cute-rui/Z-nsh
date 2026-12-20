@@ -4,6 +4,8 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Unmount card":["卸载存储卡", "カードを取り外す"],
+  "Unmount only after every file is copied. Skipped or failed items leave the card mounted.":["仅在全部文件复制成功后卸载。若有跳过或失败的项目，将保持挂载。", "全ファイルのコピー成功後のみ取り外します。スキップや失敗がある場合は接続を維持します。"],
   "Keep the current installer for rollback":["保留当前安装包以便回滚", "復元用に現行インストーラーを保存"],
   "The update runs after you quit. If setup fails, it will try to reinstall this version.":["退出后开始更新。安装失败时会尝试重新安装当前版本。", "終了後に更新します。失敗した場合は現在のバージョンの再インストールを試みます。"],
   "Download rollback package":["下载回滚安装包", "復元用パッケージをダウンロード"],

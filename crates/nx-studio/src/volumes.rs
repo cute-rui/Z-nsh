@@ -196,3 +196,180 @@ mod launch_tests {
         Ok(())
     }
 }
+
+/// Only release the volume the user explicitly selected for this import.
+/// Never escalate privileges, force a dismount or detach other partitions.
+pub(crate) struct Card {
+    root: PathBuf,
+    medium: u64,
+}
+
+fn complete(report: &Value) -> bool {
+    report["failed"] == 0
+        && report["cancelled"] == false
+        && report["total"]
+            .as_u64()
+            .is_some_and(|n| n > 0 && report["imported"] == n)
+}
+
+#[cfg(unix)]
+fn device(dir: &Path) -> Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(std::fs::metadata(dir)?.dev())
+}
+#[cfg(windows)]
+fn device(dir: &Path) -> Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetVolumeInformationW(
+            path: *const u16,
+            name: *mut u16,
+            len: u32,
+            serial: *mut u32,
+            max_component: *mut u32,
+            flags: *mut u32,
+            fs: *mut u16,
+            fs_len: u32,
+        ) -> i32;
+        fn GetDriveTypeW(path: *const u16) -> u32;
+    }
+    let name = dir.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let mut serial = 0;
+    // SAFETY: names are NUL terminated, output is a live DWORD and all unused
+    // optional buffers have zero lengths and null pointers.
+    let ok = unsafe {
+        use std::ptr::null_mut;
+        GetDriveTypeW(name.as_ptr()) == 2
+            && GetVolumeInformationW(
+                name.as_ptr(),
+                null_mut(),
+                0,
+                &mut serial,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                0,
+            ) != 0
+    };
+    ensure!(ok, "Select a removable camera drive");
+    Ok(u64::from(serial))
+}
+impl Card {
+    pub fn for_import(
+        catalog: &crate::catalog::Catalog,
+        plan: &crate::jobs::Import,
+    ) -> Result<Self> {
+        ensure!(
+            cfg!(any(target_os = "linux", target_os = "macos", windows)),
+            "Unmount is unavailable on this device"
+        );
+        let root = candidates()
+            .into_iter()
+            .find(|p| source(p).as_deref() == Some(plan.source.as_path()))
+            .context("Choose the mounted card from the volume list")?;
+        let medium = device(&root)?;
+        #[cfg(unix)]
+        ensure!(
+            root.parent().map(device).transpose()? != Some(medium),
+            "Choose a mounted card, not an ordinary folder"
+        );
+        let canonical = root.canonicalize()?;
+        for folder in [
+            Some(&catalog.root),
+            Some(&catalog.cache),
+            plan.backup.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let path = folder
+                .canonicalize()
+                .context("Choose an existing backup and preview folder before unmounting")?;
+            ensure!(
+                !path.starts_with(&canonical),
+                "Cannot unmount the library, cache or backup"
+            );
+            #[cfg(unix)]
+            ensure!(
+                device(&path)? != medium,
+                "The import destination must use another volume"
+            );
+        }
+        Ok(Self { root, medium })
+    }
+    pub fn finish(&self, report: &Value) -> Result<()> {
+        ensure!(
+            complete(report),
+            "Card kept mounted because some files were skipped, cancelled or failed"
+        );
+        ensure!(
+            device(&self.root)? == self.medium && !self.root.is_symlink(),
+            "Card disconnected or changed"
+        );
+        self.release()
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn release(&self) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        let (program, args) = ("/usr/bin/gio", &["mount", "--unmount"][..]);
+        #[cfg(target_os = "macos")]
+        let (program, args) = ("/usr/sbin/diskutil", &["unmount"][..]);
+        let status = std::process::Command::new(program)
+            .args(args)
+            .arg(&self.root)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .context("System unmount tool unavailable")?;
+        ensure!(
+            status.success() && device(&self.root).ok() != Some(self.medium),
+            "Card still mounted. Close open files and unmount in the system."
+        );
+        Ok(())
+    }
+    #[cfg(windows)]
+    fn release(&self) -> Result<()> {
+        let drive = self.root.to_str().context("Choose a drive letter")?;
+        ensure!(
+            drive.len() == 3 && drive.as_bytes()[0].is_ascii_alphabetic() && drive.ends_with(":\\"),
+            "Expected a removable drive"
+        );
+        let windows = std::env::var_os("SystemRoot").context("Windows folder unavailable")?;
+        let program =
+            PathBuf::from(windows).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        ensure!(program.is_absolute(), "Windows PowerShell unavailable");
+        let status=std::process::Command::new(program).args(["-NonInteractive","-NoProfile","-Command",
+            "$ErrorActionPreference='Stop'; $item=(New-Object -ComObject Shell.Application).NameSpace(17).ParseName($env:ZNSH_CARD); $item.InvokeVerb('Eject')"])
+            .env("ZNSH_CARD",&drive[..2]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status()?;
+        ensure!(status.success(), "Use Windows to eject this card");
+        for _ in 0..30 {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            if !self.root.is_dir() {
+                return Ok(());
+            }
+        }
+        anyhow::bail!("Card still mounted. Use Windows to eject it.")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    fn release(&self) -> Result<()> {
+        anyhow::bail!("Use the system to unmount this volume")
+    }
+}
+
+#[test]
+fn partial_or_skipped_imports_never_release_media() {
+    let mut report = json!({"total":2,"imported":2,"failed":0,"cancelled":false});
+    assert!(complete(&report));
+    report["cancelled"] = json!(true);
+    assert!(!complete(&report));
+    report["cancelled"] = json!(false);
+    report["imported"] = json!(1);
+    assert!(!complete(&report));
+    report["failed"] = json!(1);
+    assert!(!complete(&report));
+    assert!(!complete(
+        &json!({"total":0,"imported":0,"failed":0,"cancelled":false})
+    ));
+}

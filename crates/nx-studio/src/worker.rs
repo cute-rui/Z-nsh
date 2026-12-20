@@ -484,7 +484,8 @@ impl Worker {
             "findTools" => {
                 self.reviewed_tool = Value::Null;
                 let programs = crate::external::installed(&session.root, name)?;
-                self.send(json!({"programs":programs,"role":name,"library":session.root}));
+                let event = json!({"programs":programs,"role":name,"library":session.root});
+                self.send(event);
                 return Ok(());
             }
             "inspectTool" => {
@@ -695,6 +696,9 @@ impl Worker {
                         "Reopen the selected import destination"
                     );
                 }
+                let card = (request.scope == "Unmount card")
+                    .then(|| crate::volumes::Card::for_import(session, &request.import))
+                    .transpose()?;
                 let progress = |i, n| check("Importing", i, n);
                 let report = if request.scope == "shared" {
                     session.import_shared(paths, progress)?
@@ -705,6 +709,18 @@ impl Worker {
                     "Imported {} of {} · {} failed · .znsh/import-report.json",
                     report["imported"], report["total"], report["failed"]
                 );
+                if let Some(card) = card {
+                    match card.finish(&report) {
+                        Ok(()) => {
+                            message.push_str(" · Card unmounted");
+                            let _ = events.send(
+                                json!({"volumes":crate::volumes::mounted(&session.root)})
+                                    .to_string(),
+                            );
+                        }
+                        Err(e) => message.push_str(&format!(" · {e}")),
+                    }
+                }
                 let files = report["files"].as_array().unwrap();
                 let added = files
                     .iter()

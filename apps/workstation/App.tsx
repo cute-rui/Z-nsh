@@ -507,6 +507,7 @@ function Studio() {
       }
       if (event.volumes) volumes.set(event.volumes);
       if (event.ingest) {
+        if(event.ingest.post==="Unmount card")postImport.set("Stay here");
         const files:string[]=event.ingest.paths;
         incoming.set(files);
         importErrors.set(event.ingest.cancelled?[t("Import stopped"),...event.ingest.errors]:event.ingest.errors);
@@ -585,7 +586,7 @@ function Studio() {
     suggestions.set(null);destinationFile="";placeRequest++;places.set(null);copiedPlace.set("");
     watch.set(false); scope.set("Selection"); reviewed.set(null); recipes.set([]); recipe.set(null); allMatches.set(false);
     filters.set({...baseFilter,addressed}); history.set([""]); position.set(0);
-    volumes.set(null);incoming.set([]);importReview.set("");uploadOffset.set(-1);importErrors.set([]);
+    volumes.set(null);postImport.set("Stay here");incoming.set([]);importReview.set("");uploadOffset.set(-1);importErrors.set([]);
     selected.set([]); stopViewing(); thumbnail.set({});
     submit("open", {root: root().trim(),target:cacheBase()});
   }
@@ -648,7 +649,7 @@ function Studio() {
       const confirmed=importReview()===planToken();
       if(action==="import"&&collision()==="Replace"&&!confirmed){importReview.set(planToken());return;}
       importReview.set("");
-      submit(action, {scope:postImport(),import: {source: lookup("source"), folder: lookup("folder"),
+      submit(action, {scope:postImport()==="Unmount card"&&!volumes()?.includes(lookup("source"))?"Stay here":postImport(),import: {source: lookup("source"), folder: lookup("folder"),
         template: lookup("rename"), backup: lookup("backup") || null, edits, card:lookup("cardNumber"),
         preset:lookup("initialPreset"),collision:collision(),confirmed}});
     });
@@ -776,7 +777,8 @@ function Studio() {
             <Choices values={["Rename","Skip","Replace"]} value={collision()} choose={v=>{collision.set(v);importReview.set("");}}/>
             {collision()==="Replace"?<Text style={{color:palette().danger}}>{t("Existing originals go to local trash. Protected files, conflicting edits and existing backup files are never replaced.")}</Text>:null}
             <Text style={title()}>{t("After import")}</Text>
-            <Choices values={["Stay here","Open first folder","Review upload"]} value={postImport()} choose={v=>postImport.set(v)} />
+            <Choices values={["Stay here","Open first folder","Review upload",...(volumes()?.includes(lookup("source"))?["Unmount card"]:[])]} value={postImport()} choose={v=>postImport.set(v)} />
+            {postImport()==="Unmount card"&&volumes()?.includes(lookup("source"))?<Text style={small()}>{t("Unmount only after every file is copied. Skipped or failed items leave the card mounted.")}</Text>:null}
             <Button text={importReview()===planToken()?"Confirm replacement":"Start import"} active press={() => ingest("import")} />
             {importErrors().map(error=><Text style={{color:palette().danger}}>{error}</Text>)}
             {field("reportPath","New report path · .json")}
