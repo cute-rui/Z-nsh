@@ -1,6 +1,6 @@
 //! Normalize tagged input to the sRGB working space of the calibrated lattice.
 //! Standard ICC transforms use RGB16 samples and reuse a single row buffer.
-use crate::{bounded, calibration::Frame, relative};
+use crate::{bounded, calibration::Frame, presentation::PrintOptions, relative};
 use anyhow::{ensure, Result};
 use moxcms::{ColorProfile, DataColorSpace, Layout, TransformOptions};
 use nx_contract::{Adjust, LutMode};
@@ -88,12 +88,11 @@ pub fn output(
     space: &str,
     proof: &str,
     relative: bool,
+    simulation: PrintOptions,
 ) -> Result<Option<Vec<u8>>> {
     let working = ColorProfile::new_srgb();
     if !proof.is_empty() && proof != "Off" {
-        let target = rgb(&load(root, proof)?)?;
-        transform(pixels, &working, &target, intent(relative))?;
-        convert(pixels, &target, &working)?;
+        print(root, pixels, proof, relative, true, simulation)?;
     }
     let output = match space {
         "" | "Source" => source,
@@ -165,15 +164,136 @@ pub fn print(
     profile: &str,
     relative: bool,
     proof: bool,
+    simulation: PrintOptions,
 ) -> Result<Vec<u8>> {
     let data = load(root, profile)?;
-    if profile != "sRGB" {
-        let printer = rgb(&data)?;
-        let working = ColorProfile::new_srgb();
-        transform(pixels, &working, &printer, intent(relative))?;
-        if proof {
-            convert(pixels, &printer, &working)?;
+    let _ = rgb(&data)?;
+    #[cfg(not(target_os = "android"))]
+    if profile != "sRGB"
+        || simulation.paper_white
+        || simulation.gamut_warning
+        || simulation.black_point
+    {
+        printer_transform(pixels, &data, relative, proof, simulation)?;
+    }
+    #[cfg(target_os = "android")]
+    {
+        ensure!(
+            !simulation.paper_white && !simulation.gamut_warning && !simulation.black_point,
+            "Printer simulation requires the desktop color engine"
+        );
+        if profile != "sRGB" {
+            let printer = rgb(&data)?;
+            let working = ColorProfile::new_srgb();
+            transform(pixels, &working, &printer, intent(relative))?;
+            if proof {
+                convert(pixels, &printer, &working)?;
+            }
         }
     }
     Ok(data)
+}
+
+/// Use an independent context for the alarm palette. Proof options never
+/// change printer output or another worker's color transform.
+#[cfg(not(target_os = "android"))]
+fn printer_transform(
+    pixels: &mut Frame,
+    data: &[u8],
+    relative: bool,
+    proof: bool,
+    options: PrintOptions,
+) -> Result<()> {
+    use lcms2::{Flags, Intent, PixelFormat, Profile, ThreadContext, Transform};
+    let mut context = ThreadContext::new();
+    let mut alarm = context.alarm_codes();
+    alarm[..3].copy_from_slice(&[65535, 0, 65535]);
+    context.set_alarm_codes(alarm);
+    let working = Profile::<ThreadContext>::new_srgb_context(&context);
+    let printer = Profile::<ThreadContext>::new_icc_context(&context, data)?;
+    let intent = if relative {
+        Intent::RelativeColorimetric
+    } else {
+        Intent::Perceptual
+    };
+    let mut flags = Flags::default();
+    if options.black_point {
+        flags = flags | Flags::BLACKPOINT_COMPENSATION;
+    }
+    let format = PixelFormat::RGB_16;
+    type RgbTransform = Transform<[u16; 3], [u16; 3], ThreadContext>;
+    let pipeline = if proof {
+        flags = flags | Flags::SOFT_PROOFING;
+        if options.gamut_warning {
+            flags = flags | Flags::GAMUT_CHECK;
+        }
+        let simulation = if options.paper_white {
+            Intent::AbsoluteColorimetric
+        } else {
+            Intent::RelativeColorimetric
+        };
+        RgbTransform::new_proofing_context(
+            &context, &working, format, &working, format, &printer, intent, simulation, flags,
+        )?
+    } else {
+        RgbTransform::new_flags_context(
+            &context, &working, format, &printer, format, intent, flags,
+        )?
+    };
+    let (triples, rest) = pixels.as_mut().as_chunks_mut::<3>();
+    ensure!(rest.is_empty(), "Invalid RGB16 frame");
+    pipeline.transform_in_place(triples);
+    Ok(())
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+#[test]
+fn paper_and_alarms_affect_only_the_simulation() -> Result<()> {
+    use image::Rgb;
+    // Transfer a calibrated RGB frame through both printer and proof links.
+    let dir = tempfile::tempdir()?;
+    let source = Frame::from_fn(256, 8, |x, y| {
+        Rgb([x as u16 * 257, y as u16 * 8192, 65535 - x as u16 * 257])
+    });
+    for relative in [false, true] {
+        let mut proof = source.clone();
+        let settings = PrintOptions {
+            paper_white: true,
+            gamut_warning: true,
+            black_point: true,
+        };
+        print(
+            dir.path(),
+            &mut proof,
+            "Display P3",
+            relative,
+            true,
+            settings,
+        )?;
+        let mut plain = source.clone();
+        let mut with_warnings = source.clone();
+        print(
+            dir.path(),
+            &mut plain,
+            "Display P3",
+            relative,
+            false,
+            PrintOptions {
+                black_point: true,
+                ..Default::default()
+            },
+        )?;
+        print(
+            dir.path(),
+            &mut with_warnings,
+            "Display P3",
+            relative,
+            false,
+            settings,
+        )?;
+        assert_eq!(with_warnings, plain);
+        assert_ne!(source, plain);
+        assert_ne!(proof, plain);
+    }
+    Ok(())
 }

@@ -24,3 +24,6 @@ moxcms = { version = "0.8.2", default-features = false }
 pdf-writer = "0.16"
 url = "2"
 ab_glyph = "0.2.32"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+lcms2 = { version = "6.1", features = ["static"] }

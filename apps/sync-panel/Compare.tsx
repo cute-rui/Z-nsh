@@ -1,4 +1,4 @@
-import { createAnimatedValue, effect, Image, signal, Text, View } from "nsh";
+import { createAnimatedValue, effect, Image, pixelRatio, ShaderEffect, shadersAvailable, signal, Text, View } from "nsh";
 import { t } from "./Messages";
 
 type Item={name:string,before?:boolean,frame:{width:number,height:number,src:string}};
@@ -18,9 +18,28 @@ export function shiftForScale(shift:number,anchor:number,ratio:number){
   return anchor+(shift-anchor)*ratio;
 }
 
+// This pass sees only display pixels. Never use it to infer sensor clipping
+// or printer gamut. Absolute zoom and oversized views keep the native image.
+const presentationShader = `
+struct Uniforms { warn: f32, }
+fn shade(uv: vec2f) -> vec4f {
+  let c = sample_content(uv);
+  let peak = max(max(c.r,c.g),c.b);
+  if (uniforms.warn > 0.5 && c.a > 0.99) {
+    if (peak >= 0.996) { return vec4f(1.0,0.18,0.07,1.0); }
+    if (peak <= 0.004) { return vec4f(0.1,0.4,1.0,1.0); }
+  }
+  return c;
+}
+`;
+
+export function fitsGpu(width:number,height:number,density:number){
+  return density>0&&width>0&&height>0&&Math.max(width,height)*density<=4096;
+}
+
 // All viewports observe the same translation and magnification, including
 // during a native pinch. Use one clipping rectangle per image.
-export function Comparison(props:{items:Item[],zoom:string,touch?:boolean,plain?:boolean,reset?:number}){
+export function Comparison(props:{items:Item[],zoom:string,touch?:boolean,plain?:boolean,reset?:number,gpu?:boolean,warn?:boolean}){
   const box=signal({width:1,height:1});
   const cell=()=>cellLayout(props.items.length,box());
   const scale=createAnimatedValue(1);
@@ -29,6 +48,8 @@ export function Comparison(props:{items:Item[],zoom:string,touch?:boolean,plain?
   const height=()=>Math.max(1,cell().height-(props.plain?2:30));
   const ratio=(item:Item)=>props.zoom==="Fit"?
     Math.min(width()/item.frame.width,height()/item.frame.height):parseInt(props.zoom)/100;
+  const accelerated=(item:Item)=>!!props.gpu&&props.zoom==="Fit"&&shadersAvailable()&&
+    fitsGpu(item.frame.width*ratio(item),item.frame.height*ratio(item),pixelRatio());
   const label=(item:Item)=>t(item.before?"Before":"After")+"  ·  "+item.name;
   let factor=1,shiftX=0,shiftY=0,startX=0,startY=0;
   function position(z:number,x:number,y:number){
@@ -74,7 +95,13 @@ export function Comparison(props:{items:Item[],zoom:string,touch?:boolean,plain?
         }}>
         <View role="image" accessibilityLabel={label(item)} style={{width:item.frame.width*ratio(item),
           height:item.frame.height*ratio(item),flexShrink:0,translate:[dx,dy],scale}}>
-          <Image src={item.frame.src} style={{width:"100%",height:"100%",objectFit:"contain"}}/>
+          {accelerated(item)?<ShaderEffect source={presentationShader} uniforms={{warn:props.warn?1:0}}
+            style={{width:"100%",height:"100%"}}>
+            <Image src={item.frame.src} style={{width:"100%",height:"100%",objectFit:"contain"}}/>
+          </ShaderEffect>:<Image src={item.frame.src} style={{width:"100%",height:"100%",objectFit:"contain"}}/>}
+          {props.warn&&!accelerated(item)?<View style={{position:"absolute",left:4,top:4,backgroundColor:"#081315",padding:4}}>
+            <Text style={{fontSize:12,color:"#ffffff"}}>{t("Native preview · warnings off")}</Text>
+          </View>:null}
         </View>
       </View>
     </View>)}

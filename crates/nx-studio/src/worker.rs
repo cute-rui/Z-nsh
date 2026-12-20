@@ -780,13 +780,14 @@ impl Worker {
                 for name in paths {
                     for before in modes {
                         ensure!(!cancel.load(Ordering::Acquire), "Cancelled");
-                        let image = session.display(
+                        let image = session.display_with_options(
                             name,
                             edge,
                             *before,
                             space,
                             &request.output.proof,
                             request.output.relative,
+                            request.sheet.simulation,
                         )?;
                         images.push(json!({"name":name,"frame":image,"before":before}));
                     }

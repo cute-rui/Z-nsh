@@ -4,6 +4,17 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Display clipping":["显示裁切警告", "表示のクリッピング"],
+  "Native preview · warnings off":["原生预览 · 警告已关闭", "標準プレビュー · 警告オフ"],
+  "GPU preview":["GPU 预览", "GPU プレビュー"],
+  "Display preview · red highlights · blue shadows":["屏幕预览 · 红色为高光 · 蓝色为暗部", "表示プレビュー · 赤はハイライト · 青はシャドウ"],
+  "Simulate paper white":["模拟纸白", "用紙の白をシミュレート"],
+  "Gamut warning":["色域警告", "色域外警告"],
+  "Black point compensation":["黑点补偿", "黒点補正"],
+  "Printer profile":["打印机配置文件", "プリンタープロファイル"],
+  "Apply printer profile":["应用打印机配置文件", "プリンタープロファイルを適用"],
+  "Choose a printer profile":["请选择打印机配置文件", "プリンタープロファイルを選択してください"],
+  "Magenta marks colors outside the printer gamut. Paper white and warnings appear only in previews.":["品红色表示超出打印机色域。纸白和警告色仅显示在预览中。", "マゼンタはプリンターの色域外を示します。用紙の白と警告色はプレビューだけに表示されます。"],
   "Report region":["报告接收区域", "レポートの送信地域"],
   "Choose a publisher endpoint before sending reports. Changing region turns off automatic restart summaries.":["发送报告前请选择发布方的接收区域。切换后会关闭自动发送重启摘要。", "レポートの送信前に配布元の送信先を選択します。地域を変更すると、再起動時の要約の自動送信は停止します。"],
   "Copy, move or rename":["复制、移动或重命名", "コピー・移動・名前変更"],

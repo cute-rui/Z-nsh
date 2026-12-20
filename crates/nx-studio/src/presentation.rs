@@ -14,9 +14,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{io::Write, path::Path};
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PrintOptions {
+    pub paper_white: bool,
+    pub gamut_warning: bool,
+    pub black_point: bool,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Sheet {
+    pub simulation: PrintOptions,
     pub credit: Option<crate::credit::Credit>,
     pub paper: String,
     pub landscape: bool,
@@ -32,6 +41,7 @@ pub struct Sheet {
 impl Default for Sheet {
     fn default() -> Self {
         Self {
+            simulation: Default::default(),
             credit: None,
             paper: "A4".into(),
             landscape: false,
@@ -173,6 +183,7 @@ impl Sheet {
                 &self.profile,
                 self.relative,
                 target.is_none(),
+                self.simulation,
             )?;
             let rgb = image::DynamicImage::ImageRgb16(canvas).into_rgb8();
             let mut data = vec![];

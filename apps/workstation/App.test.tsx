@@ -1,5 +1,5 @@
 import { parsePack } from "sync-panel";
-import { cellLayout,limitShift,shiftForScale } from "sync-panel";
+import { fitsGpu,cellLayout,limitShift,shiftForScale } from "sync-panel";
 import { dimensions,stroke } from "./Develop";
 import { reveal, gain } from "./Show";
 import { bindings } from "./Shortcuts";
@@ -120,6 +120,9 @@ test("image and pointer geometry use the same scale in fit and pixel views", asy
 
 
 test("two and four synchronized viewports clip at the same pixel", async()=>{
+  expect(fitsGpu(2048,1024,2)).toBe(true);
+  expect(fitsGpu(1280,2049,2)).toBe(false);
+  expect(fitsGpu(0,0,1)).toBe(false);
   const zoomed=shiftForScale(24,90,2);
   expect(zoomed).toBe(-42);
   expect(shiftForScale(zoomed,90,0.5)).toBe(24);

@@ -23,6 +23,9 @@ sources = (bundle / "Contents/Resources" if target == "macos" else folder) / "nx
 copytree(root / "crates/nx-raw", sources)
 copy2(root / "Cargo.lock", sources)
 home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+notices = bundle / "Contents/Resources" if target == "macos" else folder
+for pattern, name in (("lcms2-6.*/LICENSE", "lcms2-LICENSE.txt"), ("lcms2-sys-4.*/vendor/LICENSE", "LittleCMS-LICENSE.txt")):
+    copy2(next(home.glob("registry/src/*/" + pattern)), notices / name)
 package = next(home.glob("registry/cache/*/rawler-0.8.0.crate"))
 copy2(package, sources)
 dist = root / "dist"

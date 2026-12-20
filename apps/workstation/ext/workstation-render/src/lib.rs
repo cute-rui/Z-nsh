@@ -77,3 +77,11 @@ fn native(registry: &mut Registry) {
     registry.class::<CloudSync>();
     registry.class::<Workstation>();
 }
+
+#[test]
+fn desktop_presentation_shader_compiles_with_the_runtime() {
+    let source = include_str!("../../../../sync-panel/Compare.tsx");
+    let (_, rest) = source.split_once("const presentationShader = `").unwrap();
+    let (shader, _) = rest.split_once('`').unwrap();
+    nsh_core::shader::Shader::compile(shader).expect("Desktop presentation pass");
+}

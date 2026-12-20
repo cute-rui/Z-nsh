@@ -8,7 +8,7 @@ import { DevelopCanvas, automatic, temperatures } from "./Develop";
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
 import { VoiceMemo, Comparison, Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, ReleaseGate, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CloudSync, Workstation } from "workstation-render";
-import { cleanup, Image, mount, openUrl, Scroll, signal, Storage, Text, Video, View, type VideoRef } from "nsh";
+import { cleanup, Image, shadersAvailable, mount, openUrl, Scroll, signal, Storage, Text, Video, View, type VideoRef } from "nsh";
 import { Input } from "nsh/base";
 import { Application, Window, displays } from "nsh/desktop";
 
@@ -220,6 +220,9 @@ function Studio() {
     paired.set(!paired());before.set(false);view();
   }
   const zoom = signal("Fit");
+  const gpu=signal(true);
+  const warn=signal(false);
+  const accelerated=()=>gpu()&&proof()==="Off"&&zoom()==="Fit"&&shadersAvailable();
   const extra = signal(false);
   const expanded = signal(false);
   const multi = signal(false);
@@ -344,8 +347,22 @@ function Studio() {
   let lastSlide = 0;
   const sheet = signal<Fields>({paper: "A4", landscape: false, relative: false, sharpen: false});
   const proofPage = signal<Fields>({});
+  const simulation=signal<Fields>({paper_white:false,gamut_warning:false,black_point:false});
+  function proofOptions(refresh:boolean){
+    return <View style={{gap:6}}>
+      <View style={row}>
+        {[["paper_white","Simulate paper white"],["gamut_warning","Gamut warning"],["black_point","Black point compensation"]].map(([key,label])=>
+          <Button text={label} active={!!simulation()[key]} press={()=>{
+            simulation.set({...simulation(),[key]:!simulation()[key]});
+            proofPage.set({});
+            if(refresh)view();
+          }}/>)}
+      </View>
+      {simulation().gamut_warning?<Text style={small()}>{t("Magenta marks colors outside the printer gamut. Paper white and warnings appear only in previews.")}</Text>:null}
+    </View>;
+  }
   function printSheet(action: string) {
-    submit(action, {target: lookup("pdf"), sheet: {...sheet(), credit:credit(),profile: lookup("printer") || "sRGB", rows: Number(lookup("rows")),
+    submit(action, {target: lookup("pdf"), sheet: {...sheet(), simulation:simulation(),credit:credit(),profile: lookup("printer") || "sRGB", rows: Number(lookup("rows")),
       columns: Number(lookup("columns")), margin: Number(lookup("margin")), gutter: Number(lookup("gutter")), dpi: Number(lookup("dpi"))}});
   }
   function videoExport(frame: boolean) {
@@ -616,7 +633,11 @@ function Studio() {
     media.set("");
     if (!selected().length || selected().length > 4) { failure.set("Select one to four images"); return; }
     if(selected().length>2)paired.set(false);
-    submit("view", {token:String(++viewId),compare:paired(),before: before(), original: zoom() !== "Fit", output: {space: lookup("display") || "sRGB", proof: proof(),relative:!!output().relative}});
+    const printer=proof()==="Printer profile";
+    if(printer&&!lookup("printer")){failure.set("Choose a printer profile");return;}
+    submit("view", {token:String(++viewId),compare:paired(),before: before(), original: zoom() !== "Fit",
+      sheet:{simulation:simulation()},output: {space: lookup("display") || "sRGB",
+      proof:printer?lookup("printer"):proof(),relative:printer?!!sheet().relative:!!output().relative}});
   }
   function apply(action: string, args: Fields = {}) {
     submit(action, {...args, scope: scope()});
@@ -682,7 +703,7 @@ function Studio() {
       }}>
         {playing()?<Projection src={viewer()[0].frame.src} mode={transition()} failed={()=>{
           endShow();failure.set(t("Unable to show this image"));
-        }}/>:<Comparison items={viewer()} zoom={zoom()} plain/>}
+        }}/>:<Comparison items={viewer()} gpu={accelerated()} warn={accelerated()&&warn()} zoom={zoom()} plain/>}
       </View>
     </Window>:null}
     <View style={{flex: 1, flexDirection: "row", gap: 1}}>
@@ -949,13 +970,18 @@ function Studio() {
           <Text style={{color: "#d2e5e2", fontSize: 13}}>{page().total + " files   ·   " + selected().length + " selected"}</Text>
           {viewer().length?<Choices values={["Horizontal strip","Vertical strip","Hide filmstrip"]} value={strip()} choose={strip.set}/>:null}
           <Button text="EXIF" active={extra()} press={() => extra.set(!extra())} />
+          {viewer().length&&zoom()==="Fit"&&proof()==="Off"&&!mark()&&shadersAvailable()?<View style={row}>
+            <Button text="GPU preview" active={gpu()} press={()=>gpu.set(!gpu())}/>
+            {accelerated()?<Button text="Display clipping" active={warn()} press={()=>warn.set(!warn())}/>:null}
+          </View>:null}
         </View>
         {media() ? <Video ref={player} src={media()} paused={paused()} controls progressUpdateInterval={100}
           onLoad={e => duration.set(e.duration)} onProgress={e => time.set(e.currentTime)} onEnd={() => paused.set(true)}
           onError={() => failure.set("Playback failed. Check your platform media codecs.")}
           style={{flex: 1, objectFit: "contain", backgroundColor: "#000000"}} /> : viewer().length ? <View style={{flex:1,flexDirection:strip()==="Vertical strip"?"row":"column",gap:7}}>
           {viewer().length>1||(!mark()&&!proposals()?.length)?<View style={{flex:1,gap:4}}>
-            <Comparison items={viewer()} zoom={zoom()}/>
+            {accelerated()&&warn()?<Text style={{color:"#d2e5e2",fontSize:13}}>{t("Display preview · red highlights · blue shadows")}</Text>:null}
+            <Comparison items={viewer()} gpu={accelerated()} warn={accelerated()&&warn()} zoom={zoom()}/>
             {extra()&&active()?<Text style={{fontSize:13,color:"#d2e5e2"}}>
               {[active()!.name,...infoKeys().map(exifValue)].filter(Boolean).join("  ·  ")}
             </Text>:null}
@@ -1185,7 +1211,12 @@ function Studio() {
                   choose={s => edit({adjust: {assignIcc: s === "Embedded" ? null : s}})} />
                 {field("display", "Monitor ICC · library-relative path")}
                 <Text style={small()}>{t("Soft proof · preview only")}</Text>
-                <Choices values={["Off", ...spaces]} value={proof()} choose={s => {proof.set(s); view();}} />
+                <Choices values={["Off", "Printer profile", ...spaces]} value={proof()} choose={s => {proof.set(s); view();}} />
+                {proof()==="Printer profile"?<View style={{gap:6}}>
+                  {field("printer","RGB printer ICC path · default sRGB")}
+                  <Button text="Apply printer profile" press={view}/>
+                </View>:null}
+                {proof()!=="Off"?proofOptions(true):null}
                 {field("lut", "User LUT · library-relative .cube")}
                 <Choices values={["rgb", "lab"]} value={mode()} choose={s => mode.set(s)} />
                 <Button text="Add LUT" press={() => {
@@ -1411,6 +1442,7 @@ function Studio() {
             {field("printer","RGB printer ICC path · default sRGB")}
             <Button text={sheet().relative ? "Relative colorimetric" : "Perceptual"} press={() => sheet.set({...sheet(),relative: !sheet().relative})} />
             <Watermark value={credit()} set={credit.set} request={requestStamp} preview={sample().token===stampToken()?sample().src:""}/>
+            {proofOptions(false)}
             <Button text="Output sharpening" active={sheet().sharpen} press={() => sheet.set({...sheet(), sharpen: !sheet().sharpen})} />
             <Button text="Preview first page" press={() => printSheet("sheet")} />
             {proofPage().src ? <Image src={proofPage().src} style={{width: 265,height: 350,objectFit: "contain",backgroundColor: "#dfebe9"}} /> : null}

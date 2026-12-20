@@ -183,6 +183,16 @@ impl Rendered {
 }
 
 pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> Result<Rendered> {
+    render_with_options(root, path, document, settings, Default::default())
+}
+
+pub(crate) fn render_with_options(
+    root: &Path,
+    path: &Path,
+    document: &Value,
+    settings: &Output,
+    simulation: crate::presentation::PrintOptions,
+) -> Result<Rendered> {
     let original_path = path;
     let raw = if crate::catalog::format(path) == Some("RAW") {
         Some(crate::develop::decode(path)?)
@@ -324,6 +334,7 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
             &settings.space,
             &settings.proof,
             settings.relative,
+            simulation,
         )?
     };
     let icc = icc.filter(|_| settings.keep_icc);

@@ -34,6 +34,12 @@ In **Edit → White balance**, choose **Sample gray** and select a neutral part 
 
 **Masks** works on one image. Drag to place a point, a radial correction, a linear gradient, a brush stroke or a red-eye correction. Dragging a gradient sets its direction and transition width. Choose the tool again to resume navigation. Radii are percentages of the shorter image edge. The red-eye correction suppresses excess red in the chosen region. Adjust exposure and opacity and choose **Apply values** on a mask, or bypass individual masks. The renderer accepts 64 masks and up to 2,048 stored stroke points per photo. The color mixer normalizes monochrome channel weights and applies warm or cool toning around the midtones.
 
+## Desktop display and proofing
+
+In **Fit** the workstation can present the display image through a Native Shell shader. Enable **Display clipping** to mark near-maximum display channels in red and near-black pixels in blue. It measures the displayed preview. Disable **GPU preview** to use the native image view. The same fallback applies when the shader runtime is unavailable, either side exceeds 4096 device pixels, absolute zoom is selected or an ICC proof is active. The histogram and file export stay independent of the overlay.
+
+Choose **Printer profile** under **Soft proof** and enter an RGB ICC path relative to the library. The photo and contact-sheet previews use [Little CMS proofing transforms](https://docs.rs/lcms2/latest/lcms2/struct.Transform.html#method.new_proofing). **Simulate paper white** requests absolute colorimetric simulation. **Gamut warning** marks colors outside the printer profile in magenta. Neither simulation changes printer pixels. **Black point compensation** applies to the printer conversion and the preview. Confirm intent, media and printer settings on the physical device.
+
 ## Print and video
 
 The contact sheet preview and PDF share paper size, orientation, gutters, margins, grid and profile settings. To preserve physical dimensions, select actual size in the system print dialog. Device paper handling and measured printer output still require independent checks.

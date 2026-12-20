@@ -1034,6 +1034,26 @@ impl Catalog {
         proof: &str,
         relative_intent: bool,
     ) -> Result<Value> {
+        self.display_with_options(
+            name,
+            edge,
+            before,
+            space,
+            proof,
+            relative_intent,
+            Default::default(),
+        )
+    }
+    pub(crate) fn display_with_options(
+        &self,
+        name: &str,
+        edge: u32,
+        before: bool,
+        space: &str,
+        proof: &str,
+        relative_intent: bool,
+        simulation: crate::presentation::PrintOptions,
+    ) -> Result<Value> {
         ensure!([256, 2048, 0].contains(&edge), "Unknown preview size");
         let source = relative(&self.root, name)?;
         let (_, mut document) = self.asset(name)?;
@@ -1077,6 +1097,9 @@ impl Catalog {
         for p in dependencies {
             digest.update(stamp(&relative(&self.root, &p)?)?.to_le_bytes());
         }
+        if !proof.is_empty() && proof != "Off" {
+            digest.update(serde_json::to_vec(&simulation)?);
+        }
         let key = format!("{:x}", digest.finalize());
         let file = self.cache.join(&key);
         ensure!(!file.is_symlink(), "Unexpected cache link");
@@ -1108,7 +1131,8 @@ impl Catalog {
             relative: relative_intent,
             ..Default::default()
         };
-        let frame = imaging::render(&self.root, &source, &document, &settings)?;
+        let frame =
+            imaging::render_with_options(&self.root, &source, &document, &settings, simulation)?;
         let data = frame.encode(&settings)?;
         let mut result = json!({"src":format!("data:image/jpeg;base64,{}",STANDARD.encode(data)),"width":frame.pixels.width(),"height":frame.pixels.height()});
         if edge != 256 {
