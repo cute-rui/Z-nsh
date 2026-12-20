@@ -44,7 +44,7 @@ impl Recipe {
             self.output.proof.is_empty()
                 && matches!(
                     self.output.space.as_str(),
-                    "Source" | "sRGB" | "Adobe RGB" | "Display P3" | "BT.2020"
+                    "Source" | "sRGB" | "Adobe RGB" | "ProPhoto RGB" | "Display P3" | "BT.2020"
                 ),
             "Choose a portable output color space"
         );

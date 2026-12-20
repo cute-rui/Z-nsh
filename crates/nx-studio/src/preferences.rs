@@ -109,7 +109,7 @@ impl Preferences {
         ensure!(
             matches!(
                 self.color_space.as_str(),
-                "Source" | "sRGB" | "Adobe RGB" | "Display P3" | "BT.2020"
+                "Source" | "sRGB" | "Adobe RGB" | "ProPhoto RGB" | "Display P3" | "BT.2020"
             ),
             "Unsupported output space"
         );

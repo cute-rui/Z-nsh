@@ -183,9 +183,9 @@ fn kind(path: &str) -> Option<Kind> {
         {
             Some(Kind::Document)
         }
-        "jpg" | "jpeg" | "png" | "tif" | "tiff" | "heic" | "heif" | "avif" | "webp" | "nef"
-        | "nrw" | "dng" | "arw" | "cr2" | "cr3" | "raf" | "orf" | "rw2" | "mov" | "mp4" | "m4v"
-        | "avi" | "mkv" => Some(Kind::Media),
+        "jpg" | "jpeg" | "mpo" | "bmp" | "png" | "tif" | "tiff" | "heic" | "heif" | "avif"
+        | "webp" | "nef" | "nrw" | "nefx" | "dng" | "arw" | "cr2" | "cr3" | "raf" | "orf"
+        | "rw2" | "mov" | "mp4" | "m4v" | "avi" | "mkv" => Some(Kind::Media),
         _ => None,
     }
 }

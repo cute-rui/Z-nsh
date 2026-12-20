@@ -32,7 +32,7 @@ const labels = [...stars, 6, 7, 8, 9];
 const colors = ["#83949b", "#db4845", "#da792e", "#dabc36", "#88b13a", "#3daf78", "#25a9bd", "#4c75d5", "#8552c5", "#bf5793"];
 const baseFilter = { children: true, folder: "", sort: "Name", offset: 0 };
 const editable = ["JPEG", "TIFF", "BMP", "PNG", "WebP"];
-const spaces = ["sRGB", "Adobe RGB", "Display P3", "BT.2020"];
+const spaces = ["sRGB", "Adobe RGB", "ProPhoto RGB", "Display P3", "BT.2020"];
 const groups:Record<string,string[]>={
   "Camera":["make","camera","serial","software","shot_at","width","height","orientation"],
   "Optics":["lensMake","lens","focal","equivalent","digitalZoom","distance","focusRange"],

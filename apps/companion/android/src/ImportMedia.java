@@ -68,7 +68,7 @@ public final class ImportMedia extends Activity {
             if (c==null || !c.moveToFirst()) throw new IOException();
             String name=c.getString(0);
             if (name==null || name.startsWith(".") || name.length()>220 ||
-                !name.matches("(?i)[^/\\\\:\\p{Cntrl}]+\\.(jpe?g|nef|nrw|dng|cr[23]|arw|rw2|raf|orf|heif|heic|bmp|png|tiff?|webp|mov|mp4|avi|m4v|mkv|wav|nxs)")) {
+                !name.matches("(?i)[^/\\\\:\\p{Cntrl}]+\\.(jpe?g|mpo|nefx?|nrw|dng|cr[23]|arw|rw2|raf|orf|heif|heic|bmp|png|tiff?|webp|mov|mp4|avi|m4v|mkv|wav|nxs)")) {
                 throw new IOException();
             }
             return name;

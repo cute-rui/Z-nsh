@@ -10,6 +10,7 @@ fn load(root: &Path, name: &str) -> Result<Vec<u8>> {
     let icc = match name {
         "sRGB" => ColorProfile::new_srgb(),
         "Adobe RGB" => ColorProfile::new_adobe_rgb(),
+        "ProPhoto RGB" => ColorProfile::new_pro_photo_rgb(),
         "Display P3" => ColorProfile::new_display_p3(),
         "BT.2020" => ColorProfile::new_bt2020(),
         file => {

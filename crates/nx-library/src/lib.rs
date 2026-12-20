@@ -987,9 +987,9 @@ fn format_of(path: &Path) -> String {
         .unwrap_or("")
         .to_ascii_lowercase();
     match ext.as_str() {
-        "jpg" | "jpeg" => "jpeg",
+        "jpg" | "jpeg" | "mpo" => "jpeg",
         "nef" => "nef",
-        "nrw" | "arw" | "cr2" | "cr3" | "raf" | "dng" | "orf" | "rw2" => "raw",
+        "nrw" | "nefx" | "arw" | "cr2" | "cr3" | "raf" | "dng" | "orf" | "rw2" => "raw",
         "heif" | "heic" => "heif",
         "mov" => "mov",
         _ => "unknown",

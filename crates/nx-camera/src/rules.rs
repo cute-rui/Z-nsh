@@ -110,13 +110,13 @@ impl Rule {
         let jpeg = matches!(ext.as_str(), "jpg" | "jpeg");
         let raw = matches!(
             ext.as_str(),
-            "nef" | "nrw" | "dng" | "cr2" | "cr3" | "arw" | "orf" | "rw2" | "raf"
+            "nef" | "nrw" | "nefx" | "dng" | "cr2" | "cr3" | "arw" | "orf" | "rw2" | "raf"
         );
         let image = jpeg
             || raw
             || matches!(
                 ext.as_str(),
-                "png" | "tif" | "tiff" | "heic" | "heif" | "webp"
+                "mpo" | "bmp" | "png" | "tif" | "tiff" | "heic" | "heif" | "webp"
             );
         let movie = matches!(ext.as_str(), "mp4" | "mov" | "avi" | "m4v" | "mkv");
         match self.kind {
@@ -225,11 +225,11 @@ pub(crate) fn card_groups<'a>(files: impl Iterator<Item = (u32, u32, &'a str)>) 
         }
         let jpeg = match ext.to_ascii_lowercase().as_str() {
             "jpeg" | "jpg" => true,
-            "nef" | "nrw" | "dng" | "arw" | "cr2" | "cr3" | "orf" | "rw2" | "raf" => false,
+            "nef" | "nrw" | "nefx" | "dng" | "arw" | "cr2" | "cr3" | "orf" | "rw2" | "raf" => false,
             _ => continue,
         };
         candidates
-            .entry((storage, parent, stem))
+            .entry((storage, parent, stem.to_lowercase()))
             .or_insert_with(Vec::new)
             .push((i, jpeg));
     }
@@ -251,7 +251,7 @@ fn camera_pairs_preserve_card_order_and_reject_ambiguous_folders() {
         (1, 3, "shot.NEF"),
         (2, 3, "shot.jpg"),
         (1, 4, "shot.jpg"),
-        (1, 3, "shot.jpeg"),
+        (1, 3, "SHOT.jpeg"),
         (1, 2, "set.CR3"),
         (1, 2, "set.jpg"),
         (1, 2, "set.dng"),

@@ -61,6 +61,8 @@ The [encrypted sync fixture](https://github.com/cute-rui/Z-nsh/actions/runs/5065
 
 The [camera session fixture](https://github.com/cute-rui/Z-nsh/actions/runs/50653460956/job/156300017219) verifies group preset review, an ISO change on a second body, rejection of a repeated confirmation and exclusive access during a parallel transfer. These are PTP/IP simulations. Model-specific manufacturer controls and the 95% success criterion on physical bodies are outstanding.
 
+The [Android 15 instrumentation job](https://github.com/cute-rui/Z-nsh/actions/runs/50652612368/job/156297348206) verified Room rollback and reopen with 32,000 receipts, the installed interval service type, the notification stop action, and navigation bounds on the nine-button layout. The run used a synthetic queue and no physical shutter. The [desktop batch fixture](https://github.com/cute-rui/Z-nsh/actions/runs/50654241044/job/156302414143) pasted 100 adjustments in 71 ms and exported 10,000 selected rows in 142 ms while preserving input order. Its 10,000 JPEG index and two preview sizes took 49.87 seconds.
+
 ## Review groups
 
 Read each row as a suggested vertical slice. Combine related rows when one implementation serves them. Each slice includes the data contract, both applicable user entry points, bounded branch tests and evidence from CI. The group numbers organize the backlog and carry no completion claim.

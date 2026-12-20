@@ -716,7 +716,10 @@ fn camera_codes_are_local_hints_without_credentials_or_recovery_data() {
 #[test]
 fn changed_envelopes_cannot_reuse_an_authenticated_local_record() -> Result<()> {
     let root = tempfile::tempdir()?;
-    write(root.path(), json!({"schema":1,"editor":"studio","rating":3}));
+    write(
+        root.path(),
+        json!({"schema":1,"editor":"studio","rating":3}),
+    );
     let mut library = LibrarySync::open(root.path(), Recovery::generate())?;
     let mut remote = Memory::default();
     library.sync(&mut remote, None, true)?;
@@ -746,7 +749,13 @@ fn encrypted_catalog_scale() -> Result<()> {
     let media = Media::default();
     a.policy("", Policy::OnDemand)?;
     for i in 0..1000u32 {
-        fs::write(one.path().join(format!("photo-{i}.jpg")), i.to_le_bytes())?;
+        let ext = match i {
+            0 => "NEFX",
+            1 => "mpo",
+            2 => "BMP",
+            _ => "jpg",
+        };
+        fs::write(one.path().join(format!("photo-{i}.{ext}")), i.to_le_bytes())?;
     }
     write(one.path(), json!({"schema":1,"editor":"studio","rating":1}));
     let start = Instant::now();

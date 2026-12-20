@@ -119,6 +119,17 @@ fn cube_axis_order_bypass_and_lab_and_icc_output() -> Result<()> {
         let mut decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes))?;
         assert_eq!(decoder.icc_profile()?.is_some(), keep);
     }
+    options.space = "ProPhoto RGB".into();
+    options.keep_icc = true;
+    let wide = render(root.path(), &file, &doc, &options)?;
+    assert_ne!(wide.pixels[(0, 0)], p3.pixels[(0, 0)]);
+    let mut decoder =
+        image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(wide.encode(&options)?))?;
+    let encoded = decoder.icc_profile()?.unwrap();
+    let profile = moxcms::ColorProfile::new_from_slice(&encoded)?;
+    let expected = moxcms::ColorProfile::new_pro_photo_rgb();
+    assert!((profile.red_colorant.x - expected.red_colorant.x).abs() < 0.0001);
+    assert!((profile.green_colorant.y - expected.green_colorant.y).abs() < 0.0001);
     for invalid in [
         "LUT_3D_SIZE 66",
         "LUT_1D_SIZE 2",
