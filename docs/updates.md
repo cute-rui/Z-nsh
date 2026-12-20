@@ -37,3 +37,17 @@ Set `ZNSH_UPDATE_PUBLIC_KEY` to the public key and `ZNSH_UPDATE_FEED` to the HTT
 Only direct-distribution Android builds intended to request installation should set `ZNSH_ANDROID_SIDELOAD=1` during **both** AAR preparation and APK packaging. The default manifest omits installation access. On Android 9 or later the optional installer checks the package ID, exact higher version code and [current signing certificates](https://developer.android.com/reference/android/content/pm/SigningInfo.html), verifies the bytes copied to the session and requests [user action](https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams). Signing key rotation requires a separately reviewed migration.
 
 A firmware download does not authorize a write to the camera. Follow the manufacturer's model-specific instructions. The current release workflow has no manufacturer flashing protocol, delta generation, forced upgrade or remote rollback. Use the PR fixtures only for validation. Before a real rollout, test an upgrade from a signed previous build on each target platform and verify operator recovery.
+
+## Staged application updates
+
+An application entry may include a signed rollout policy.
+
+```json
+"rollout": {"channel": "stable", "regions": ["JP", "DE"], "percent": 25, "minimum_build": 7}
+```
+
+Set the build variables `ZNSH_UPDATE_CHANNEL` and `ZNSH_UPDATE_REGION` for a distribution. Defaults are `stable` and an unspecified region. Region is a distributor setting with two uppercase letters. An empty region array matches every region. Entries without a rollout policy remain generally available. A persistent random number from 0 through 99 determines eligibility locally. The number, region and channel are never included in the request.
+
+Only configured builds check at startup. A valid signed catalog can require an update for installations below the highest minimum of all applicable offers. The minimum must be at or below the offered build. During that startup gate, only checking, downloading and the configured installation path are available. On a network failure the app re-verifies the last catalog for that endpoint and key. Without a valid, unexpired policy the library remains accessible. A manual check requires a new response.
+
+To withdraw an offer, issue a new signed catalog removing it or setting its percentage to zero. This stops new offers. Installed applications keep their existing build. Use a higher build number for a corrective release.

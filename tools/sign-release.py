@@ -1,4 +1,5 @@
 """Create an offline catalog with the publisher's existing Ed25519 PEM key."""
+import re
 import argparse
 import base64
 import getpass
@@ -29,7 +30,7 @@ def main():
         parser.error("Supply 1 to 512 entries")
     seen = set()
     for e in entries:
-        if set(e) != {"platform", "product", "version", "build", "notes", "url", "file"}:
+        if set(e) - {"rollout"} != {"platform", "product", "version", "build", "notes", "url", "file"}:
             parser.error("Check the entry fields against docs/updates.md")
         url = urlsplit(e["url"])
         if (url.scheme != "https" or not url.hostname or url.username is not None or
@@ -40,6 +41,17 @@ def main():
                 or type(e["build"]) is not int or not 0 < e["build"] < 2**63
                 or not e["version"] or not e["product"]):
             parser.error("Invalid or duplicate product, platform or build")
+        if "rollout" in e:
+            rule = e["rollout"]
+            if (e["platform"] == "firmware" or not isinstance(rule, dict)
+                    or set(rule) != {"channel", "regions", "percent", "minimum_build"}
+                    or not isinstance(rule["channel"], str)
+                    or not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", rule["channel"])
+                    or not isinstance(rule["regions"], list) or len(rule["regions"]) > 256
+                    or not all(isinstance(x, str) and re.fullmatch(r"[A-Z]{2}", x) for x in rule["regions"])
+                    or type(rule["percent"]) is not int or not 0 <= rule["percent"] <= 100
+                    or type(rule["minimum_build"]) is not int or not 0 <= rule["minimum_build"] <= e["build"]):
+                parser.error("Invalid app rollout rule")
         seen.add(identity)
         source = args.catalog.parent / e.pop("file")
         digest = hashlib.sha256()

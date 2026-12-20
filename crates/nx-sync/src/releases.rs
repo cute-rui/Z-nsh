@@ -45,6 +45,90 @@ struct Entry {
     size: u64,
     sha256: String,
     notes: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rollout: Option<Rollout>,
+}
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+struct Rollout {
+    channel: String,
+    regions: Vec<String>,
+    percent: u8,
+    minimum_build: u64,
+}
+impl Rollout {
+    fn valid(&self, entry: &Entry) -> bool {
+        entry.platform != "firmware"
+            && !self.channel.is_empty()
+            && self.channel.len() <= 40
+            && self
+                .channel
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            && self.regions.len() <= 256
+            && self
+                .regions
+                .iter()
+                .all(|v| v.len() == 2 && v.bytes().all(|c| c.is_ascii_uppercase()))
+            && self.percent <= 100
+            && self.minimum_build <= entry.build
+    }
+    fn includes(&self, channel: &str, region: &str, bucket: u8) -> bool {
+        self.channel == channel
+            && bucket < self.percent
+            && (self.regions.is_empty() || self.regions.iter().any(|r| r == region))
+    }
+}
+fn bucket(dir: &Path) -> Result<u8> {
+    let path = dir.join("rollout-v1");
+    guard_link(&path)?;
+    if !path.try_exists()? {
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        let random = uuid::Uuid::new_v4().as_u128() % 100;
+        tmp.write_all(&[random as u8])?;
+        tmp.as_file().sync_all()?;
+        tmp.persist_noclobber(&path).map_err(|_| Error::LocalIo)?;
+    }
+    let data = read_limited(File::open(path)?, 1)?;
+    data.first()
+        .copied()
+        .filter(|v| *v < 100)
+        .ok_or(Error::InvalidDocument)
+}
+fn policy(dir: &Path, key: &str, feed: &str, startup: bool) -> Result<Catalog> {
+    let uri = endpoint(feed)?;
+    let path = dir.join(format!(
+        "catalog-{:x}",
+        Sha256::digest(format!("{feed} {key}"))
+    ));
+    guard_link(&path)?;
+    let fetch = (|| -> Result<Vec<u8>> {
+        let client = if startup {
+            crate::client_builder()
+                .timeout(std::time::Duration::from_millis(1800))
+                .build()
+        } else {
+            client()
+        };
+        let response = client.get(uri.as_str()).call()?;
+        if response.status() != 200 {
+            return Err(Error::Network);
+        }
+        read_limited(response.into_reader(), 1 << 20)
+    })();
+    match fetch.and_then(|bytes| verify(&bytes, key).map(|catalog| (bytes, catalog))) {
+        Ok((bytes, catalog)) => {
+            let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+            tmp.write_all(&bytes)?;
+            tmp.as_file().sync_all()?;
+            tmp.persist(&path).map_err(|_| Error::LocalIo)?;
+            Ok(catalog)
+        }
+        Err(_) if startup && path.is_file() => {
+            verify(&read_limited(File::open(path)?, 1 << 20)?, key)
+        }
+        Err(e) => Err(e),
+    }
 }
 #[derive(Deserialize)]
 struct Installed {
@@ -58,6 +142,8 @@ struct Request {
     root: PathBuf,
     model: String,
     firmware: String,
+    #[serde(skip)]
+    bucket: u8,
 }
 fn verify(envelope: &[u8], key: &str) -> Result<Catalog> {
     let decode = |s: &str| STANDARD.decode(s).map_err(|_| Error::Integrity);
@@ -79,7 +165,8 @@ fn verify(envelope: &[u8], key: &str) -> Result<Catalog> {
     }
     for e in &manifest.entries {
         endpoint(&e.url)?;
-        if e.size == 0
+        if e.rollout.as_ref().is_some_and(|r| !r.valid(e))
+            || e.size == 0
             || e.size > MAX
             || e.build == 0
             || e.build > i64::MAX as u64
@@ -118,6 +205,9 @@ fn select(
 ) -> Result<Option<Entry>> {
     let mut chosen: Option<Entry> = None;
     let camera = !request.model.is_empty();
+    let mut floor = 0;
+    let channel = option_env!("ZNSH_UPDATE_CHANNEL").unwrap_or("stable");
+    let region = option_env!("ZNSH_UPDATE_REGION").unwrap_or("");
     for e in &c.entries {
         if camera {
             if e.platform != "firmware"
@@ -130,6 +220,12 @@ fn select(
         {
             continue;
         }
+        if let Some(rule) = &e.rollout {
+            if !rule.includes(channel, region, request.bucket) {
+                continue;
+            }
+            floor = floor.max(rule.minimum_build);
+        }
         let newer = match &chosen {
             None => true,
             Some(last) if camera => version(&e.version)? > version(&last.version)?,
@@ -138,6 +234,16 @@ fn select(
         if newer {
             chosen = Some(e.clone())
         }
+    }
+    if let Some(e) = chosen.as_mut().filter(|_| floor > 0) {
+        e.rollout
+            .get_or_insert_with(|| Rollout {
+                channel: channel.to_string(),
+                regions: vec![],
+                percent: 100,
+                minimum_build: 0,
+            })
+            .minimum_build = floor;
     }
     Ok(chosen)
 }
@@ -243,6 +349,7 @@ fn stage(dir: &Path, e: &Entry, stop: &AtomicBool, status: &View) -> Result<Path
 }
 
 struct Offer {
+    required: bool,
     entry: Entry,
     expires: u64,
     dir: PathBuf,
@@ -252,7 +359,7 @@ impl Offer {
     fn status(&self, install: bool) -> Value {
         let e = &self.entry;
         json!({"state":if self.verified.is_some(){"Verified"}else{"Available"},
-            "model":if e.platform=="firmware"{e.product.as_str()}else{""},
+            "required":self.required,"expires":self.expires,"model":if e.platform=="firmware"{e.product.as_str()}else{""},
             "product":e.product,"version":e.version,"size":e.size,"notes":e.notes,
             "path":self.verified,"install":install&&self.verified.is_some()&&e.platform=="android"})
     }
@@ -277,33 +384,33 @@ impl Releases {
         let (shared, stopping, working) = (status.clone(), stop.clone(), busy.clone());
         std::thread::spawn(move || {
             let mut offer: Option<Offer> = None;
-            while let Ok(r) = rx.recv() {
+            while let Ok(mut r) = rx.recv() {
                 use nx_core::diagnostics::{Area, Operation};
                 let op = Operation::start(Area::Update, &r.action);
                 let result = (|| {
                     if !configured {
                         return Ok(json!({"state":"Unconfigured"}));
                     }
-                    if r.action == "release.check" {
-                        offer = None;
+                    if matches!(r.action.as_str(), "release.check" | "release.start") {
                         let installed: Installed = serde_json::from_str(meta)?;
-                        let uri = endpoint(feed)?;
-                        let res = client().get(uri.as_str()).call()?;
-                        if res.status() != 200 {
-                            return Err(Error::Network);
-                        }
-                        let catalog = verify(&read_limited(res.into_reader(), 1 << 20)?, key)?;
-                        let Some(entry) = select(&catalog, std::env::consts::OS, &installed, &r)?
-                        else {
-                            return Ok(json!({"state":"Current"}));
-                        };
                         if !r.root.is_absolute() {
                             return Err(Error::InvalidPath);
                         }
                         let dir = r.root.canonicalize()?.join("signed-updates");
                         guard_link(&dir)?;
                         fs::create_dir_all(&dir)?;
+                        let catalog = policy(&dir, key, feed, r.action == "release.start")?;
+                        r.bucket = bucket(&dir)?;
+                        let Some(entry) = select(&catalog, std::env::consts::OS, &installed, &r)?
+                        else {
+                            offer = None;
+                            return Ok(json!({"state":"Current"}));
+                        };
                         offer = Some(Offer {
+                            required: entry
+                                .rollout
+                                .as_ref()
+                                .is_some_and(|p| installed.build < p.minimum_build),
                             entry,
                             expires: catalog.expires,
                             dir,
@@ -315,7 +422,7 @@ impl Releases {
                         return Err(Error::InvalidDocument);
                     }
                     match r.action.as_str() {
-                        "release.check" => (),
+                        "release.check" | "release.start" => (),
                         "release.download" => {
                             let path = stage(&selected.dir, &selected.entry, &stopping, &shared)?;
                             selected.verified = Some(path);
@@ -393,6 +500,7 @@ mod tests {
             build: 9,
             version: "1.2".into(),
             notes: "Stable".into(),
+            rollout: None,
             size: 6,
             sha256: format!("{:x}", Sha256::digest(b"abcdef")),
             url: "https://updates.example.org/pkg".into(),
@@ -403,6 +511,103 @@ mod tests {
         let signature = pair.sign(&[DOMAIN, data.as_slice()].concat());
         serde_json::to_vec(&json!({"manifest":STANDARD.encode(data),"signature":STANDARD.encode(signature.as_ref())})).unwrap()
     }
+    #[test]
+    fn signed_rollouts_respect_region_channel_and_minimum_without_resampling() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let first = bucket(root.path())?;
+        assert!(first < 100);
+        assert_eq!(first, bucket(root.path())?);
+        let mut rule = Rollout {
+            channel: "stable".into(),
+            regions: vec!["JP".into()],
+            percent: 25,
+            minimum_build: 9,
+        };
+        for (channel, region, group, eligible) in [
+            ("stable", "JP", 24, true),
+            ("stable", "US", 24, false),
+            ("preview", "JP", 24, false),
+            ("stable", "JP", 25, false),
+        ] {
+            assert_eq!(rule.includes(channel, region, group), eligible);
+        }
+        let installed = Installed {
+            id: "org.example.camera".into(),
+            build: 8,
+        };
+        let mut e = release();
+        rule.regions.clear();
+        e.rollout = Some(rule);
+        let mut catalog = Catalog {
+            schema: 1,
+            expires: now() + 3600,
+            entries: vec![e],
+        };
+        let mut req = Request {
+            bucket: 24,
+            ..Default::default()
+        };
+        let pair = Ed25519KeyPair::from_pkcs8(
+            Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
+                .unwrap()
+                .as_ref(),
+        )
+        .unwrap();
+        let key = STANDARD.encode(pair.public_key().as_ref());
+        let checked = verify(&envelope(&pair, &catalog), &key)?;
+        let selected = select(&checked, "android", &installed, &req)?.unwrap();
+        assert!(selected.rollout.unwrap().minimum_build > installed.build);
+        req.bucket = 25;
+        assert!(select(&checked, "android", &installed, &req)?.is_none());
+        catalog.entries[0].rollout.as_mut().unwrap().minimum_build = 10;
+        assert!(verify(&envelope(&pair, &catalog), &key).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn startup_rechecks_the_signed_cache_and_manual_checks_require_a_response() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let pair = Ed25519KeyPair::from_pkcs8(
+            Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
+                .unwrap()
+                .as_ref(),
+        )
+        .unwrap();
+        let key = STANDARD.encode(pair.public_key().as_ref());
+        let catalog = Catalog {
+            schema: 1,
+            expires: now() + 60,
+            entries: vec![release()],
+        };
+        let bytes = envelope(&pair, &catalog);
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/feed", listener.local_addr()?);
+        let service = thread::spawn(move || {
+            use std::io::Write;
+            let (mut stream, _) = listener.accept().unwrap();
+            for line in BufReader::new(&stream).lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                bytes.len()
+            )
+            .unwrap();
+            stream.write_all(&bytes).unwrap();
+        });
+        assert_eq!(policy(root.path(), &key, &url, true)?.entries[0].build, 9);
+        service.join().unwrap();
+        assert_eq!(policy(root.path(), &key, &url, true)?.entries[0].build, 9);
+        assert!(policy(root.path(), &key, &url, false).is_err());
+        let file = fs::read_dir(root.path())?.next().unwrap()?.path();
+        fs::write(file, b"untrusted cache")?;
+        assert!(policy(root.path(), &key, &url, true).is_err());
+        Ok(())
+    }
+
     #[test]
     fn reject_tampering_expired_offers_and_downgrades() -> Result<()> {
         let pair = Ed25519KeyPair::from_pkcs8(
@@ -506,7 +711,8 @@ mod tests {
         let key = std::env::var("NX_RELEASE_KEY").unwrap();
         let envelope = fs::read(std::env::var_os("NX_RELEASE_MANIFEST").unwrap())?;
         let c = verify(&envelope, &key)?;
-        assert_eq!(c.entries.len(), 1);
+        assert_eq!(c.entries.len(), 2);
+        assert_eq!(c.entries[1].rollout.as_ref().unwrap().minimum_build, 5);
         check_file(
             Path::new(&std::env::var_os("NX_RELEASE_PAYLOAD").unwrap()),
             &c.entries[0],

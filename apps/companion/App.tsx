@@ -2,7 +2,7 @@ import { Application } from "nsh/desktop";
 import { palette, focusRing, highContrast, toggleContrast, byteSize, distance } from "sync-panel";
 import { CompareDialog, PhotoDialog, type PhotoFrame } from "./PhotoDialog";
 import process from "process";
-import { VoiceMemo, Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
+import { VoiceMemo, Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, ReleaseGate, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CameraLink, CloudSync, Gallery } from "companion-camera";
 import { fontScale, Picker, cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, type ScrollRef, signal, Storage, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -1042,7 +1042,7 @@ function App() {
   return <View style={{flex: 1, backgroundColor: palette().background, paddingTop: insets().top,
       paddingBottom: keyboardFrame().height > 0 ? 0 : insets().bottom,
       paddingLeft: insets().left, paddingRight: insets().right}}>
-    <SyncPanel bridge={cloud} saveReport={report => camera.command(JSON.stringify({action:"radio", operation:"report",report}))}><Companion /></SyncPanel>
+    <ReleaseGate bridge={cloud} render={()=><SyncPanel bridge={cloud} saveReport={report => camera.command(JSON.stringify({action:"radio", operation:"report",report}))}><Companion /></SyncPanel>}/>
   </View>;
 }
 mount(App);

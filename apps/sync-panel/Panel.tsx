@@ -748,8 +748,45 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
   </View>;
 }
 
-type Release = {state:string,error?:string,product?:string,model?:string,version?:string,notes?:string,
+type Release = {state:string,required?:boolean,expires?:number,error?:string,product?:string,model?:string,version?:string,notes?:string,
   path?:string,install?:boolean,message?:string,received?:number,size?:number};
+// Keep the library and camera controls unmounted while an authenticated
+// minimum-build policy is in force. An unconfigured build opens immediately.
+export function ReleaseGate(props:{bridge:Bridge,render:()=>JSX.Element}){
+  const request=(action:string):Release=>JSON.parse(props.bridge.command(JSON.stringify({
+    action:"release."+action,root:process.dataDir||""
+  })));
+  const check=request("status").state==="Ready";
+  const ready=signal(!check);
+  const blocked=signal(false);
+  if(check){
+    request("start");
+    const timer=setInterval(()=>{
+      const result=request("status");
+      if(result.state==="Checking"||result.state==="Downloading")return;
+      if(result.required && Number(result.expires||0)*1000>Date.now()){
+        blocked.set(true);
+        return;
+      }
+      if(blocked() && result.error && result.required && !result.expires)return;
+      clearInterval(timer);
+      ready.set(true);
+    },150);
+    cleanup(()=>clearInterval(timer));
+  }
+  return <View style={{flex:1,backgroundColor:palette().background}}>
+    {ready()?props.render():<Scroll style={{flex:1}}>
+      <View style={{gap:12,padding:24,maxWidth:640,width:"100%",alignSelf:"center"}}>
+        <Text style={heading()}>{t(blocked()?"Update required":"Checking release…")}</Text>
+        {blocked()?<View style={{gap:10}}>
+          <Text style={note()}>{t("This build is below the publisher's minimum version. Install a current build or check again.")}</Text>
+          <Updates bridge={props.bridge}/>
+        </View>:null}
+      </View>
+    </Scroll>}
+  </View>;
+}
+
 export function Updates(props:{bridge:Bridge,model?:string,firmware?:string}) {
   const result=signal<Release>({state:"Ready"});
   const request=(action:string,camera=false)=>{

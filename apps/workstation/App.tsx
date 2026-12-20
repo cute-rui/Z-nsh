@@ -3,7 +3,7 @@ import { Projection, soundtrack, tracks, transitions } from "./Show";
 import { Places, degrees, type PlacesPage } from "./Places";
 import { DevelopCanvas, automatic, temperatures } from "./Develop";
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
-import { VoiceMemo, Comparison, Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
+import { VoiceMemo, Comparison, Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, ReleaseGate, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CloudSync, Workstation } from "workstation-render";
 import { cleanup, Image, mount, openUrl, Scroll, signal, Storage, Text, Video, View, type VideoRef } from "nsh";
 import { Input } from "nsh/base";
@@ -1335,7 +1335,7 @@ function Studio() {
 }
 function App() {
   return <Window id="main" title="Imaging workstation">
-    <SyncPanel bridge={cloud}><Studio /></SyncPanel>
+    <ReleaseGate bridge={cloud} render={()=><SyncPanel bridge={cloud}><Studio /></SyncPanel>}/>
   </Window>;
 }
 mount(App);

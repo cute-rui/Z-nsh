@@ -3,6 +3,8 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Update required":["需要更新", "アップデートが必要です"],
+  "This build is below the publisher's minimum version. Install a current build or check again.":["当前版本低于发布方设定的最低版本。请安装新版本或重新检查。", "現在のバージョンは配信元の最低要件を満たしていません。更新するか再確認してください。"],
   "HEIF needs the nxheif component.":["HEIF 需要安装 nxheif 组件。", "HEIF には nxheif コンポーネントが必要です。"],
   "HEIF quality":["HEIF 质量", "HEIF 画質"],
   "10-bit BT.2020 · up to 50 MP. SDR whites map to HDR reference white. Copies omit EXIF, XMP and ICC.":["10 位 BT.2020，最多 5000 万像素。SDR 白色映射为 HDR 参考白。副本不含 EXIF、XMP 或 ICC。", "10 ビット BT.2020、最大 5000 万画素。SDR の白を HDR 基準白に変換します。EXIF、XMP、ICC は含みません。"],
