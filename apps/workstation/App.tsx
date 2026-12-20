@@ -1352,6 +1352,12 @@ function Studio() {
                     press={()=>edit({styleId:"znsh-v1-"+style.toLowerCase()})}/>)}
                   <Button text="Off" active={!edits().styleId} press={()=>edit({styleId:null})}/>
                 </View>
+                <Text style={small()}>{t("Profile grid for previews and exports")}</Text>
+                <View style={row}>
+                  <Button text="65³" active={edits().adjust?.profileGrid!==33} press={()=>edit({adjust:{profileGrid:null}})}/>
+                  <Button text="33³" active={edits().adjust?.profileGrid===33} press={()=>edit({adjust:{profileGrid:33}})}/>
+                </View>
+                <Text style={small()}>{t("The compact grid uses less memory and can change colors. Use 65³ for calibrated work.")}</Text>
                 <Text style={small()}>{t("Quick adjustment")}</Text>
                 <View style={row}>{[-2,-1,0,1,2].map(n=>
                   <Button text={String(n)} press={()=>edit({adjust:{contrast:n*8,saturation:n*10,
@@ -1365,6 +1371,8 @@ function Studio() {
                   {canMatch()?<Button text="Match camera" press={()=>apply("setProfile",{name:lookup("style"),patch:{camera:true}})}/>:null}
                 </View>
                 <Text style={small()}>{t("Camera mode checks the profile model against the selected files.")}</Text>
+                <Text style={small()}>{t("Different sensor values can become the same sRGB color. A fitted profile cannot recover lost detail or guarantee a pixel match. See the release notes for measured camera errors and separate synthetic results.")}</Text>
+                <Text style={small()}>{t("Profile targets at 65³ are neutral error ≤ 5 LSB, dominant RMSE ≤ 1.5%, median error ≤ 1% and PSNR ≥ 37 dB.")}</Text>
                 {field("profileFile","Profile JSON · absolute path")}
                 <View style={row}>
                   <Button text="Import profile" press={()=>submit("importProfile",{target:lookup("profileFile")})}/>

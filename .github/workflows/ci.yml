@@ -14,6 +14,8 @@ jobs:
       - run: python3 .github/scripts/review-ui.py
   workspace:
     name: cargo test workspace
+    outputs:
+      accuracy: ${{ steps.accuracy.outputs.accuracy }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +40,7 @@ jobs:
           OMP_NUM_THREADS: 2
         run: |
           c++ -std=c++17 -O2 tools/linear/nxlinear.cpp -o "$RUNNER_TEMP/nxlinear" $(pkg-config --cflags --libs libraw libtiff-4)
-          NX_CI_BAYER_CHART="$RUNNER_TEMP/chart.dng" NX_LINEAR="$RUNNER_TEMP/nxlinear" cargo test --locked -p nx-studio --test calibration linear_bayer_holdout -- --ignored --nocapture
+          NX_CALIB_REPORT_DIR="$GITHUB_WORKSPACE/reports/precision" NX_CI_BAYER_CHART="$RUNNER_TEMP/chart.dng" NX_LINEAR="$RUNNER_TEMP/nxlinear" cargo test --locked -p nx-studio --test calibration linear_bayer_holdout -- --ignored --nocapture
       - name: Check Android Bayer color, sampling and malformed input
         run: |
           javac -d "$RUNNER_TEMP/dng-classes" apps/companion/android/{src/BayerDng,tests/BayerCheck}.java
@@ -75,14 +77,19 @@ jobs:
         shell: bash
         run: |
           shopt -s nullglob
+          failed=0
           for corpus in calibration/*/; do
             for style in auto standard flat vivid; do
-              cargo run --locked --bin nxcalib -- verify "$corpus" "$style"
+              cargo run --locked --bin nxcalib -- verify "$corpus" "$style" || failed=1
               if test -f "$corpus/$style-ab.json"; then
-                cargo run --locked --bin nxcalib -- compare-linear "$corpus" "$style" "$RUNNER_TEMP/nxlinear"
+                cargo run --locked --bin nxcalib -- compare-linear "$corpus" "$style" "$RUNNER_TEMP/nxlinear" || failed=1
               fi
             done
           done
+          exit "$failed"
+      - name: Summarize registered profiles separately from synthetic experiments
+        id: accuracy
+        run: python3 .github/scripts/precision-summary.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -121,6 +128,8 @@ jobs:
         env:
           NX_TRANSFER_REPORT: ${{ runner.temp }}/transfer-rate.json
         run: cargo test --locked --release -p nx-camera --test network -- --ignored --nocapture
+      - name: Measure profile decoding, reuse and resident table storage
+        run: cargo test --locked --release -p nx-studio --lib profile_load_budget -- --ignored --nocapture
       - name: Record 720p monitoring overlay and JPEG pipeline timings
         run: cargo test --locked --release -p nx-camera --lib monitor_latency_720p -- --ignored --nocapture
       - name: Edit and export 100 million pixels
@@ -504,6 +513,7 @@ jobs:
       - name: publish prerelease
         env:
           GH_TOKEN: ${{ github.token }}
+          ACCURACY: ${{ needs.workspace.outputs.accuracy }}
         run: |
           tag="prerelease-${GITHUB_SHA::7}"
           gh release create "$tag" dist/* \
@@ -518,7 +528,8 @@ jobs:
           The Apple silicon build is an ad hoc test build without notarization.
           The Linux archive needs GTK 4 and WebKitGTK 6.0 on the machine that runs it.
           Calibration evidence is in the precision-reports artifact. Synthetic fixtures measure the pipeline only.
-          A calibrated sRGB profile remains an approximation of the camera pipeline.
           This is a prerelease build.
           EOF
-          )"
+          )
+
+          $ACCURACY"

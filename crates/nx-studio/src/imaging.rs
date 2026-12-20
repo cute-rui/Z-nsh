@@ -332,7 +332,7 @@ pub(crate) fn render_with_options(
     let profile = sidecar
         .style_id
         .as_deref()
-        .map(|style| crate::picture::load(root, style))
+        .map(|style| crate::picture::load_grid(root, style, a.extra.get("profileGrid")))
         .transpose()?;
     crate::optics::correct(&mut pixels, &a);
     crate::detail::texture(&mut pixels, &a)?;

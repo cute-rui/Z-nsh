@@ -123,6 +123,32 @@ impl ProfileLut {
         Self::new(LUT_SIZE, parse_triples(text)?)
     }
 
+    /// Keep alternate nodes on each axis, including both endpoints. This
+    /// changes only the sampling grid, never the versioned profile on disk.
+    pub fn into_compact(self) -> Self {
+        if self.size == 33 {
+            return self;
+        }
+        let size = (self.size + 1) / 2;
+        let mut samples = Vec::with_capacity(size.pow(3));
+        for r in (0..self.size).step_by(2) {
+            for g in (0..self.size).step_by(2) {
+                let base = (r * self.size + g) * self.size;
+                samples.extend(
+                    self.samples[base..base + self.size]
+                        .iter()
+                        .step_by(2)
+                        .copied(),
+                );
+            }
+        }
+        Self { size, samples }
+    }
+
+    pub fn allocated_bytes(&self) -> usize {
+        self.samples.capacity() * std::mem::size_of::<[u16; 3]>()
+    }
+
     fn sample(&self, rgb: [u8; 3]) -> [u8; 3] {
         self.interpolate(rgb.map(|v| v as u16 * 257))
             .map(|v| round_code(v / 257.0))
@@ -155,10 +181,14 @@ fn parse_triples(text: &str) -> Option<Vec<[u16; 3]>> {
     if text.is_empty() {
         return None;
     }
-    let mut samples = Vec::new();
+    let count = (LUT_SIZE as usize).pow(3);
+    let mut samples = Vec::with_capacity(count);
     let mut channel = 0;
     let mut pixel = [0u16; 3];
     for part in text.split(',') {
+        if samples.len() == count {
+            return None;
+        }
         pixel[channel] = part.parse().ok()?;
         channel += 1;
         if channel == 3 {

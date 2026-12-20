@@ -146,6 +146,13 @@ fn linear_bayer_holdout() -> Result<()> {
     freeze_linear(dir, "standard")?;
     let report = compare_linear(dir, "standard", Path::new(&decoder))?;
     println!("{report}");
+    if let Some(out) = std::env::var_os("NX_CALIB_REPORT_DIR") {
+        fs::create_dir_all(&out)?;
+        fs::copy(
+            dir.join("standard-ab-report.json"),
+            Path::new(&out).join("linear-study.json"),
+        )?;
+    }
     assert_eq!(report["trainingShots"], 9);
     assert_eq!(report["holdout"].as_array().unwrap().len(), 2);
     assert_eq!(report["linear"]["pixels"], 160 * 96 * 2);

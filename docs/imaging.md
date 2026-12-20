@@ -22,7 +22,9 @@ Choose **Edit → Presets**. Natural, Flat, Vivid and Portrait use versioned stu
 
 Import a version 1 profile at an absolute JSON path. **Set profile** selects it directly. **Match camera** requires the calibration version and checks the profile's camera name against the model tag of every selected file. **Export active profile** writes the current transform into a new file. Save additional adjustments separately in a preset. Custom profiles must be installed on each receiving device. Reusing an ID with different bytes is refused.
 
-The preview, export and calibration report use the fitted equation at channel spreads through 16 codes, blend toward the trilinear 65³ LUT through 256 codes and use the LUT elsewhere. This keeps all three channels together on the neutral axis.
+The profile grid defaults to 65³. Choose 33³ to sample every second node on all three axes while retaining both endpoints. This compact option can change chromatic output. The selection travels in `adjust.profileGrid` and applies equally to thumbnails, previews and final exports. The profile itself and its calibration report always use the full grid. The last custom profile is reused only after checking its ID, file digest and grid. CI measures five uncached decodes on a release runner and checks the median against 100 ms and the allocated transform tables against 5 MB. The allocation figure excludes temporary JSON and the operating system file cache.
+
+With the full grid selected, the preview, export and calibration report use the fitted equation at channel spreads through 16 codes, blend toward the trilinear 65³ LUT through 256 codes and use the LUT elsewhere. This keeps all three channels together on the neutral axis.
 
 ## Sequences and automatic corrections
 
@@ -69,7 +71,7 @@ A corpus directory contains one manifest each for `auto`, `standard`, `flat` and
 2. `nxcalib fit DIRECTORY standard` derives the tone and chromatic mapping and stores a 65³ lattice in `color-profiles/standard.json`.
 3. `nxcalib verify DIRECTORY standard` checks the frozen manifest, calculates the residuals and exits unsuccessfully if the gate fails. Repeat for the other styles.
 
-GitHub Actions verifies registered sets under `calibration/<camera>/` and uploads the residual reports. The synthetic CI set exercises all four mappings without a camera. Its numbers cannot certify a real camera style. Only cleared calibration material belongs in a repository. Never include a user's personal library, device secrets or provider credentials.
+GitHub Actions verifies registered sets under `calibration/<camera>/` and uploads the residual reports. The workflow summary and prerelease notes show the worst measured error for registered profiles separately from the synthetic results. When the registry is empty, the notes state that camera accuracy is unverified. The synthetic CI set exercises all four mappings without a camera. Its numbers cannot certify a real camera style. Only cleared calibration material belongs in a repository. Never include a user's personal library, device secrets or provider credentials.
 
 ## Credit on delivered copies
 

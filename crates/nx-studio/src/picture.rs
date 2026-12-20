@@ -9,11 +9,12 @@ use anyhow::{ensure, Context, Result};
 use nx_contract::{ColorProfile, LUT_SIZE};
 use nx_render::ProfileLut;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 const STYLES: [&str; 4] = [
@@ -22,7 +23,18 @@ const STYLES: [&str; 4] = [
     "znsh-v1-vivid",
     "znsh-v1-portrait",
 ];
-static BUILT_INS: [OnceLock<Arc<Transform>>; 4] = [const { OnceLock::new() }; 4];
+static BUILT_INS: [[OnceLock<Arc<Transform>>; 4]; 2] =
+    [const { [const { OnceLock::new() }; 4] }; 2];
+
+// Cache just the last custom transform, without retaining a library path or
+// several megabytes of JSON. A replacement at the same path must be rechecked.
+struct Cached {
+    hash: [u8; 32],
+    id: String,
+    compact: bool,
+    transform: Arc<Transform>,
+}
+static CUSTOM: Mutex<Option<Cached>> = Mutex::new(None);
 
 pub(crate) fn built_in(id: &str) -> bool {
     STYLES.contains(&id)
@@ -75,6 +87,12 @@ impl Transform {
             })
             .unzip()
     }
+    fn grid(mut self, compact: bool) -> Self {
+        if compact {
+            self.lut = self.lut.into_compact();
+        }
+        self
+    }
     fn creative(index: usize) -> Self {
         Self::fitted(Self::tables(index))
     }
@@ -116,14 +134,39 @@ fn read(path: &Path) -> Result<(ColorProfile, Vec<u8>)> {
 }
 
 pub(crate) fn load(root: &Path, id: &str) -> Result<Arc<Transform>> {
+    load_grid(root, id, None)
+}
+
+pub(crate) fn load_grid(root: &Path, id: &str, grid: Option<&Value>) -> Result<Arc<Transform>> {
+    let compact = match grid.map(Value::as_u64) {
+        None | Some(Some(65)) => false,
+        Some(Some(33)) => true,
+        _ => anyhow::bail!("Choose a 33 or 65 point profile grid"),
+    };
     if let Some(index) = STYLES.iter().position(|s| *s == id) {
-        return Ok(BUILT_INS[index]
-            .get_or_init(|| Arc::new(Transform::creative(index)))
+        return Ok(BUILT_INS[usize::from(compact)][index]
+            .get_or_init(|| Arc::new(Transform::creative(index).grid(compact)))
             .clone());
     }
-    let (profile, _) = read(&path(root, id)?)?;
+    let data = bounded(&path(root, id)?, 12 << 20)?;
+    let hash: [u8; 32] = Sha256::digest(&data).into();
+    let mut cache = CUSTOM.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(previous) = cache
+        .as_ref()
+        .filter(|prev| prev.id == id && prev.hash == hash && prev.compact == compact)
+    {
+        return Ok(previous.transform.clone());
+    }
+    let profile = ColorProfile::from_json(std::str::from_utf8(&data)?)?;
     ensure!(profile.id == id, "Color profile ID mismatch");
-    Ok(Arc::new(Transform::custom(profile)?))
+    let transform = Arc::new(Transform::custom(profile)?.grid(compact));
+    *cache = Some(Cached {
+        hash,
+        id: id.into(),
+        compact,
+        transform: transform.clone(),
+    });
+    Ok(transform)
 }
 
 fn create(path: &Path, data: &[u8]) -> Result<()> {
@@ -225,6 +268,70 @@ mod tests {
             }
             assert_eq!(last, 65535);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn compact_profiles_retain_endpoints_channel_order_and_neutrals() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let id = STYLES[1];
+        let full = load(root.path(), id)?;
+        let small = load_grid(root.path(), id, Some(&json!(33)))?;
+        assert!(small.lut.allocated_bytes() < full.lut.allocated_bytes() / 6);
+        for input in [
+            [65535, 0, 0],
+            [0, 0, 65535],
+            [0, 65535, 0],
+            [0; 3],
+            [31415; 3],
+            [65535; 3],
+        ] {
+            assert_eq!(full.sample16(input), small.sample16(input));
+        }
+        assert!(load_grid(root.path(), id, Some(&json!(34))).is_err());
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "PR release runner with a local RGB16 profile"]
+    fn profile_load_budget() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let id = "calibration-budget";
+        let file = path(root.path(), id)?;
+        fs::create_dir_all(file.parent().unwrap())?;
+        let (tone, matrix) = Transform::tables(2);
+        let data = ProfileLut::data(&calibration::lattice(&tone, &matrix));
+        let doc = json!({"id":id,"schema":1,"bins":BINS,"tone":tone,"matrix":matrix,
+            "lut3d":{"size":LUT_SIZE,"encoding":"srgb16","data":data}});
+        fs::write(&file, serde_json::to_vec(&doc)?)?;
+        drop(doc);
+        let mut cold = Vec::new();
+        for _ in 0..5 {
+            *CUSTOM.lock().unwrap() = None;
+            let start = std::time::Instant::now();
+            let profile = load(root.path(), id)?;
+            cold.push(start.elapsed());
+            let bytes = std::mem::size_of::<Transform>()
+                + profile.lut.allocated_bytes()
+                + 8 * profile.tone.capacity()
+                + 32 * profile.matrix.capacity();
+            let start = std::time::Instant::now();
+            let again = load(root.path(), id)?;
+            let warm = start.elapsed();
+            assert!(Arc::ptr_eq(&profile, &again));
+            assert!(bytes <= 5_000_000);
+            eprintln!(
+                "65^3 profile, {bytes} resident table bytes, first {:?}, reuse {warm:?}",
+                cold.last().unwrap()
+            );
+        }
+        cold.sort();
+        assert!(cold[2] <= std::time::Duration::from_millis(100));
+        // A cached valid file cannot cover for a damaged replacement.
+        let mut updated = fs::OpenOptions::new().write(true).open(&file)?;
+        updated.write_all(b"!")?;
+        drop(updated);
+        assert!(load(root.path(), id).is_err());
         Ok(())
     }
 
