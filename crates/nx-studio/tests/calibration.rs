@@ -61,3 +61,106 @@ fn cli_calibration_replays_known_channel_transforms_and_rejects_changes() -> Res
     }
     Ok(())
 }
+
+/// An RGGB chart with two brightness levels for each chromatic direction,
+/// neutral steps and a changing patch. Its targets are deliberately synthetic.
+fn bayer(dir: &Path, shot: u16) -> Result<serde_json::Value> {
+    use tiff::{
+        encoder::{colortype::Gray16, Rational, SRational},
+        tags::Tag,
+    };
+    const W: u32 = 160;
+    const H: u32 = 96;
+    let raw = format!("chart-{shot}.dng");
+    let input = format!("encoded-{shot}.tif");
+    let target = format!("target-{shot}.tif");
+    let mut sensor = Vec::new();
+    let mut expected = Vec::new();
+    for y in 0..H {
+        for x in 0..W {
+            let p = [0u16, 4800, 16500, 37000, 63000][x as usize / 32];
+            let d = p.min(65535 - p) / 2;
+            let rgb = match (x / 32, y / 32) {
+                (4, 2) => [p - 100 * shot, p, p],
+                (_, 0) => [p, p, p],
+                (_, 1) => [p - d, p + d, p],
+                _ => [p, p - d, p + d],
+            };
+            sensor.push(rgb[((x & 1) + (y & 1)) as usize]);
+            expected.extend(rgb.map(|code| {
+                let x = f64::from(code) / 65535.;
+                let v = if x <= 0.0031308 {
+                    12.92 * x
+                } else {
+                    1.055 * x.powf(1. / 2.4) - 0.055
+                };
+                (65535. * v).round() as u16
+            }));
+        }
+    }
+    {
+        let mut tiff = TiffEncoder::new(fs::File::create(dir.join(&raw))?)?;
+        let mut image = tiff.new_image::<Gray16>(W, H)?;
+        let tags = image.encoder();
+        tags.write_tag(Tag::PhotometricInterpretation, 32803u16)?;
+        tags.write_tag(Tag::Make, "Z-nsh")?;
+        tags.write_tag(Tag::Model, "Bayer CI")?;
+        tags.write_tag(Tag::Unknown(33421), &[2u16, 2][..])?;
+        tags.write_tag(Tag::Unknown(33422), &[0u8, 1, 1, 2][..])?;
+        tags.write_tag(Tag::Unknown(50706), &[1u8, 4, 0, 0][..])?;
+        tags.write_tag(Tag::Unknown(50708), "Z-nsh Bayer CI")?;
+        tags.write_tag(Tag::Unknown(50717), 65535u32)?;
+        tags.write_tag(Tag::Unknown(50728), &vec![Rational { n: 1, d: 1 }; 3][..])?;
+        tags.write_tag(Tag::Unknown(50778), 21u16)?;
+        let matrix = [32405, -15371, -4985, -9693, 18760, 415, 557, -2040, 10570]
+            .map(|n| SRational { n, d: 10000 });
+        tags.write_tag(Tag::Unknown(50721), &matrix[..])?;
+        image.write_data(&sensor)?;
+    }
+    for name in [&input, &target] {
+        TiffEncoder::new(fs::File::create(dir.join(name))?)?
+            .write_image::<RGB16>(W, H, &expected)?;
+    }
+    Ok(
+        json!({"raw":raw,"input":input,"target":target,"holdout":shot>=9,
+        "parameters":{"chart":shot,"wb":"as-shot"}}),
+    )
+}
+
+#[test]
+#[ignore = "PR runner supplies the LibRaw helper"]
+fn linear_bayer_holdout() -> Result<()> {
+    use nx_studio::calibration::{compare_linear, freeze_linear};
+    let decoder = std::env::var("NX_LINEAR")?;
+    let root = tempfile::tempdir()?;
+    let dir = root.path();
+    let samples = (0..11)
+        .map(|shot| bayer(dir, shot))
+        .collect::<Result<Vec<_>>>()?;
+    let path = dir.join("standard-ab.json");
+    let mut study = json!({"camera":"Z-nsh Bayer CI","version":"simulation-v1","samples":samples});
+    fs::write(&path, study.to_string())?;
+    freeze_linear(dir, "standard")?;
+    let report = compare_linear(dir, "standard", Path::new(&decoder))?;
+    println!("{report}");
+    assert_eq!(report["trainingShots"], 9);
+    assert_eq!(report["holdout"].as_array().unwrap().len(), 2);
+    assert_eq!(report["linear"]["pixels"], 160 * 96 * 2);
+    assert!(report["encoded"]["fullRmse"].as_f64().unwrap() < 0.0001);
+    assert!(report["linear"]["fullRmse"].as_f64().unwrap() < 0.25);
+    assert!(!dir.join("color-profiles").exists());
+    let destination = dir.join("target-1.tif");
+    let unchanged = fs::read(&destination)?;
+    assert!(!std::process::Command::new(&decoder)
+        .arg(dir.join("chart-1.dng"))
+        .arg(&destination)
+        .status()?
+        .success());
+    assert_eq!(fs::read(&destination)?, unchanged);
+    fs::write(dir.join("chart-10.dng"), b"changed")?;
+    assert!(compare_linear(dir, "standard", Path::new(&decoder)).is_err());
+    study["samples"][10]["raw"] = json!("chart-0.dng");
+    fs::write(path, study.to_string())?;
+    assert!(freeze_linear(dir, "standard").is_err());
+    Ok(())
+}

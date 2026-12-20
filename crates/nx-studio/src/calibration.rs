@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, fs, path::Path};
 
+mod linear;
+pub use linear::{compare_linear, freeze_linear};
+
 pub(crate) const BINS: usize = 65;
 pub const STYLES: [&str; 4] = ["auto", "standard", "flat", "vivid"];
 pub type Frame = ImageBuffer<Rgb<u16>, Vec<u16>>;
@@ -254,13 +257,7 @@ pub(crate) fn map(rgb: [u16; 3], tone: &[f64], matrix: &[[f64; 4]]) -> [u16; 3] 
     [q + u + v, q - u + v, q - 2. * v].map(|z| z.round().clamp(0., 65535.) as u16)
 }
 
-pub fn fit(dir: &Path, style: &str) -> Result<()> {
-    let manifest = load(dir, style)?;
-    let mut stats = [Stats::default(); BINS];
-    visit(dir, &manifest, |a, b| {
-        let i = (basis(a)[0] * (BINS - 1) as f64 / 65535.).round() as usize;
-        stats[i].add(a, b);
-    })?;
+fn tables(stats: &[Stats; BINS]) -> Result<(Vec<f64>, Vec<[f64; 4]>)> {
     let delta = fill(
         stats
             .iter()
@@ -277,6 +274,17 @@ pub fn fit(dir: &Path, style: &str) -> Result<()> {
             last
         })
         .collect();
+    Ok((tone, matrix))
+}
+
+pub fn fit(dir: &Path, style: &str) -> Result<()> {
+    let manifest = load(dir, style)?;
+    let mut stats = [Stats::default(); BINS];
+    visit(dir, &manifest, |a, b| {
+        let i = (basis(a)[0] * (BINS - 1) as f64 / 65535.).round() as usize;
+        stats[i].add(a, b);
+    })?;
+    let (tone, matrix) = tables(&stats)?;
     let samples = lattice(&tone, &matrix);
     let profile = json!({"schema":1,"id":style,"bins":BINS,"matrix":matrix,"tone":tone,
         "camera":manifest.camera,"calibrationVersion":manifest.version,

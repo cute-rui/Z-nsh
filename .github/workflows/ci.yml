@@ -24,9 +24,15 @@ jobs:
       - name: Round trip 10-bit HLG and PQ through an isolated HEVC codec
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libheif-dev libheif-plugin-x265 libheif-plugin-libde265 libimage-exiftool-perl
+          sudo apt-get install -y --no-install-recommends libheif-dev libheif-plugin-x265 libheif-plugin-libde265 libimage-exiftool-perl libraw-dev libtiff-dev
           c++ -std=c++17 -O2 tools/heif/nxheif.cpp -o "$RUNNER_TEMP/nxheif" $(pkg-config --cflags --libs libheif)
           NX_HEIF_TEST="$RUNNER_TEMP/nxheif" cargo test --locked -p nx-studio --lib real_heif_codec_round_trip -- --ignored --nocapture
+      - name: Compare held-out Bayer charts with a separate linear LibRaw development
+        env:
+          OMP_NUM_THREADS: 2
+        run: |
+          c++ -std=c++17 -O2 tools/linear/nxlinear.cpp -o "$RUNNER_TEMP/nxlinear" $(pkg-config --cflags --libs libraw libtiff-4)
+          NX_LINEAR="$RUNNER_TEMP/nxlinear" cargo test --locked -p nx-studio --test calibration linear_bayer_holdout -- --ignored --nocapture
       - name: Read shared XMP fields in ExifTool
         run: cargo test -p nx-core --locked --lib read_iptc_with_exiftool -- --ignored --nocapture
       - name: Verify frame extraction and keyframe clip export
@@ -50,6 +56,9 @@ jobs:
           for corpus in calibration/*/; do
             for style in auto standard flat vivid; do
               cargo run --locked --bin nxcalib -- verify "$corpus" "$style"
+              if test -f "$corpus/$style-ab.json"; then
+                cargo run --locked --bin nxcalib -- compare-linear "$corpus" "$style" "$RUNNER_TEMP/nxlinear"
+              fi
             done
           done
       - uses: actions/upload-artifact@v4

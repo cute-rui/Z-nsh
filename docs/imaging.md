@@ -154,3 +154,20 @@ Desktop import uses the primary image, decodes recognized color tags and compres
 Catalog schema 5 refreshes EXIF capture, metering, lens and rendering values on the next scan. Missing vendor tags remain absent. In **Info** choose a custom field order or return to the grouped defaults. Saving preferences stores that order with the other portable library settings.
 
 The shared XMP writer follows the [IPTC photo metadata specification](https://www.iptc.org/std/photometadata/specification/IPTC-PhotoMetadata) for title, headline, keywords, description, creator, rights, contact email, sublocation, city, province, country, event and scene codes. Supply six-digit scene codes separated by commas. The editor stores these as a single extension string and emits one RDF bag entry per code. Extra contact fields and multiple description subjects are rejected to prevent losing unsupported data on save. Check the selected metadata before including XMP in exported photographs.
+
+## Linear RAW feasibility study
+
+W5 is an offline experiment. Use representative, cleared captures of the same camera, crop, white balance and style. Align both RGB16 TIFFs to the unrotated RAW active area ahead of time. Matching dimensions alone cannot establish alignment. Reserve entire scenes and exposure brackets for evaluation. The runner can detect duplicate files by digest but cannot detect different captures of the same scene.
+
+Create a separate `standard-ab.json` beside the other manifests. Include `version`, `camera` and `samples`. Each sample needs an encoded input, the original RAW, an encoded camera reference, a split and shooting parameters. Use at least nine training shots and a separate held-out set containing neutral patches and all three brightness zones.
+
+```json
+{"input":"08-input.tif","raw":"08.nef","target":"08-reference.tif","holdout":true,"parameters":{"iso":100,"wb":"daylight","aperture":5.6}}
+```
+
+1. Run `nxcalib freeze-linear DIRECTORY standard` once to bind each triple to its SHA-256 digests.
+2. Use `nxcalib compare-linear DIRECTORY standard /absolute/path/to/nxlinear` with the trusted Linux helper built in the PR workflow. The corpus cannot supply an executable. Repeat for each style. The runner also checks any registered `*-ab.json` files.
+3. Inspect `standard-ab-report.json`. A fits the encoded input against the encoded camera output. B develops each RAW with [LibRaw](https://www.libraw.org/docs/API-datastruct-eng.html), requests AHD, camera white balance and linear RGB16 with sRGB primaries, disables automatic brightening and fits against linearized targets. Both train the same 65-bin model and interpolate a 65³ cube. B applies the sRGB transfer curve after the style transform. Both score the same held-out pixels using A's neutral and brightness masks.
+
+A negative `linearMinusEncodedFullRmse` favors the linear path. Inspect the per-capture errors and highlight clipping before drawing conclusions. Sub-0.5% error requires measurements on physical captures. The test chart supplies known input pixels and synthetic references. It exercises demosaicing, split integrity and scoring without reproducing a vendor's sensor corrections, denoising or tone decisions. This experiment leaves the installed converter and release gate unchanged.
+

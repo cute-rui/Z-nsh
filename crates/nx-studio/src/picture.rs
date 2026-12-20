@@ -76,7 +76,9 @@ impl Transform {
             .unzip()
     }
     fn creative(index: usize) -> Self {
-        let (tone, matrix) = Self::tables(index);
+        Self::fitted(Self::tables(index))
+    }
+    pub(crate) fn fitted((tone, matrix): (Vec<f64>, Vec<[f64; 4]>)) -> Self {
         let lut = ProfileLut::new(LUT_SIZE, calibration::lattice(&tone, &matrix))
             .expect("65 cubed samples");
         Self { tone, matrix, lut }
