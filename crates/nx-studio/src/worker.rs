@@ -107,7 +107,7 @@ impl Worker {
                     "Reopen the original photo"
                 );
                 session.save_voice(selected()?, name, &request.target)?;
-                self.send(json!({"memoSaved":request.token}));
+                let _ = events.send(json!({"memoSaved":request.token}).to_string());
                 session.scan(|n| check("Indexing", n, 0))?;
                 message = "Voice memo saved".into();
             }
