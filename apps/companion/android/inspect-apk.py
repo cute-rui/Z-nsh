@@ -1,0 +1,34 @@
+"""CI checks for the final merged APK manifest, including AAR components."""
+import os
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+root = Path(os.environ["RUNNER_TEMP"])
+manifest = ET.parse(root / "manifest.xml").getroot()
+android = "{http://schemas.android.com/apk/res/android}"
+application = manifest.find("application")
+launcher = []
+for component in application:
+    if component.tag not in {"activity", "activity-alias", "receiver", "service", "provider"}:
+        continue
+    name = component.get(android + "name")
+    if component.get(android + "exported", "false") == "false":
+        assert not component.findall("intent-filter") or component.get(android+"exported") == "false", name
+        continue
+    actions = {a.get(android+"name") for a in component.findall("intent-filter/action")}
+    categories = {a.get(android+"name") for a in component.findall("intent-filter/category")}
+    assert component.tag == "activity" and "android.intent.category.LAUNCHER" in categories, name
+    assert actions == {"android.intent.action.MAIN"}, (name, actions)
+    assert not component.findall("intent-filter/data"), name
+    launcher.append(name)
+assert len(launcher) == 1, launcher
+permissions = {p.get(android+"name") for p in manifest.findall("uses-permission")}
+for permission in ["MANAGE_EXTERNAL_STORAGE", "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO",
+                   "WRITE_EXTERNAL_STORAGE", "READ_EXTERNAL_STORAGE", "REQUEST_INSTALL_PACKAGES"]:
+    assert "android.permission." + permission not in permissions, permission
+size = (root / "companion.apk").stat().st_size
+print(f"Only the launcher is exported. Android x86_64 APK size {size:,} bytes")
+with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+    summary.write(f"Android x86_64 emulator package measures {size / 1_000_000:.2f} MB. "
+                  "The release bundle size still requires a separate measurement.\n")
+

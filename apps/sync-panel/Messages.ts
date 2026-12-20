@@ -137,6 +137,7 @@ const strings: Record<string, [string, string]> = {
   "Downloads wait while live view is active.":["实时取景期间暂停下载。","ライブビュー中はダウンロードを一時停止します。"],
   "Stop recording before leaving Remote":["请先停止录像，再离开遥控页面。","リモートを終了する前に録画を停止してください。"],
   "Recording state unknown. Check the camera before continuing.":["录像状态未知，请在相机上确认后继续。","録画状態が不明です。カメラで確認してください。"],"Checked on camera":["已在相机上确认","カメラで確認済み"],
+  "High contrast":["高对比度","ハイコントラスト"],"Preview cache":["预览缓存","プレビューキャッシュ"],
   "Horizontal strip":["横向胶片条","横ストリップ"],"Vertical strip":["纵向胶片条","縦ストリップ"],
   "Hide filmstrip":["隐藏胶片条","フィルムストリップ非表示"],"Side by side":["前后并排对比","編集前後を並べる"],
   "Current display":["当前显示器","現在のディスプレイ"],"Display":["显示器","ディスプレイ"],

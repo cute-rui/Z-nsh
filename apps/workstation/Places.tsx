@@ -11,7 +11,7 @@ export function degrees(gps:string){
   return gps.split(",").map(s=>(Number(s)/1e6).toFixed(6)+"°").join(", ");
 }
 function PlaceButton(p:{text:string,active?:boolean,press:()=>void}){
-  return <View role="button" onPress={p.press} style={{backgroundColor:p.active?"#087469":"#294444",padding:9,borderRadius:6}}>
+  return <View role="button" focusable focusVisibleStyle={{borderColor:"#ffe297",borderWidth:2}} accessibilityLabel={p.text} onPress={p.press} style={{backgroundColor:p.active?"#087469":"#294444",padding:9,borderRadius:6}}>
     <Text style={{color:"#ffffff",fontSize:14}}>{p.text}</Text>
   </View>;
 }

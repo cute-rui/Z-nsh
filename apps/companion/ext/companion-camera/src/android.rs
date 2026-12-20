@@ -123,6 +123,8 @@ impl Platform for Wifi {
                         | "clock"
                         | "locate"
                         | "report"
+                        | "pickMedia"
+                        | "releaseMedia"
                         | "usbAccess"
                         | "usbList"
                         | "transfer"

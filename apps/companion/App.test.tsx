@@ -68,3 +68,15 @@ test("delivery targets are opt-in and distinguish resumable from single-object u
   await app.press("text:Explicit FTPS");
   expect(app.texts()).toContain("Use unique names");
 });
+
+test("dark appearance, named controls and a device-local contrast preference",async()=>{
+  const app=await open("./App.tsx",{platform:"android",colorScheme:"dark",width:360,height:840});
+  const cloud="role:button[Cloud sync]";
+  const start=app.viewStyle(cloud)?.backgroundColor;
+  expect(start).toBe("#8ce3ccff");
+  await app.press("role:button[Settings]");
+  await app.press("role:button[High contrast]");
+  expect(app.viewStyle(cloud)?.backgroundColor).toBe("#ffffffff");
+  await app.press("role:button[High contrast]");
+  expect(app.viewStyle(cloud)?.backgroundColor).toBe(start);
+});

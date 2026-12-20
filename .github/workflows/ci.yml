@@ -147,6 +147,7 @@ jobs:
           grep 'org.znsh.radio.Transfers' "$RUNNER_TEMP/manifest.xml"
           grep 'org.znsh.radio.RequestAccess' "$RUNNER_TEMP/manifest.xml"
           grep 'org.znsh.radio.ImportMedia' "$RUNNER_TEMP/manifest.xml"
+          python3 android/inspect-apk.py
           grep 'FOREGROUND_SERVICE_DATA_SYNC' "$RUNNER_TEMP/manifest.xml"
           if grep -E 'REQUEST_INSTALL_PACKAGES|org.znsh.radio.ReleaseInstaller' "$RUNNER_TEMP/manifest.xml"; then
             echo 'Default Android packages must omit the optional installer'
@@ -169,6 +170,7 @@ jobs:
           name: android-launch
           path: |
             android-home.png
+            android-large-dark.png
             android-crash.txt
           if-no-files-found: ignore
 

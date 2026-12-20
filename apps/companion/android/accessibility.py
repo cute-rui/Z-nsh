@@ -86,3 +86,26 @@ subprocess.run(["adb","shell","input","keyevent","KEYCODE_BACK"],check=True)
 wait_for("Choose photos")
 tap("Cameras")
 wait_for("Saved cameras")
+
+# A larger system type size moves navigation into the scrollable body.
+# Relaunch to exercise a cold start with the changed configuration.
+pkg = "com.example.cameracompanion"
+try:
+    subprocess.run(["adb","shell","settings","put","system","font_scale","2.0"],check=True)
+    subprocess.run(["adb","shell","cmd","uimode","night","yes"],check=True)
+    subprocess.run(["adb","shell","am","force-stop",pkg],check=True)
+    subprocess.run(["adb","shell","am","start","-W","-a","android.intent.action.MAIN",
+                    "-c","android.intent.category.LAUNCHER","-p",pkg],check=True)
+    wait_for("Cloud sync")
+    for name in ["Cloud sync", "Privacy", "Cameras"]:
+        left, top, right, bottom = button(name)
+        assert 0 <= left < right <= width and 0 <= top < bottom <= height, name
+    with open("android-large-dark.png","wb") as screen:
+        subprocess.run(["adb","exec-out","screencap","-p"],stdout=screen,check=True)
+    tap("Privacy")
+    wait_for("Data and privacy · v1")
+    tap("Back")
+    wait_for("Cameras")
+finally:
+    subprocess.run(["adb","shell","cmd","uimode","night","no"])
+    subprocess.run(["adb","shell","settings","put","system","font_scale","1.0"])

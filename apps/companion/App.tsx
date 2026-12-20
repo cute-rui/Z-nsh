@@ -1,33 +1,34 @@
+import { palette, focusRing, highContrast, toggleContrast, byteSize, distance } from "sync-panel";
 import { CompareDialog, PhotoDialog, type PhotoFrame } from "./PhotoDialog";
 import process from "process";
 import { Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CameraLink, CloudSync, Gallery } from "companion-camera";
-import { cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, type ScrollRef, signal, Storage, Text, View } from "nsh";
+import { fontScale, cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, type ScrollRef, signal, Storage, Text, View } from "nsh";
 import { Input } from "nsh/base";
 
 const cloud = new CloudSync();
 const camera = new CameraLink();
 const gallery = new Gallery();
 const platform = JSON.parse(camera.command("config"));
-const ink = "#153632";
-const green = "#086a61";
 const row = {flexDirection: "row" as const, flexWrap: "wrap" as const, alignItems: "center" as const, gap: 7};
-const card = {padding: 14, gap: 11, backgroundColor: "#ffffff", borderRadius: 14};
-const title = {fontSize: 19, color: ink, fontWeight: "600" as const};
-const note = {color: "#4e6461", fontSize: 13};
+const card = () => ({padding: 14, gap: 11, backgroundColor: palette().surface, borderRadius: 14});
+const title = () => ({fontSize: 19, color: palette().text, fontWeight: "600" as const});
+const note = () => ({color: palette().muted, fontSize: 13});
 type Data = Record<string, any>;
 
 function Button(props: {literal?: boolean, text: string, press: () => void, active?: boolean}) {
-  return <View onPress={props.press} role="button" style={{minHeight: 48, minWidth: 48, alignItems: "center", justifyContent: "center", borderRadius: 9, paddingVertical: 11, paddingHorizontal: 12,
-      backgroundColor: props.active ? green : "#e4f0ec"}}>
-    <Text style={{color: props.active ? "#ffffff" : ink, fontSize: 14}}>{props.literal ? props.text : t(props.text)}</Text>
+  return <View role="button" focusable focusVisibleStyle={focusRing()}
+    accessibilityLabel={props.literal?props.text:t(props.text)}
+    accessibilityState={props.active===undefined?{}:{pressed:props.active}} onPress={props.press} style={{maxWidth:"100%",minHeight: 48, minWidth: 48, alignItems: "center", justifyContent: "center", borderRadius: 9, paddingVertical: 11, paddingHorizontal: 12,
+      backgroundColor: props.active ? palette().active : palette().control}}>
+    <Text style={{color: props.active ? palette().onActive : palette().text, fontSize: 14}}>{props.literal ? props.text : t(props.text)}</Text>
   </View>;
 }
 function Field(props: {name: string, value: string, change: (v: string) => void, secret?: boolean}) {
   return <View style={{gap: 4}}>
-    <Text style={note}>{t(props.name)}</Text>
-    <Input value={props.value} masked={!!props.secret} onChange={({value}) => props.change(value)} autoCorrect={false} autoCapitalize="none"
-      style={{color: ink, fontSize: 16, padding: 10, backgroundColor: "#f2f6f4", borderRadius: 9}} />
+    <Text style={note()}>{t(props.name)}</Text>
+    <Input accessibilityLabel={t(props.name)} value={props.value} masked={!!props.secret} onChange={({value}) => props.change(value)} autoCorrect={false} autoCapitalize="none"
+      style={{color: palette().text, fontSize: 16, padding: 10, backgroundColor: palette().inset, borderRadius: 9}} />
   </View>;
 }
 function setting(code: number, value: number) {
@@ -317,29 +318,35 @@ function Companion() {
     pair.set(compare&&paths().length<=2);
     local("view", {original,compare:pair(),before,token:String(++viewId)});
   }
-  return <View style={{flex: 1, paddingHorizontal: 12, gap: 9}}>
-    {enlarged() && viewer().length>1?<CompareDialog items={viewer()} close={()=>enlarged.set(false)}/>:null}
-    {enlarged() && viewer().length===1 ? <PhotoDialog image={viewer()[0]}
-      metadata={page().files.find((file:Data)=>file.path===viewer()[0].name)?.exif || {}}
-      close={()=>enlarged.set(false)} move={movePhoto} /> : null}
+  function header(){
+    return <View style={{gap:9}}>
     <View style={{...row, justifyContent: "space-between"}}>
-      <Text style={title}>{state().info?.model || t("Camera companion")}</Text>
-      <Text style={note}>{progress() || t(state().status)}</Text>
+      <Text style={title()}>{state().info?.model || t("Camera companion")}</Text>
+      <Text style={note()}>{progress() || t(state().status)}</Text>
     </View>
     <View style={row}>
       {["Cameras", "Nearby", "Remote", "Card", "Library", "Tasks", "Settings"].map(s =>
         <Button text={s} active={tab() === s} press={() => switchTab(s)} />)}
     </View>
-    {error() ? <Text style={{fontSize: 14, color: "#9c340b"}}>{error()}</Text> : null}
+    {error() ? <Text style={{fontSize: 14, color: palette().danger}}>{error()}</Text> : null}
+    </View>;
+  }
+  return <View style={{flex: 1, paddingHorizontal: 12, gap: 9}}>
+    {enlarged() && viewer().length>1?<CompareDialog items={viewer()} close={()=>enlarged.set(false)}/>:null}
+    {enlarged() && viewer().length===1 ? <PhotoDialog image={viewer()[0]}
+      metadata={page().files.find((file:Data)=>file.path===viewer()[0].name)?.exif || {}}
+      close={()=>enlarged.set(false)} move={movePhoto} /> : null}
+    {fontScale()<=1.25?header():null}
     <Scroll ref={body} style={{flex: 1}}>
+      {fontScale()>1.25?header():null}
       <View style={{gap: 12, paddingBottom: 26}}>
         {tab() === "Cameras" ? <View style={{gap: 12}}>
-          <View style={card}>
-            <Text style={title}>{t("Saved cameras")}</Text>
-            {!Object.keys(state().cameras).length ? <Text style={note}>{t("No cameras saved")}</Text> : null}
+          <View style={card()}>
+            <Text style={title()}>{t("Saved cameras")}</Text>
+            {!Object.keys(state().cameras).length ? <Text style={note()}>{t("No cameras saved")}</Text> : null}
             {Object.keys(state().cameras).map(id => <View style={{gap: 6}}>
-              <Text style={title}>{state().cameras[id].alias}</Text>
-              <Text style={note}>{state().cameras[id].model + "  ·  " + (state().cameras[id].address || "USB")}</Text>
+              <Text style={title()}>{state().cameras[id].alias}</Text>
+              <Text style={note()}>{state().cameras[id].model + "  ·  " + (state().cameras[id].address || "USB")}</Text>
               <View style={row}>
                 <Button text="Reconnect" press={() => connect(id)} />
                 {state().cameras[id].address ? <Button text="Auto-connect on Wi-Fi" active={auto().id === id && auto().root === currentRoot()}
@@ -351,10 +358,10 @@ function Companion() {
               </View>
             </View>)}
             {state().connected ? <View style={{gap: 8}}>
-              <Text style={note}>{state().info.make + "  ·  Firmware " + state().info.firmware + "  ·  " + state().info.serial}</Text>
-              <Text style={note}>{(state().usb ? "USB PTP  ·  " : "PTP/IP  ·  ") + state().address + "  ·  Connected in " + state().connect_ms + " ms"}</Text>
-              {!state().usb && state().heartbeat?<Text style={note}>{"RTT "+state().heartbeat.rtt+" ms   ·   "+t("Missed heartbeats")+" "+state().heartbeat.missed+"/"+state().heartbeat.sent}</Text>:null}
-              {!state().usb && state().updates?.rssi?<Text style={note}>{"Wi-Fi   "+state().updates.rssi+" dBm"}</Text>:null}
+              <Text style={note()}>{state().info.make + "  ·  Firmware " + state().info.firmware + "  ·  " + state().info.serial}</Text>
+              <Text style={note()}>{(state().usb ? "USB PTP  ·  " : "PTP/IP  ·  ") + state().address + "  ·  Connected in " + state().connect_ms + " ms"}</Text>
+              {!state().usb && state().heartbeat?<Text style={note()}>{"RTT "+state().heartbeat.rtt+" ms   ·   "+t("Missed heartbeats")+" "+state().heartbeat.missed+"/"+state().heartbeat.sent}</Text>:null}
+              {!state().usb && state().updates?.rssi?<Text style={note()}>{"Wi-Fi   "+state().updates.rssi+" dBm"}</Text>:null}
               <Button text="Export connection metrics" press={()=>radio("report",{report:JSON.stringify({
                   transport:state().usb?"USB":"PTP/IP",connect_ms:state().connect_ms,
                   heartbeat:state().usb?null:state().heartbeat||null,wifi_dbm:state().usb?null:state().updates?.rssi||null
@@ -362,9 +369,9 @@ function Companion() {
               <Button text="Disconnect" press={() => {attempted = lastNetwork; doCamera("disconnect");}} />
             </View> : null}
           </View>
-          <View style={card}>
-            <Text style={title}>{t("Connect over Wi-Fi")}</Text>
-            <Text style={note}>{t("Enable network control on the camera and join its Wi-Fi. Approve the connection on the camera if prompted.")}</Text>
+          <View style={card()}>
+            <Text style={title()}>{t("Connect over Wi-Fi")}</Text>
+            <Text style={note()}>{t("Enable network control on the camera and join its Wi-Fi. Approve the connection on the camera if prompted.")}</Text>
             {field("alias", "Camera name · also used for Rename")}
             {field("host", "Camera IP address")}
             {field("port", "PTP port")}
@@ -372,34 +379,34 @@ function Companion() {
           </View>
         </View> : null}
         {tab() === "Nearby" ? <View style={{gap: 10}}>
-          <View style={card}>
-            <Text style={title}>{t("Nearby cameras")}</Text>
-            <Text style={note}>{state().radio?.wifi || "Select a camera access point"}</Text>
-            <Text style={note}>{t("Android may need location for discovery. Choose Only this time if offered. This does not geotag photos.")}</Text>
-            <Text style={note}>{t("Bluetooth identifies nearby cameras. You can connect by Wi-Fi address without Bluetooth.")}</Text>
+          <View style={card()}>
+            <Text style={title()}>{t("Nearby cameras")}</Text>
+            <Text style={note()}>{state().radio?.wifi || "Select a camera access point"}</Text>
+            <Text style={note()}>{t("Android may need location for discovery. Choose Only this time if offered. This does not geotag photos.")}</Text>
+            <Text style={note()}>{t("Bluetooth identifies nearby cameras. You can connect by Wi-Fi address without Bluetooth.")}</Text>
             <View style={row}>
               <Button text="Allow discovery" press={() => radio("permissions", {purpose: "ble"})} />
               <Button text="Scan Bluetooth" press={() => radio("scan")} />
               <Button text="Find on Wi-Fi" press={() => radio("discover")} />
             </View>
-            <Text style={note}>{state().radio?.ble?.status || ""}</Text>
+            <Text style={note()}>{state().radio?.ble?.status || ""}</Text>
             {(state().radio?.ble?.devices || []).map((d: Data) => <View style={{gap: 4}}>
               <Button text={d.name + "  ·  " + d.rssi + " dBm"} press={() => radio("identify", {address: d.address})} />
-              <Text style={note}>{[d.make, d.model, d.serial, d.firmware].filter(Boolean).join("  ·  ")}</Text>
+              <Text style={note()}>{[d.make, d.model, d.serial, d.firmware].filter(Boolean).join("  ·  ")}</Text>
             </View>)}
-            <Text style={note}>{state().radio?.discovery || ""}</Text>
+            <Text style={note()}>{state().radio?.discovery || ""}</Text>
             {(state().radio?.services || []).map((service: Data) => <Button text={service.name + "  ·  " + service.host} press={() => {
               set("alias", service.name); set("host", service.host); set("port", String(service.port)); switchTab("Cameras");
             }} />)}
           </View>
-          <View style={card}>
-            <Text style={title}>{t("USB cameras")}</Text>
-            <Text style={note}>{t("Connect a camera in PTP mode. Allow access and refresh before connecting.")}</Text>
+          <View style={card()}>
+            <Text style={title()}>{t("USB cameras")}</Text>
+            <Text style={note()}>{t("Connect a camera in PTP mode. Allow access and refresh before connecting.")}</Text>
             <Button text="Refresh USB" press={() => radio("usbList")} />
-            {state().usbList?.status ? <Text style={note}>{t(state().usbList.status)}</Text> : null}
-            {state().usbList?.devices?.length===0 ? <Text style={note}>{t("No USB camera found")}</Text> : null}
+            {state().usbList?.status ? <Text style={note()}>{t(state().usbList.status)}</Text> : null}
+            {state().usbList?.devices?.length===0 ? <Text style={note()}>{t("No USB camera found")}</Text> : null}
             {(state().usbList?.devices || []).map((device:Data) => <View style={{gap:6}}>
-              <Text style={note}>{(device.name || "USB") + " · " + device.vendor + "/" + device.product}</Text>
+              <Text style={note()}>{(device.name || "USB") + " · " + device.vendor + "/" + device.product}</Text>
               <Button text={device.allowed ? "Connect USB" : "Allow USB access"} active={!!device.allowed} press={() => {
                 if (!device.allowed) { radio("usbAccess",{device:device.device}); return; }
                 attempted=lastNetwork;
@@ -408,8 +415,8 @@ function Companion() {
               }} />
             </View>)}
           </View>
-          <View style={card}>
-            <Text style={title}>{t("Camera Wi-Fi")}</Text>
+          <View style={card()}>
+            <Text style={title()}>{t("Camera Wi-Fi")}</Text>
             <Button text="Allow nearby Wi-Fi" press={() => radio("permissions", {purpose: "wifi"})} />
             {field("ssid", "Network name")}
             <Field name="WPA2 password · only used to join" value={password()} secret change={v => password.set(v)} />
@@ -419,24 +426,24 @@ function Companion() {
             </View>
           </View>
         </View> : null}
-        {(tab() === "Card" || tab() === "Remote") && !state().connected ? <View style={card}>
-          <Text style={title}>{t("Connect a camera first")}</Text>
+        {(tab() === "Card" || tab() === "Remote") && !state().connected ? <View style={card()}>
+          <Text style={title()}>{t("Connect a camera first")}</Text>
           <Button text="Choose camera" active press={() => switchTab("Cameras")} />
         </View> : null}
         {tab() === "Remote" && state().connected ? <View style={{gap: 10}}>
-          {state().unknownRecording ? <View style={card}>
-            <Text style={note}>{t("Recording state unknown. Check the camera before continuing.")}</Text>
+          {state().unknownRecording ? <View style={card()}>
+            <Text style={note()}>{t("Recording state unknown. Check the camera before continuing.")}</Text>
             {state().liveControls?.record ? <Button text="Stop recording" press={() => doCamera("movie",{on:false})} /> : null}
             <Button text="Checked on camera" press={() => state.set({...state(),unknownRecording:false})} />
           </View> : null}
-          {state().liveControls?.view ? <View style={card}>
+          {state().liveControls?.view ? <View style={card()}>
             <View style={row}>
               <Button text={state().live ? "Stop live view" : "Start live view"} active={!!state().live}
                 press={() => doCamera("live",{on:!state().live})} />
               {state().live ? <Button text="Grid" active={grid()} press={() => grid.set(!grid())} /> : null}
             </View>
             {state().live ? <View style={{gap:7}}>
-              <Text style={note}>{t("Downloads wait while live view is active.")}</Text>
+              <Text style={note()}>{t("Downloads wait while live view is active.")}</Text>
               {frame()?.src ? <View style={{width:"100%",height:frameWidth()*frame()!.height/frame()!.width,backgroundColor:"#101817"}}
                 onLayout={({bounds}) => {if (bounds.size.width>0) frameWidth.set(bounds.size.width);}}
                 onTouchStart={e => {tap = [e.locationX,e.locationY];}}
@@ -450,8 +457,8 @@ function Companion() {
                   top:0,width:1,height:"100%",backgroundColor:"#ffffff",opacity:0.6}} />) : null}
                 {grid() ? [1,2].map(n => <View style={{pointerEvents:"none",position:"absolute",left:0,
                   top:n*frameWidth()*frame()!.height/frame()!.width/3,width:"100%",height:1,backgroundColor:"#ffffff",opacity:0.6}} />) : null}
-              </View> : <Text style={note}>{t("Waiting for preview")}</Text>}
-              {frame() ? <Text style={note}>{frame()!.width + " × " + frame()!.height +
+              </View> : <Text style={note()}>{t("Waiting for preview")}</Text>}
+              {frame() ? <Text style={note()}>{frame()!.width + " × " + frame()!.height +
                 (frame()!.position && !frozen() && state().liveControls.position ? " · " + t("Tap to focus") : "")+
                 " · "+t("Processing")+" "+frame()!.processingMs+" ms"}</Text> : null}
               {frame()?.histogram?<View style={{height:55,flexDirection:"row",alignItems:"flex-end",backgroundColor:"#17302d",gap:1}}>
@@ -472,42 +479,42 @@ function Companion() {
                 {frame()?.src?<Button text={frozen()?"Resume":"Freeze frame"} press={()=>frozen.set(!frozen())}/>:null}
                 {frozen()&&frame()?.src?<Button text="Save preview copy" press={()=>doCamera("saveView",{src:frame()!.src})}/>:null}
               </View>
-              {state().snapshot?<Text style={note}>{"Monitor/"+state().snapshot}</Text>:null}
+              {state().snapshot?<Text style={note()}>{"Monitor/"+state().snapshot}</Text>:null}
               <View style={row}>
                 {state().liveControls.autofocus ? <Button text="Autofocus" press={() => doCamera("focus")} /> : null}
                 {state().liveControls.record && !state().unknownRecording ?
                   <Button text={state().recording ? "Stop recording" : "Record on card"} active={!!state().recording}
                     press={() => doCamera("movie",{on:!state().recording})} /> : null}
               </View>
-              {state().recording ? <Text style={note}>{t("Time since camera acknowledgement") + " · " + elapsed() + " s"}</Text> : null}
+              {state().recording ? <Text style={note()}>{t("Time since camera acknowledgement") + " · " + elapsed() + " s"}</Text> : null}
             </View> : null}
           </View> : null}
-          {state().info.operations.includes(0x100e) ? <View style={card}>
-            <Text style={title}>{t("Shutter")}</Text>
+          {state().info.operations.includes(0x100e) ? <View style={card()}>
+            <Text style={title()}>{t("Shutter")}</Text>
             <View style={row}>{[0, 2, 5, 10].map(n => <Button text={n ? n + " s" : "Now"} active={delay() === n} press={() => delay.set(n)} />)}</View>
             {field("count", "Number of shots")}
             {field("interval", "Interval · seconds")}
             <View style={row}>
               <Button text="Take photo" active press={() => doCamera("capture", {count: Number(get("count")), delay: delay(), interval: Number(get("interval"))})} />
               <Button text="Stop" press={() => doCamera("stop")} />
-              {state().remaining ? <Text style={note}>{state().remaining + " remaining"}</Text> : null}
+              {state().remaining ? <Text style={note()}>{state().remaining + " remaining"}</Text> : null}
             </View>
           </View> : null}
-          <View style={card}>
-            <Text style={title}>{t("Camera settings")}</Text>
+          <View style={card()}>
+            <Text style={title()}>{t("Camera settings")}</Text>
             <Button text="Refresh controls" press={() => doCamera("controls")} />
             {state().info.properties.includes(0x5011) && state().info.operations.includes(0x1014) && state().info.operations.includes(0x1016)?<View style={{gap:7}}>
-              <Text style={note}>{t("Use the phone's local time. The UTC offset is sent only when the camera supports it.")}</Text>
+              <Text style={note()}>{t("Use the phone's local time. The UTC offset is sent only when the camera supports it.")}</Text>
               <Button text={confirm()==="clock"?"Confirm clock change":"Sync camera clock"} press={()=>{
                 if (confirm()==="clock"){doCamera("clock");confirm.set("");}else confirm.set("clock");
               }}/>
-              {state().clock?<Text style={note}>{state().clock}</Text>:null}
+              {state().clock?<Text style={note()}>{state().clock}</Text>:null}
             </View>:null}
             {[["Exposure",0x5007,0x500d,0x500e,0x500f,0x5010],["Color and focus",0x5005,0x500a],["Capture and power",0x5001,0x500c,0x5013,0x5018]].map(group=>
               state().controls.some((p:Data)=>group.includes(p.code))?<View style={{gap:8}}>
-              <Text style={title}>{t(String(group[0]))}</Text>
+              <Text style={title()}>{t(String(group[0]))}</Text>
               {state().controls.filter((p:Data)=>group.includes(p.code)).map((p: Data) => <View style={{gap: 7}}>
-              <Text style={title}>{p.name + "   " + setting(p.code, p.current)}</Text>
+              <Text style={title()}>{p.name + "   " + setting(p.code, p.current)}</Text>
               {p.writable && p.choices.length ? <View style={row}>
                 {p.choices.map((v: number) => <Button text={setting(p.code, v)} active={p.current === v} press={() => doCamera("set", {code: p.code, value: v})} />)}
               </View> : p.writable ? <View style={{gap: 6}}>
@@ -516,9 +523,9 @@ function Companion() {
               </View> : null}
             </View>)}
             </View>:null)}
-            <Text style={title}>{t("Presets for this model")}</Text>
-            <Text style={note}>{state().info.make+" · "+state().info.model}</Text>
-            {state().legacy?<Text style={note}>{t("Older presets have no model identity. Save the controls again to enable them.")}</Text>:null}
+            <Text style={title()}>{t("Presets for this model")}</Text>
+            <Text style={note()}>{state().info.make+" · "+state().info.model}</Text>
+            {state().legacy?<Text style={note()}>{t("Older presets have no model identity. Save the controls again to enable them.")}</Text>:null}
             {field("preset", "Preset name")}
             <Button text={confirm()==="preset:"+get("preset").trim()?"Confirm replacement":"Save current controls"} press={()=>{
               const name=get("preset").trim();
@@ -528,8 +535,8 @@ function Companion() {
             {state().presets.map((name: string) => <Button text={"Apply " + name} press={() => doCamera("loadPreset", {name})} />)}
           </View>
         </View> : null}
-        {tab() === "Card" && state().connected ? <View style={card}>
-          <Text style={title}>{t("Camera storage")}</Text>
+        {tab() === "Card" && state().connected ? <View style={card()}>
+          <Text style={title()}>{t("Camera storage")}</Text>
           <View style={row}>
             <Button text="Refresh card" press={() => browse(0)} />
             <Button text="Select page" press={() => handles.set(state().files.map((f: Data) => f.handle))} />
@@ -540,22 +547,22 @@ function Companion() {
           </View>
           <View style={row}>
             {cardFile()?<View style={{gap:7}}>
-              <Text style={note}>{cardFile().name}</Text>
+              <Text style={note()}>{cardFile().name}</Text>
               {state().info.operations.includes(0x1012)?<Button text={cardFile().protected?"Unprotect":"Protect"} press={()=>cardWrite(false)}/>:null}
               {!cardFile().protected&&state().info.operations.includes(0x100b)?
                 confirm()===fileReview()?<View style={{gap:7}}>
-                  <Text style={{color:"#932e12"}}>{t("Permanently delete this file from the camera card? This cannot be undone.")}</Text>
+                  <Text style={{color:palette().danger}}>{t("Permanently delete this file from the camera card? This cannot be undone.")}</Text>
                   <Button text="Delete permanently" press={()=>cardWrite(true)}/>
                   <Button text="Cancel" press={()=>confirm.set("")}/>
                 </View>:<Button text="Delete from camera" press={()=>confirm.set(fileReview())}/>:null}
             </View>:null}
           </View>
           <View style={row}>
-            {state().files.map((f: Data) => <View role="button" onPress={() => {confirm.set("");handles.set(toggle(handles(), f.handle));}} style={{
-              padding: 7, gap: 5, width: 146, borderRadius: 8, backgroundColor: handles().includes(f.handle) ? "#bde7d9" : "#eef3f0"}}>
+            {state().files.map((f: Data) => <View role="button" focusable focusVisibleStyle={focusRing()} accessibilityLabel={f.name} accessibilityState={{selected:handles().includes(f.handle)}} onPress={() => {confirm.set("");handles.set(toggle(handles(), f.handle));}} style={{
+              padding: 7, gap: 5, width: 146, borderRadius: 8, backgroundColor: handles().includes(f.handle) ? palette().selection : palette().inset}}>
               {remote()[f.handle] ? <Image src={remote()[f.handle]} style={{width: 132, height: 105, objectFit: "contain"}} /> : null}
-              <Text style={note}>{f.name}</Text>
-              <Text style={note}>{(f.bytes / 1048576).toFixed(1) + " MiB" + (f.protected ? " · Protected" : "")}</Text>
+              <Text style={note()}>{f.name}</Text>
+              <Text style={note()}>{byteSize(f.bytes) + (f.protected ? " · Protected" : "")}</Text>
             </View>)}
           </View>
           <View style={row}>
@@ -563,50 +570,50 @@ function Companion() {
             {state().offset + 24 < state().total ? <Button text="Next" press={() => browse(state().offset + 24)} /> : null}
           </View>
         </View> : null}
-        {tab() === "Tasks" ? <View style={card}>
+        {tab() === "Tasks" ? <View style={card()}>
           <UploadPanel bridge={cloud} root={currentRoot()} paths={paths()} />
             {batch().root===currentRoot() ? <View style={row}>
-              <Text style={note}>{batch().summary}</Text>
+              <Text style={note()}>{batch().summary}</Text>
               {batch().active?<Button text="Cancel exports" press={()=>local("cancelExports")}/>:null}
             </View>:null}
           {exports().length ? <View style={{gap:6}}>
-            <Text style={title}>{t("Export")}</Text>
+            <Text style={title()}>{t("Export")}</Text>
             {exports().map(job => <View style={{gap:5}}>
-              <Text style={note}>{job.source + " · " + job.state}</Text>
-              {job.destination?<Text style={note}>{job.destination}</Text>:null}
+              <Text style={note()}>{job.source + " · " + job.state}</Text>
+              {job.destination?<Text style={note()}>{job.destination}</Text>:null}
               {job.state==="queued"&&!batch().active?<Button text="Resume export" press={()=>local("resumeExport",{id:job.id})}/>:null}
-              {job.error ? <Text style={note}>{job.error}</Text> : null}
+              {job.error ? <Text style={note()}>{job.error}</Text> : null}
               {["failed","interrupted","cancelled"].includes(job.state) ?
                 <Button text="Retry" press={() => local("retry",{id:job.id})} /> : null}
             </View>)}
           </View> : null}
-          <Text style={title}>{t("Camera downloads")}</Text>
-          <Text style={note}>{(state().queue?.pending?.length || 0) + " pending  ·  " + (state().queue?.failed?.length || 0) + " failed"}</Text>
+          <Text style={title()}>{t("Camera downloads")}</Text>
+          <Text style={note()}>{(state().queue?.pending?.length || 0) + " pending  ·  " + (state().queue?.failed?.length || 0) + " failed"}</Text>
           <View style={row}>
             <Button text={state().queue?.paused ? "Resume" : "Pause"} press={() => doCamera(state().queue?.paused ? "resume" : "pause")} />
             <Button text="Retry failed" press={() => doCamera("retry")} />
           </View>
-          {state().downloaded ? <Text style={note}>{"Last verified   " + state().downloaded.name + "  ·  " + state().downloaded.bytes + " bytes"}</Text> : null}
-          {state().queue?.remaining ? <Text style={note}>{t("Checking camera files") + "  " + state().queue.remaining}</Text> : null}
+          {state().downloaded ? <Text style={note()}>{"Last verified   " + state().downloaded.name + "  ·  " + byteSize(state().downloaded.bytes)}</Text> : null}
+          {state().queue?.remaining ? <Text style={note()}>{t("Checking camera files") + "  " + state().queue.remaining}</Text> : null}
           {(state().queue?.pending || []).map((file: Data) => <View style={{gap:5}}>
-            <Text style={note}>{file.name}</Text>
+            <Text style={note()}>{file.name}</Text>
             <View style={row}>
               <Button text="Move up" press={() => doCamera("prioritize",{handle:file.handle})} />
               <Button text="Cancel" press={() => doCamera("cancelFile",{handle:file.handle})} />
             </View>
           </View>)}
-          {(state().queue?.failed || []).map((file: Data) => <Text style={{color: "#973319"}}>{file.name}</Text>)}
+          {(state().queue?.failed || []).map((file: Data) => <Text style={{color: palette().danger}}>{file.name}</Text>)}
         </View> : null}
         {tab() === "Library" ? <View style={{gap: 10}}>
-          <View style={card}>
-            <Text style={title}>{"Local library  ·  " + page().total}</Text>
+          <View style={card()}>
+            <Text style={title()}>{"Local library  ·  " + page().total}</Text>
             {platform.android&&currentRoot()?<View style={{gap:8}}>
-              {picked().busy||ingestId()?<Text style={note}>{t("Preparing selected files")}</Text>:
+              {picked().busy||ingestId()?<Text style={note()}>{t("Preparing selected files")}</Text>:
               picked().id?<View style={{gap:6}}>
-                {picked().failed?<Text style={{color:"#963c21"}}>{t("Check available space and select up to 250 supported files with distinct names.")}</Text>:<View style={{gap:5}}>
-                  <Text style={note}>{picked().count+" · "+(picked().bytes/1048576).toFixed(1)+" MiB"}</Text>
-                  <Text style={note}>{currentRoot()+"/Pictures/Imported"}</Text>
-                  <Text style={note}>{t("Copies in synced folders follow your original upload policy.")}</Text>
+                {picked().failed?<Text style={{color:palette().danger}}>{t("Check available space and select up to 250 supported files with distinct names.")}</Text>:<View style={{gap:5}}>
+                  <Text style={note()}>{picked().count+" · "+byteSize(picked().bytes)}</Text>
+                  <Text style={note()}>{currentRoot()+"/Pictures/Imported"}</Text>
+                  <Text style={note()}>{t("Copies in synced folders follow your original upload policy.")}</Text>
                   <Button active text="Import selected copies" press={importPicked}/>
                 </View>}
                 <Button text="Cancel" press={discardPicker}/>
@@ -632,17 +639,17 @@ function Companion() {
                 {paths().length<=2?<Button text="Side by side" active={pair()} press={()=>view(full(),!pair())}/>:null}
               </View>
               {viewer().map(item => <View style={{gap: 5}}>
-                <Text style={note}>{t(item.before?"Before":"After")+"  ·  "+item.name}</Text>
+                <Text style={note()}>{t(item.before?"Before":"After")+"  ·  "+item.name}</Text>
                 {full() ? <Scroll horizontal><Image src={item.frame.src} style={{width: item.frame.width, height: item.frame.height}} /></Scroll>
                   : <Image src={item.frame.src} style={{width: "100%", height: 300, objectFit: "contain"}} />}
               </View>)}
             </View> : <View style={row}>
-              {page().files.map((f: Data) => <View role="button" onPress={() => paths.set(toggle(paths(), f.path))}
-                style={{width: 145, padding: 6, borderRadius: 9, gap: 4, backgroundColor: paths().includes(f.path) ? "#bbe7da" : "#eef3f0"}}>
+              {page().files.map((f: Data) => <View role="button" focusable focusVisibleStyle={focusRing()} accessibilityLabel={f.name+" · "+f.format} accessibilityState={{selected:paths().includes(f.path)}} onPress={() => paths.set(toggle(paths(), f.path))}
+                style={{width: 145, padding: 6, borderRadius: 9, gap: 4, backgroundColor: paths().includes(f.path) ? palette().selection : palette().inset}}>
                 {thumbnails()[f.path] ? <Image src={thumbnails()[f.path]} style={{width: 133, height: 100, objectFit: "contain"}} /> : null}
-                <Text style={note}>{f.name}</Text>
-                {f.format==="HEIF"&&!thumbnails()[f.path]?<Text style={note}>{t("HEIF needs a compatible system decoder")}</Text>:null}
-                <Text style={note}>{(f.edits.rating || 0) + " ★   " + (f.linked ? "RAW + JPEG" : f.format)}</Text>
+                <Text style={note()}>{f.name}</Text>
+                {f.format==="HEIF"&&!thumbnails()[f.path]?<Text style={note()}>{t("HEIF needs a compatible system decoder")}</Text>:null}
+                <Text style={note()}>{(f.edits.rating || 0) + " ★   " + (f.linked ? "RAW + JPEG" : f.format)}</Text>
               </View>)}
             </View>}
             <View style={row}>
@@ -650,24 +657,24 @@ function Companion() {
               {page().offset + 48 < page().total ? <Button text="Next page" press={() => local("list", {filter: {children: true, offset: page().offset + 48, album: album(), query: get("query"), sort: "Modified", descending: true}})} /> : null}
             </View>
           </View>
-          {paths().length ? <View style={card}>
-            <Text style={title}>{paths().length + " selected"}</Text>
+          {paths().length ? <View style={card()}>
+            <Text style={title()}>{paths().length + " selected"}</Text>
             <View style={row}>
               <Button text="View / Compare" active press={() => view(false)} />
               <Button text="Deselect" press={() => {paths.set([]); dismissViewer();}} />
               <Button text="Undo" press={() => local("undo")} />
               <Button text="Redo" press={() => local("redo")} />
             </View>
-            <Text style={{color: "#80531d"}}>{t("Same-name RAW and JPEG share ratings, labels and adjustments.")}</Text>
-            <Text style={note}>{t("Rating")}</Text>
+            <Text style={{color: palette().warning}}>{t("Same-name RAW and JPEG share ratings, labels and adjustments.")}</Text>
+            <Text style={note()}>{t("Rating")}</Text>
             <View style={row}>{[0,1,2,3,4,5].map(n => <Button text={String(n)} active={original()?.edits.rating === n} press={() => local("edit", {patch: {rating: n}})} />)}</View>
-            <Text style={note}>{t("Color label")}</Text>
+            <Text style={note()}>{t("Color label")}</Text>
             <View style={row}>{[0,1,2,3,4,5,6,7,8,9].map(n => <Button text={String(n)} active={original()?.edits.label === n} press={() => local("edit", {patch: {label: n}})} />)}</View>
             <Button text={original()?.edits.protect ? "Unprotect" : "Protect"} press={() => local("edit", {patch: {protect: !original()?.edits.protect}})} />
-            <Text style={title}>{t("Location")}</Text>
-            <Text style={note}>{t("Read one phone location. Confirm to save it to the selected sidecars. Linked files share coordinates.")}</Text>
-            {original()?.location?.gps?<Text style={note}>{original().location.gps+" µ°"}</Text>:null}
-            <Text style={note}>{t("Original EXIF stays unchanged. Copies omit EXIF after location edits.")}</Text>
+            <Text style={title()}>{t("Location")}</Text>
+            <Text style={note()}>{t("Read one phone location. Confirm to save it to the selected sidecars. Linked files share coordinates.")}</Text>
+            {original()?.location?.gps?<Text style={note()}>{original().location.gps+" µ°"}</Text>:null}
+            <Text style={note()}>{t("Original EXIF stays unchanged. Copies omit EXIF after location edits.")}</Text>
             <View style={row}>
               <Button text="Allow location" press={()=>radio("permissions",{purpose:"location"})}/>
               <Button text="Read phone location" press={locate}/>
@@ -675,8 +682,8 @@ function Companion() {
               <Button text="Use original location" press={()=>changePhoto({gps:null,hideGps:null,hideHeading:null})}/>
             </View>
             {fix().id && fixSelection===locationSelection()?<View style={{gap:5}}>
-              {fix().message?<Text style={note}>{t(fix().message)}</Text>:<View style={{gap:6}}>
-                <Text style={note}>{(fix().lat/1000000).toFixed(6)+", "+(fix().lon/1000000).toFixed(6)+"  ±"+fix().meters+" m"}</Text>
+              {fix().message?<Text style={note()}>{t(fix().message)}</Text>:<View style={{gap:6}}>
+                <Text style={note()}>{(fix().lat/1000000).toFixed(6)+", "+(fix().lon/1000000).toFixed(6)+"  ±"+distance(fix().meters)}</Text>
                 <Button text="Save location to selection" press={()=>{
                   if(fixSelection===locationSelection()) changePhoto({gps:String(fix().lat)+","+fix().lon});
                   fix.set({});fixId=0;
@@ -685,7 +692,7 @@ function Companion() {
             </View>:null}
             {field("album", "Album name")}
             <Button text="Save selection as album" press={() => local("album", {name: get("album")})} />
-            <Text style={title}>{t("Geometry")}</Text>
+            <Text style={title()}>{t("Geometry")}</Text>
             <View style={row}>
               {["Rotate90","Rotate180","Rotate270","FlipHorizontal","FlipVertical"].map(v =>
                 <Button text={v} active={original()?.edits.orientation===v}
@@ -719,7 +726,7 @@ function Companion() {
                 if (s) local("edit", {patch: {[k]: k === "subject" ? s.split(",").map((v: string) => v.trim()) : s}});
               }} />
             </View>)}
-            <Text style={title}>{t("Metadata templates")}</Text>
+            <Text style={title()}>{t("Metadata templates")}</Text>
             {field("metadataName","Template name")}
             <View style={row}>
               <Button text="Save template" press={() => {
@@ -733,40 +740,41 @@ function Companion() {
               <Button text="Preview fields" press={() => local("previewMetadata",{name:get("metadataName")})} />
             </View>
             {Object.keys(template()).length ? <View style={{gap:7}}>
-              <Text style={note}>{JSON.stringify(template())}</Text>
+              <Text style={note()}>{JSON.stringify(template())}</Text>
               <Button text="Apply fields" press={() => local("edit",{patch:template()})} />
             </View> : null}
-            <Text style={title}>{t("Export")}</Text>
+            <Text style={title()}>{t("Export")}</Text>
             {field("destination","Output directory · absolute path")}
             {field("filename","Template · {stem}, {date}, {seq}")}
             <Watermark value={credit()} set={credit.set} request={requestStamp} preview={sample().token===stampToken()?sample().src:""}/>
-            <Text style={note}>{t("JPEG quality")}</Text>
+            <Text style={note()}>{t("JPEG quality")}</Text>
             <View style={row}>{[1,2,3,4,5].map(n => <Button text={String(n)} active={quality()===n} press={() => quality.set(n)} />)}</View>
             <Button text="Export selection" active press={() => {
               local("export",{target:get("destination"), name:get("filename"), output:{format:"jpeg",credit:credit(),quality:quality(),space:"sRGB",keep_icc:true}});
               switchTab("Tasks");
             }} />
-            <Text style={note}>{localMessage()}</Text>
-            <Text style={title}>{t("EXIF")}</Text>
-            {Object.entries(original()?.exif || {}).map(([k,v]) => <Text style={note}>{k + "    " + String(v)}</Text>)}
+            <Text style={note()}>{localMessage()}</Text>
+            <Text style={title()}>{t("EXIF")}</Text>
+            {Object.entries(original()?.exif || {}).map(([k,v]) => <Text style={note()}>{k + "    " + String(v)}</Text>)}
           </View> : null}
         </View> : null}
-        {tab() === "Settings" ? <View style={card}>
-          <Text style={title}>{t("Language")}</Text>
+        {tab() === "Settings" ? <View style={card()}>
+          <Text style={title()}>{t("Language")}</Text>
           <View style={row}>{["English","中文","日本語"].map(name =>
             <Button text={name} active={language() === name} press={() => language.set(name)} />)}</View>
+          <Button text="High contrast" active={highContrast()} press={toggleContrast}/>
           <Button text="Save settings" press={() => local("language", {name: language()})} />
-          <Text style={title}>{t("Storage and transfers")}</Text>
+          <Text style={title()}>{t("Storage and transfers")}</Text>
           <Field name="Library directory" value={root()} change={v => root.set(v)} />
-          <Text style={note}>{t("Changing the folder disconnects the camera. Use the same folder in Cloud sync to share edits.")}</Text>
+          <Text style={note()}>{t("Changing the folder disconnects the camera. Use the same folder in Cloud sync to share edits.")}</Text>
           <Button text="Open library" active press={openLibrary} />
           {field("reserve", "Minimum free space after download · MiB")}
-          <Text style={note}>{(Number(page().cache || 0) / 1048576).toFixed(1) + " MiB of previews"}</Text>
-          <Text style={title}>{t("Automatic downloads")}</Text>
-          {!state().connected ? <Text style={note}>{t("Connect a camera first")}</Text> : <View style={{gap:9}}>
-            <Text style={note}>{state().info.model}</Text>
-            {state().usb && rule().wifi_only ? <Text style={note}>{t("To import automatically over USB, turn off Wi-Fi only for this camera.")}</Text> : null}
-            <Text style={note}>{t("When enabled, check the entire card and new photos. Files with unavailable ratings cannot pass a minimum rating.")}</Text>
+          <Text style={note()}>{t("Preview cache")+" · "+byteSize(Number(page().cache||0))}</Text>
+          <Text style={title()}>{t("Automatic downloads")}</Text>
+          {!state().connected ? <Text style={note()}>{t("Connect a camera first")}</Text> : <View style={{gap:9}}>
+            <Text style={note()}>{state().info.model}</Text>
+            {state().usb && rule().wifi_only ? <Text style={note()}>{t("To import automatically over USB, turn off Wi-Fi only for this camera.")}</Text> : null}
+            <Text style={note()}>{t("When enabled, check the entire card and new photos. Files with unavailable ratings cannot pass a minimum rating.")}</Text>
             <View style={row}>
               <Button text="Enabled" active={rule().enabled} press={() => revise({enabled:!rule().enabled})} />
               <Button text="Protected only" active={rule().protected} press={() => revise({protected:!rule().protected})} />
@@ -774,7 +782,7 @@ function Companion() {
             </View>
             <View style={row}>{["JPEG","RAW","Photo","Video","All"].map(kind =>
               <Button text={kind} active={kind===rule().kind} press={() => revise({kind})} />)}</View>
-            <Text style={note}>{t("Minimum rating")}</Text>
+            <Text style={note()}>{t("Minimum rating")}</Text>
             <View style={row}>{[0,1,2,3,4,5].map(rating => <Button text={String(rating)} active={rule().rating===rating}
               press={() => revise({rating})} />)}</View>
             <Field name="From · YYYY-MM-DD" value={rule().from} change={from => revise({from})} />
@@ -792,7 +800,7 @@ function Companion() {
 
 function App() {
   const insets = safeAreaInsets();
-  return <View style={{flex: 1, backgroundColor: "#edf4f0", paddingTop: insets().top,
+  return <View style={{flex: 1, backgroundColor: palette().background, paddingTop: insets().top,
       paddingBottom: keyboardFrame().height > 0 ? 0 : insets().bottom,
       paddingLeft: insets().left, paddingRight: insets().right}}>
     <SyncPanel bridge={cloud} saveReport={report => camera.command(JSON.stringify({action:"radio", operation:"report",report}))}><Companion /></SyncPanel>

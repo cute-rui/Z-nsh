@@ -1,3 +1,5 @@
+import { palette, focusRing, byteSize, dateTime, restoreContrast } from "./Appearance";
+export { palette, focusRing, highContrast, toggleContrast, byteSize, distance } from "./Appearance";
 export { Comparison, cellLayout, limitShift } from "./Compare";
 import { language, t } from "./Messages";
 export { language, t };
@@ -38,20 +40,19 @@ const messages: Record<string, string> = {
   LocalIo: "Check folder permissions and free space.", TooLarge: "File exceeds the size limit.",
 };
 
-const ink = "#192f30";
-const accent = "#086a61";
 const row = { flexDirection: "row" as const, flexWrap: "wrap" as const, gap: 8, alignItems: "center" as const };
-const card = { backgroundColor: "#ffffff", borderRadius: 14, padding: 16, gap: 10 };
-const note = { color: "#486461", fontSize: 13 };
-const heading = { color: ink, fontSize: 17, fontWeight: "600" as const };
+const card = () => ({ backgroundColor: palette().surface, borderRadius: 14, padding: 16, gap: 10 });
+const note = () => ({ color: palette().muted, fontSize: 13 });
+const heading = () => ({ color: palette().text, fontSize: 17, fontWeight: "600" as const });
 
 function Action(props: { text: string, press: () => void, active?: boolean, danger?: boolean }) {
   return (
-    <View role="button" onPress={props.press} style={{
-      minHeight: 48, justifyContent: "center", paddingHorizontal: 13, paddingVertical: 10, borderRadius: 9,
-      backgroundColor: props.danger ? "#ffe5dc" : props.active ? accent : "#e3efeb",
+    <View role="button" focusable focusVisibleStyle={focusRing()} accessibilityLabel={t(props.text)}
+      accessibilityState={props.active===undefined?{}:{pressed:props.active}} onPress={props.press} style={{
+      minHeight: 48, minWidth:48, maxWidth:"100%", justifyContent: "center", paddingHorizontal: 13, paddingVertical: 10, borderRadius: 9,
+      backgroundColor: props.danger ? palette().alert : props.active ? palette().active : palette().control,
     }}>
-      <Text style={{ fontSize: 14, color: props.danger ? "#932e12" : props.active ? "white" : accent }}>{t(props.text)}</Text>
+      <Text style={{ fontSize: 14, color: props.danger ? palette().danger : props.active ? palette().onActive : palette().accent }}>{t(props.text)}</Text>
     </View>
   );
 }
@@ -59,10 +60,10 @@ function Action(props: { text: string, press: () => void, active?: boolean, dang
 function Field(props: { label: string, value: string, set: (value: string) => void, secret?: boolean }) {
   return (
     <View style={{ gap: 4 }}>
-      <Text style={note}>{t(props.label)}</Text>
-      <Input value={props.value} masked={!!props.secret} autoCorrect={false} autoCapitalize="none"
+      <Text style={note()}>{t(props.label)}</Text>
+      <Input accessibilityLabel={t(props.label)} value={props.value} masked={!!props.secret} autoCorrect={false} autoCapitalize="none"
         onChange={({ value }) => props.set(value)}
-        style={{ color: ink, backgroundColor: "#f4f8f6", borderRadius: 7, padding: 10, fontSize: 15 }} />
+        style={{ color: palette().text, backgroundColor: palette().inset, borderRadius: 7, padding: 10, fontSize: 15 }} />
     </View>
   );
 }
@@ -70,6 +71,7 @@ function Field(props: { label: string, value: string, set: (value: string) => vo
 type Diagnostics = {schema:number, level:string, architecture:string, platform:string, lastWorkerPanic:number|null,
   events:{at:number, area:string, operation:string, outcome:string, ms:number}[]};
 export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveReport?:(report:string) => string }) {
+  restoreContrast();
   const privacy = signal(false);
   const snapshot = signal<Diagnostics | null>(null);
   const saved = signal("");
@@ -213,7 +215,7 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
     confirm.set("");
   }
   return (
-    <View style={{ flex: 1, backgroundColor: "#edf4f0" }}>
+    <View style={{ flex: 1, backgroundColor: palette().background }}>
       <View style={{ ...row, paddingHorizontal: 14, paddingVertical: 9, justifyContent: "space-between" }}>
         <Action text={opened() ? "Back to library" : "Cloud sync"} active press={() => {
           privacy.set(false);
@@ -225,26 +227,26 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
           if (privacy()) { inspect(); readNotice.set(true); }
         }} />
         {opened() || previous().root || !["Idle", "Keyring"].includes(current().state) ?
-          <Text style={{ ...note, flexShrink: 1 }}>{t(messages[current().state] || current().state)}</Text> : null}
+          <Text style={{ ...note(), flexShrink: 1 }}>{t(messages[current().state] || current().state)}</Text> : null}
       </View>
       {!props.saveReport && loaded() && !readNotice() && !accepted() ?
         <View style={{...row,paddingHorizontal:14,paddingBottom:8}}>
-          <Text style={{...note, flex:1}}>{t("Your photos and edits stay on this device until you choose to sync. Review storage and privacy before connecting.")}</Text>
+          <Text style={{...note(), flex:1}}>{t("Your photos and edits stay on this device until you choose to sync. Review storage and privacy before connecting.")}</Text>
           <Action text="Review" press={() => {inspect(); privacy.set(true); readNotice.set(true);}} />
         </View> : null}
       <View style={{flex:1, display: opened() || privacy() ? "none" : "flex"}}>{props.children}</View>
       {privacy() ? <Scroll style={{flex:1}}>
         <View style={{padding:14,gap:14,maxWidth:760,width:"100%",alignSelf:"center"}}>
-          <View style={card}>
-            <Text style={heading}>{t("Data and privacy · v1")}</Text>
-            <Text style={note}>{t("Only work with files and storage accounts you have permission to use. Keep an independent backup of originals and recovery keys.")}</Text>
-            <Text style={note}>{t("Edits and albums stay beside your library until you delete them. Clear previews in the app. Forget a camera to remove its saved connection and queue.")}</Text>
-            <Text style={note}>{t("Cloud storage is optional. Git receives encrypted settings and edits. Enabled folders send unencrypted media, including GPS, to your selected endpoint. Disconnect storage to remove local credentials.")}</Text>
+          <View style={card()}>
+            <Text style={heading()}>{t("Data and privacy · v1")}</Text>
+            <Text style={note()}>{t("Only work with files and storage accounts you have permission to use. Keep an independent backup of originals and recovery keys.")}</Text>
+            <Text style={note()}>{t("Edits and albums stay beside your library until you delete them. Clear previews in the app. Forget a camera to remove its saved connection and queue.")}</Text>
+            <Text style={note()}>{t("Cloud storage is optional. Git receives encrypted settings and edits. Enabled folders send unencrypted media, including GPS, to your selected endpoint. Disconnect storage to remove local credentials.")}</Text>
             <Action text={accepted() ? "Withdraw acknowledgement" : "Acknowledge notice"} press={acknowledge} />
           </View>
-          <View style={card}>
-            <Text style={heading}>{t("Local diagnostics")}</Text>
-            <Text style={note}>{t("Up to 256 events stay in memory. A worker interruption time can persist until cleared. Reports exclude filenames and credentials. Nothing is sent automatically.")}</Text>
+          <View style={card()}>
+            <Text style={heading()}>{t("Local diagnostics")}</Text>
+            <Text style={note()}>{t("Up to 256 events stay in memory. A worker interruption time can persist until cleared. Reports exclude filenames and credentials. Nothing is sent automatically.")}</Text>
             <View style={row}>
               {(accepted() ? ["Off","Errors","Activity"] : ["Off"]).map(mode =>
                 <Action text={mode} active={(snapshot()?.level || "Off")===mode} press={() => preference(mode)} />)}
@@ -252,26 +254,26 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
               <Action text="Clear report" press={() => inspect("clearReport")} />
             </View>
             {snapshot() ? <View style={{gap:8}}>
-              <Text style={note}>{snapshot()!.platform + " · " + snapshot()!.architecture + " · " + snapshot()!.events.length}</Text>
-              {snapshot()!.lastWorkerPanic ? <Text style={note}>{t("Worker interruption") + " · " + new Date(snapshot()!.lastWorkerPanic!*1000).toISOString()}</Text> : null}
-              {snapshot()!.events.map(event => <Text style={note}>{new Date(event.at*1000).toISOString() + " · " +
+              <Text style={note()}>{snapshot()!.platform + " · " + snapshot()!.architecture + " · " + snapshot()!.events.length}</Text>
+              {snapshot()!.lastWorkerPanic ? <Text style={note()}>{t("Worker interruption") + " · " + dateTime(snapshot()!.lastWorkerPanic!)}</Text> : null}
+              {snapshot()!.events.map(event => <Text style={note()}>{dateTime(event.at) + " · " +
                 event.area + " · " + event.operation + " · " + event.outcome + " · " + event.ms + " ms"}</Text>)}
               {!props.saveReport ? <Field label="New JSON report · absolute path" value={output()} set={output.set} /> : null}
               <Action text="Save report" press={exportReport} />
             </View> : null}
-            {saved() ? <Text style={note}>{t(saved())}</Text> : null}
+            {saved() ? <Text style={note()}>{t(saved())}</Text> : null}
           </View>
         </View>
       </Scroll> : null}
       {opened() && !privacy() ? (
         <Scroll style={{ flex: 1 }}>
           <View style={{ padding: 14, gap: 14, maxWidth: 760, width: "100%", alignSelf: "center" }}>
-            <View style={card}>
-              <Text style={{ color: ink, fontSize: 23, fontWeight: "600" }}>{t("Private library")}</Text>
-              <Text style={note}>{t("Encrypted edits, ratings, albums, presets and settings · original files are off by default.")}</Text>
-              {previous().root ? <Text style={note}>{previous().root} · {previous().media}</Text> : null}
+            <View style={card()}>
+              <Text style={{ color: palette().text, fontSize: 23, fontWeight: "600" }}>{t("Private library")}</Text>
+              <Text style={note()}>{t("Encrypted edits, ratings, albums, presets and settings · original files are off by default.")}</Text>
+              {previous().root ? <Text style={note()}>{previous().root} · {previous().media}</Text> : null}
               {previous().report ? (
-                <Text style={note}>{String(previous().report?.items.length)} items · {String(previous().report?.uploaded)} uploaded · {String(previous().report?.downloaded)} downloaded</Text>
+                <Text style={note()}>{String(previous().report?.items.length)} items · {String(previous().report?.uploaded)} uploaded · {String(previous().report?.downloaded)} downloaded</Text>
               ) : null}
               <View style={row}>
                 <Action text="Sync now" active press={() => send("sync")} />
@@ -282,25 +284,25 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
                 }} /> : null}
               </View>
               {removing() ? <View style={{gap:9}}>
-                <Text style={note}>{t("Keep your recovery key before disconnecting. This removes credentials from this device. Local files, remote files and Git history stay in place.")}</Text>
+                <Text style={note()}>{t("Keep your recovery key before disconnecting. This removes credentials from this device. Local files, remote files and Git history stay in place.")}</Text>
                 <View style={row}>
                   <Action text="Remove saved credentials" danger press={() => {removing.set(false); send("disconnect");}} />
                   <Action text="Cancel" press={() => removing.set(false)} />
                 </View>
               </View> : null}
               <View style={{gap:4}}>
-                <Text style={note}>{t("The app contacts your chosen providers while open. Pause to stop automatic sync. Device paths, cache and download tasks stay local.")}</Text>
+                <Text style={note()}>{t("The app contacts your chosen providers while open. Pause to stop automatic sync. Device paths, cache and download tasks stay local.")}</Text>
               </View>
             </View>
             {setup() ? (
-              <View style={card}>
-                <Text style={heading}>{t("Private Git · HTTPS")}</Text>
+              <View style={card()}>
+                <Text style={heading()}>{t("Private Git · HTTPS")}</Text>
                 <Field label="Local library · absolute path" value={root()} set={root.set} />
                 <Field label="Private repository URL" value={git()} set={git.set} />
                 <Field label="Dedicated branch" value={branch()} set={branch.set} />
                 <Field label="Git username" value={user()} set={user.set} />
                 <Field label="Access token" secret value={token()} set={token.set} />
-                <Text style={heading}>{t("Originals")}</Text>
+                <Text style={heading()}>{t("Originals")}</Text>
                 <View style={row}>
                   {["Git", "S3", "WebDAV"].map((kind) =>
                     <Action text={kind === "Git" ? "Off" : kind} active={media() === kind} press={() => media.set(kind)} />
@@ -308,7 +310,7 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
                 </View>
                 {media() === "Git" ? null : (
                   <View style={{ gap: 9 }}>
-                    <Text style={{ color: "#983717" }}>{t("Originals are stored unencrypted, including EXIF and GPS. Use private storage. Android transfers originals on Wi-Fi.")}</Text>
+                    <Text style={{ color: palette().danger }}>{t("Originals are stored unencrypted, including EXIF and GPS. Use private storage. Android transfers originals on Wi-Fi.")}</Text>
                     <Field label="HTTPS endpoint" value={endpoint()} set={endpoint.set} />
                     <Field label="Folder prefix · optional" value={prefix()} set={prefix.set} />
                     {media() === "S3" ? (
@@ -322,8 +324,8 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
                     <Field label={media() === "S3" ? "Secret access key" : "App password"} secret value={password()} set={password.set} />
                   </View>
                 )}
-                <Text style={heading}>{t("Recovery key")}</Text>
-                <Text style={note}>{t("Keep an offline copy. Anyone with this key and repository access can read your library.")}</Text>
+                <Text style={heading()}>{t("Recovery key")}</Text>
+                <Text style={note()}>{t("Keep an offline copy. Anyone with this key and repository access can read your library.")}</Text>
                 <View style={row}>
                   <Action text="Generate new key" press={() => {
                     const generated = command("generate");
@@ -334,15 +336,15 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
                 {qr() ? (
                   <View style={{ gap: 8 }}>
                     <Image src={qr()} style={{ height: 240, width: 240, alignSelf: "center" }} />
-                    <Text style={{ color: ink, fontSize: 14 }} selectable>{recovery()}</Text>
+                    <Text style={{ color: palette().text, fontSize: 14 }} selectable>{recovery()}</Text>
                   </View>
                 ) : <Field label="Enter recovery key" secret value={recovery()} set={recovery.set} />}
                 <Action text={qr() ? "Key backed up · create library" : "Connect existing library"} active press={connect} />
               </View>
             ) : null}
-            <View style={card}>
-              <Text style={heading}>{t("Folder availability")}</Text>
-              <Text style={note}>{t("Choose a relative folder. A blank field selects the entire library. Enabling originals uploads existing files in this folder in plaintext.")}</Text>
+            <View style={card()}>
+              <Text style={heading()}>{t("Folder availability")}</Text>
+              <Text style={note()}>{t("Choose a relative folder. A blank field selects the entire library. Enabling originals uploads existing files in this folder in plaintext.")}</Text>
               <Field label="Folder" value={folder()} set={folder.set} />
               <View style={row}>
                 {["Off", "OnDemand", "Offline"].map((policy) =>
@@ -355,9 +357,9 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
                 <Action text={(path || "All folders") + " · " + policy} press={() => folder.set(path)} />
               )}
             </View>
-            <View style={card}>
-              <Text style={heading}>{t("Library and trash")}</Text>
-              <Text style={note}>{t("Same-name RAW and JPEG in one folder share ratings, labels and adjustments. Editing either changes both.")}</Text>
+            <View style={card()}>
+              <Text style={heading()}>{t("Library and trash")}</Text>
+              <Text style={note()}>{t("Same-name RAW and JPEG in one folder share ratings, labels and adjustments. Editing either changes both.")}</Text>
               <Field label="Relative file path" value={item()} set={select} />
               <View style={row}>
                 <Action text="Download" press={() => onItem("download")} />
@@ -369,18 +371,18 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
               </View>
               {confirm() ? (
                 <View style={{ gap: 8 }}>
-                  <Text style={note}>{t(confirm() === "purge" ? "Permanently remove the managed object. Encrypted history remains in Git." : confirm() === "evict" ? "Remove only the verified local copy." : "Move to recoverable trash on all connected devices.")}</Text>
+                  <Text style={note()}>{t(confirm() === "purge" ? "Permanently remove the managed object. Encrypted history remains in Git." : confirm() === "evict" ? "Remove only the verified local copy." : "Move to recoverable trash on all connected devices.")}</Text>
                   <Action danger text={"Confirm " + confirm() + " · " + item()} press={() => onItem(confirm())} />
                   <Action text="Cancel" press={() => confirm.set("")} />
                 </View>
               ) : null}
-              <Text style={note}>{t("Rating")}</Text>
+              <Text style={note()}>{t("Rating")}</Text>
               <View style={row}>{[0,1,2,3,4,5].map(n => <Action text={String(n) + " ★"} press={() => onItem("rating", n)} />)}</View>
-              <Text style={note}>{t("Color label")}</Text>
+              <Text style={note()}>{t("Color label")}</Text>
               <View style={row}>{[0,1,2,3,4,5,6,7,8,9].map(n => <Action text={String(n)} press={() => onItem("label", n)} />)}</View>
               <Field label="Adjustment set · JSON" value={adjust()} set={adjust.set} />
               <Action text="Apply adjustments" press={() => onItem("adjust")} />
-              <Text style={note}>{t("Albums, presets and settings use relative paths such as albums/trip.json, presets/film.nxa and settings/editor.json. Leave passwords and device paths out.")}</Text>
+              <Text style={note()}>{t("Albums, presets and settings use relative paths such as albums/trip.json, presets/film.nxa and settings/editor.json. Leave passwords and device paths out.")}</Text>
               <Field label="Library document · JSON" value={document()} set={document.set} />
               <Action text="Save document at selected path" press={() => send("save", {path: item(), text: document()})} />
               <View style={row}>
@@ -389,13 +391,13 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
               </View>
               <Field label="Search synced paths" value={search()} set={v=>{search.set(v);refreshList();}} />
               <View style={row}>
-                <Text style={note}>{matches().length?(offset()+1)+"–"+Math.min(offset()+40,matches().length)+" / "+matches().length:"0"}</Text>
+                <Text style={note()}>{matches().length?(offset()+1)+"–"+Math.min(offset()+40,matches().length)+" / "+matches().length:"0"}</Text>
                 {offset()>0?<Action text="Previous page" press={()=>offset.set(offset()-40)}/>:null}
                 {offset()+40<matches().length?<Action text="Next page" press={()=>offset.set(offset()+40)}/>:null}
               </View>
               {matches().slice(offset(),offset()+40).map(path=><View style={{gap:4}}>
                 <Action text={(remoteOnly.has(path)?t("Cloud only")+" · ":"")+path} active={item()===path} press={()=>select(path)} />
-                {previous().report?.deferred[path]?<Text style={note}>{t(messages[previous().report!.deferred[path]]||previous().report!.deferred[path])}</Text>:null}
+                {previous().report?.deferred[path]?<Text style={note()}>{t(messages[previous().report!.deferred[path]]||previous().report!.deferred[path])}</Text>:null}
               </View>)}
             </View>
           </View>
@@ -466,19 +468,19 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
     if (!review && data.accepted) {clear();expanded.set(false);}
   }
   const problem=()=>message()||status().error||"";
-  return <View style={{gap:9,padding:10,backgroundColor:"#f3f7f6",borderRadius:10}}>
-    <Text style={heading}>{t("Uploads")}</Text>
+  return <View style={{gap:9,padding:10,backgroundColor:palette().inset,borderRadius:10}}>
+    <Text style={heading()}>{t("Uploads")}</Text>
     <View style={row}>
       <Action text={expanded()?"Close upload setup":"Upload originals"} active={!expanded()} press={()=>{clear();expanded.set(!expanded());message.set("");}}/>
       {props.root ? <Action text="Reload queue" press={()=>send("open")}/> : null}
     </View>
     {expanded() ? <View style={{gap:8}}>
-      <Text style={note}>{t("Original files may contain GPS and camera details. Uploads use the current network.")}</Text>
+      <Text style={note()}>{t("Original files may contain GPS and camera details. Uploads use the current network.")}</Text>
       {host() ? <View style={{gap:7}}>
-        <Text style={heading}>{host()}</Text>
-        {files()?<Text style={note}>{folder()+"  ·  "+t(replace()?"Replace matching names":"Use unique names")}</Text>:null}
-        {mode()==="Sftp"?<Text style={note}>{pin()}</Text>:null}
-        {reviewed().map(path=><Text style={note}>{path}</Text>)}
+        <Text style={heading()}>{host()}</Text>
+        {files()?<Text style={note()}>{folder()+"  ·  "+t(replace()?"Replace matching names":"Use unique names")}</Text>:null}
+        {mode()==="Sftp"?<Text style={note()}>{pin()}</Text>:null}
+        {reviewed().map(path=><Text style={note()}>{path}</Text>)}
         <View style={row}>
           <Action text="Start upload" active press={()=>submit(false)}/>
           <Action text="Back" press={()=>host.set("")}/>
@@ -490,10 +492,10 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
           <Field label={mode()==="Sftp"?"sftp://host:22":"ftps://host:21"} value={url()} set={v=>{url.set(v);pin.set("");}}/>
           {mode()==="Sftp"?<View style={{gap:6}}>
             <Action text={status().probe?.busy?"Checking server…":"Read host fingerprint"} press={()=>{pin.set("");send("probe",{endpoint:url()});}}/>
-            {status().probe?.error?<Text style={{fontSize:14,color:"#9d331c"}}>{t(messages[status().probe?.error||""]||status().probe?.error||"")}</Text>:null}
+            {status().probe?.error?<Text style={{fontSize:14,color:palette().danger}}>{t(messages[status().probe?.error||""]||status().probe?.error||"")}</Text>:null}
             {observed()?<View style={{gap:7}}>
-              <Text style={note}>{t(status().probe?.trusted?"Matches saved fingerprint":"Verify this SHA-256 fingerprint with the server owner before trusting it.")}</Text>
-              <Text style={note}>{observed()}</Text>
+              <Text style={note()}>{t(status().probe?.trusted?"Matches saved fingerprint":"Verify this SHA-256 fingerprint with the server owner before trusting it.")}</Text>
+              <Text style={note()}>{observed()}</Text>
               <Action text="Trust this fingerprint" active={!verify()} press={()=>pin.set(observed())}/>
             </View>:null}
           </View>:null}
@@ -515,7 +517,7 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
         <Field label="Header value" value={value()} set={value.set} secret/>
         {mode()!=="Tus"?<Field label="Content-Type · optional" value={mime()} set={mime.set}/>:null}
         </View>}
-        <Text style={note}>{t("Choose one original for PUT or up to 32 for other targets.")}</Text>
+        <Text style={note()}>{t("Choose one original for PUT or up to 32 for other targets.")}</Text>
         <Field label="Simultaneous uploads · 1–4" value={workers()} set={workers.set}/>
         <Field label="KiB/s per transfer · 0 for unlimited" value={rate()} set={rate.set}/>
         <View style={row}>
@@ -524,13 +526,13 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
         </View>
       </View>}
     </View> : null}
-    {problem()?<Text style={{color:"#9d331c",fontSize:14}}>{t(messages[problem()]||problem())}</Text>:null}
-    {status().workers?<Text style={note}>{t("Simultaneous uploads · 1–4")+"   "+status().workers+"   ·   "+(status().limit?status().limit+" KiB/s":"∞")}</Text>:null}
-    {(status().jobs||[]).map(job=><View style={{gap:6,padding:8,backgroundColor:"white",borderRadius:6}}>
-      <Text style={heading}>{job.path}</Text>
-      <Text style={note}>{job.host}</Text>
-      <Text style={note}>{t(job.state)+"   "+Math.floor(job.sent*100/job.bytes)+"%   ·   "+t("Retry")+" "+job.retries}</Text>
-      {job.error?<Text style={note}>{t(messages[job.error]||job.error)}</Text>:null}
+    {problem()?<Text style={{color:palette().danger,fontSize:14}}>{t(messages[problem()]||problem())}</Text>:null}
+    {status().workers?<Text style={note()}>{t("Simultaneous uploads · 1–4")+"   "+status().workers+"   ·   "+(status().limit?status().limit+" KiB/s":"∞")}</Text>:null}
+    {(status().jobs||[]).map(job=><View style={{gap:6,padding:8,backgroundColor:palette().surface,borderRadius:6}}>
+      <Text style={heading()}>{job.path}</Text>
+      <Text style={note()}>{job.host}</Text>
+      <Text style={note()}>{t(job.state)+"   "+Math.floor(job.sent*100/job.bytes)+"%   ·   "+t("Retry")+" "+job.retries}</Text>
+      {job.error?<Text style={note()}>{t(messages[job.error]||job.error)}</Text>:null}
       <View style={row}>
         {["Queued","Running","Waiting"].includes(job.state)?<Action text="Pause" press={()=>send("pause",{id:job.id})}/>:null}
         {["Queued","Waiting"].includes(job.state)?<Action text="Move up" press={()=>send("up",{id:job.id})}/>:null}
@@ -560,29 +562,29 @@ export function Updates(props:{bridge:Bridge,model?:string,firmware?:string}) {
   const working=()=>["Checking","Downloading"].includes(result().state);
   const issue=()=>result().error||"";
   return <View style={{gap:8}}>
-    <Text style={heading}>{t("Signed updates")}</Text>
-    {result().state==="Unconfigured"?<Text style={note}>{t("No publisher feed is configured for this build.")}</Text>:
+    <Text style={heading()}>{t("Signed updates")}</Text>
+    {result().state==="Unconfigured"?<Text style={note()}>{t("No publisher feed is configured for this build.")}</Text>:
     <View style={{gap:8}}>
       {!working()?<View style={row}>
         <Action text="Check for updates" press={()=>request("check")}/>
         {props.model && props.firmware?<Action text="Check camera firmware" press={()=>request("check",true)}/>:null}
       </View>:null}
-      {working()?<Text style={note}>{t("Checking release…")+(result().size?" "+Math.floor((result().received||0)*100/(result().size||1))+"%":"")}</Text>:null}
+      {working()?<Text style={note()}>{t("Checking release…")+(result().size?" "+Math.floor((result().received||0)*100/(result().size||1))+"%":"")}</Text>:null}
       {result().state==="Downloading"?<Action text="Pause" press={()=>request("pause")}/>:null}
-      {result().state==="Current"?<Text style={note}>{t("No newer release in this catalog.")}</Text>:null}
+      {result().state==="Current"?<Text style={note()}>{t("No newer release in this catalog.")}</Text>:null}
       {result().product?<View style={{gap:6}}>
-        <Text style={heading}>{result().product+"  ·  "+result().version}</Text>
-        <Text style={note}>{result().notes||""}</Text>
-        <Text style={note}>{((result().size||0)/1048576).toFixed(1)+" MiB"}</Text>
-        {result().model?<Text style={note}>{t("Download only. Follow the manufacturer's upgrade instructions.")}</Text>:null}
+        <Text style={heading()}>{result().product+"  ·  "+result().version}</Text>
+        <Text style={note()}>{result().notes||""}</Text>
+        <Text style={note()}>{byteSize(result().size||0)}</Text>
+        {result().model?<Text style={note()}>{t("Download only. Follow the manufacturer's upgrade instructions.")}</Text>:null}
         {result().state==="Available"?<Action text="Download and verify" active press={()=>request("download")}/>:null}
         {result().state==="Verified"?<View style={{gap:7}}>
-          <Text style={note}>{t("Verified file")+"  "+result().path}</Text>
+          <Text style={note()}>{t("Verified file")+"  "+result().path}</Text>
           {result().install?<Action text="Install" active press={()=>request("install")}/>:null}
-          {result().message?<Text style={note}>{t(result().message||"")}</Text>:null}
+          {result().message?<Text style={note()}>{t(result().message||"")}</Text>:null}
         </View>:null}
       </View>:null}
-      {issue()?<Text style={{color:"#943114",fontSize:14}}>{issue()==="Paused"?t("Paused"):t("Update check failed")+" · "+issue()}</Text>:null}
+      {issue()?<Text style={{color:palette().danger,fontSize:14}}>{issue()==="Paused"?t("Paused"):t("Update check failed")+" · "+issue()}</Text>:null}
     </View>}
   </View>;
 }
@@ -607,8 +609,8 @@ export function LocalTrash(props:{
         <Action danger text="Move to local trash" press={()=>review.set(token())}/>:null}
     </View>
     {review()===token()&&props.paths.length===1&&!props.protected?<View style={{gap:7}}>
-      <Text style={note}>{props.paths[0]}</Text>
-      <Text style={note}>{t("Move this original on this device only. Shared edits and cloud files stay in place. Offline folders may download it again.")}</Text>
+      <Text style={note()}>{props.paths[0]}</Text>
+      <Text style={note()}>{t("Move this original on this device only. Shared edits and cloud files stay in place. Offline folders may download it again.")}</Text>
       <View style={row}>
         <Action danger text="Confirm move" press={()=>{
           if(review()!==token())return;
@@ -619,10 +621,10 @@ export function LocalTrash(props:{
       </View>
     </View>:null}
     {open()?<View style={{gap:6}}>
-      <Text style={note}>{t("Local trash")+" · "+props.items.length}</Text>
+      <Text style={note()}>{t("Local trash")+" · "+props.items.length}</Text>
       {props.items.slice(page(),page()+12).map(item=><View style={{gap:4}}>
-        <Text style={note}>{item.path+" · "+(item.bytes/1048576).toFixed(1)+" MiB"}</Text>
-        <Text style={note}>{new Date(item.removed*1000).toISOString()}</Text>
+        <Text style={note()}>{item.path+" · "+byteSize(item.bytes)}</Text>
+        <Text style={note()}>{dateTime(item.removed)}</Text>
         <Action text="Restore" press={()=>{props.send("restoreLocal",{root:props.root,name:item.id});page.set(0);}}/>
       </View>)}
       <View style={row}>
@@ -647,10 +649,10 @@ export function Watermark(props:{
         <Action text="PNG" active={props.value.image} press={()=>{if(!props.value?.image)update({image:true,content:""});}}/>
       </View>
       <Field label={props.value.image?"Library PNG path":"Credit text"} value={props.value.content} set={content=>update({content})}/>
-      <Text style={note}>{t("Width")}</Text>
+      <Text style={note()}>{t("Width")}</Text>
       <View style={row}>{[10,25,40,60].map(width=>
         <Action text={width+"%"} active={props.value?.width===width} press={()=>update({width})}/>)}</View>
-      <Text style={note}>{t("Opacity")}</Text>
+      <Text style={note()}>{t("Opacity")}</Text>
       <View style={row}>{[25,50,75,100].map(opacity=>
         <Action text={opacity+"%"} active={props.value?.opacity===opacity} press={()=>update({opacity})}/>)}</View>
       <View style={row}>{["Top left","Top right","Center","Bottom left","Bottom right"].map(position=>

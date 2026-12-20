@@ -6,7 +6,7 @@ export type PhotoFrame = {name: string, before?:boolean, frame: {src: string, wi
 type Metadata = Record<string,unknown>;
 const text = {color: "#f4faf8",fontSize:14};
 function Command(props:{name:string,press:()=>void}) {
-  return <View role="button" onPress={props.press} style={{minWidth:48,minHeight:48,paddingHorizontal:10,
+  return <View role="button" focusable accessibilityLabel={t(props.name)} onPress={props.press} style={{minWidth:48,minHeight:48,paddingHorizontal:10,
     borderRadius:12,backgroundColor:"#1d3737",justifyContent:"center"}}>
     <Text style={text}>{t(props.name)}</Text>
   </View>;

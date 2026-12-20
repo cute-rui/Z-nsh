@@ -1,3 +1,4 @@
+import { palette, focusRing, highContrast, toggleContrast, byteSize } from "sync-panel";
 import { Places, degrees, type PlacesPage } from "./Places";
 import { DevelopCanvas, automatic, temperatures } from "./Develop";
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
@@ -17,12 +18,10 @@ type Page = {
 };
 type Frame = { name: string, before?: boolean, frame: { src: string, width: number, height: number, histogram: number[][] } };
 type Job = { id: number, source: string, state: string, destination?: string, error?: string };
-const ink = "#193531";
-const accent = "#096b62";
 const row = { flexDirection: "row" as const, alignItems: "center" as const, gap: 6, flexWrap: "wrap" as const };
 const panel = { padding: 12, gap: 10 };
-const small = { fontSize: 13, color: "#526662" };
-const title = { color: ink, fontSize: 16, fontWeight: "600" as const };
+const small = () => ({ fontSize: 13, color: palette().muted });
+const title = () => ({ color: palette().text, fontSize: 16, fontWeight: "600" as const });
 const stars = [0, 1, 2, 3, 4, 5];
 const labels = [...stars, 6, 7, 8, 9];
 const colors = ["#83949b", "#db4845", "#da792e", "#dabc36", "#88b13a", "#3daf78", "#25a9bd", "#4c75d5", "#8552c5", "#bf5793"];
@@ -32,18 +31,20 @@ const spaces = ["sRGB", "Adobe RGB", "Display P3", "BT.2020"];
 const tone = ["exposure", "brightness", "contrast", "highlights", "shadows", "whitePoint", "blackPoint", "saturation", "hue"];
 const details = ["wb.temp", "wb.tint", "sharpen.amount", "sharpen.radius", "sharpen.threshold", "nr.luma", "nr.chroma", "lens.vignette", "lens.distortion", "lens.ca"];
 function Button(props: {literal?: boolean,  text: string, press: () => void, active?: boolean, dot?: string }) {
-  return <View role="button" onPress={props.press} style={{
-    ...row, backgroundColor: props.active ? accent : "#e4edea", paddingVertical: 7, paddingHorizontal: 9, borderRadius: 6,
+  return <View role="button" focusable focusVisibleStyle={focusRing()}
+    accessibilityLabel={props.literal?props.text:t(props.text)}
+    accessibilityState={props.active===undefined?{}:{pressed:props.active}} onPress={props.press} style={{maxWidth:"100%",
+    ...row, backgroundColor: props.active ? palette().active : palette().control, paddingVertical: 7, paddingHorizontal: 9, borderRadius: 6,
   }}>
     {props.dot ? <View style={{ backgroundColor: props.dot, width: 9, height: 9, borderRadius: 5 }} /> : null}
-    <Text style={{ fontSize: 13, color: props.active ? "#ffffff" : ink }}>{props.literal ? props.text : t(props.text)}</Text>
+    <Text style={{ fontSize: 13, color: props.active ? palette().onActive : palette().text }}>{props.literal ? props.text : t(props.text)}</Text>
   </View>;
 }
 function Field(props: { label: string, value: string, change: (s: string) => void }) {
   return <View style={{gap: 3}}>
-    <Text style={small}>{t(props.label)}</Text>
-    <Input value={props.value} autoCorrect={false} autoCapitalize="none" onChange={({value}) => props.change(value)}
-      style={{ padding: 8, borderRadius: 5, fontSize: 14, color: ink, backgroundColor: "#edf2f0" }} />
+    <Text style={small()}>{t(props.label)}</Text>
+    <Input accessibilityLabel={t(props.label)} value={props.value} autoCorrect={false} autoCapitalize="none" onChange={({value}) => props.change(value)}
+      style={{ padding: 8, borderRadius: 5, fontSize: 14, color: palette().text, backgroundColor: palette().inset }} />
   </View>;
 }
 function Choices(props: { values: string[], value: string, choose: (s: string) => void }) {
@@ -66,8 +67,8 @@ function Histogram(props: { data: number[][] }) {
     return values.map(v => Math.round(v * 82 / peak));
   }
   return <View style={{gap: 5}}>
-    <View style={{...row, height: 86, gap: 0, alignItems: "flex-end", backgroundColor: "#edf2f0"}}>
-      {heights().map(h => <View style={{height: h, flex: 1, backgroundColor: [ink, "#c44742", "#32984a", "#366ece"][index()]}} />)}
+    <View style={{...row, height: 86, gap: 0, alignItems: "flex-end", backgroundColor: palette().inset}}>
+      {heights().map(h => <View style={{height: h, flex: 1, backgroundColor: [palette().text, "#c44742", "#32984a", "#366ece"][index()]}} />)}
     </View>
     <Choices values={names} value={mode()} choose={m => mode.set(m)} />
     <Button text={log() ? "Logarithmic" : "Linear"} press={() => log.set(!log())} />
@@ -525,7 +526,7 @@ function Studio() {
     selected.set([files[Math.max(0, Math.min(files.length - 1, i + n))].path]);
     if (viewer().length) view();
   }
-  return <View style={{flex: 1, gap: 1, backgroundColor: "#cbd9d6"}}>
+  return <View style={{flex: 1, gap: 1, backgroundColor: palette().line}}>
     {projecting() && viewer().length ? <Window id="photo-display" title={t("Full screen")}
       defaultMode="fullScreen" display={displays().find(d=>d.id===monitor())?.id} closeOnEscape
       onOpenChange={({open})=>{if(!open)closeScreen();}}>
@@ -538,7 +539,7 @@ function Studio() {
       </View>
     </Window>:null}
     <View style={{flex: 1, flexDirection: "row", gap: 1}}>
-      {!expanded() ? <View style={{width: 232, backgroundColor: "#ffffff"}}>
+      {!expanded() ? <View style={{width: 232, backgroundColor: palette().surface}}>
         <Scroll style={{flex: 1}}><View style={panel}>
           <Field label="Library · absolute path" value={root()} change={v => root.set(v)} />
           <View style={row}>
@@ -556,12 +557,12 @@ function Studio() {
             {!filters().album ? <Button text="Watch this folder" active={watch()} press={() => {
               watch.set(!watch()); if (watch()) {lastCheck = Date.now(); submit("scan");}
             }} /> : null}
-            <Text style={title}>{t("Albums")}</Text>
+            <Text style={title()}>{t("Albums")}</Text>
             {page().albums.map(a => <Button literal text={a} active={filters().album === a} press={() => filter({album: a})} />)}
             {field("album", "New or existing album name")}
             <Button text="Save selection" press={() => submit("album", {name: lookup("album")})} />
             <Button text="Save search as smart album" press={() => submit("smart", {name: lookup("album")})} />
-            <Text style={title}>{t("Directories")}</Text>
+            <Text style={title()}>{t("Directories")}</Text>
             {page().folders.map(f => <View style={row}>
               <Button text={f.favorite ? "★" : "☆"} active={f.favorite} press={() => submit("favorite", {name: f.path})} />
               <View style={{flex: 1}}><Button literal text={f.path || t("All files")} active={!filters().album && filters().folder === f.path} press={() => navigate(f.path)} /></View>
@@ -575,14 +576,14 @@ function Studio() {
             {field("until", "Until · YYYY-MM-DD")}
             <Button text="Find" active press={() => filter({query: lookup("query"), camera: lookup("camera"), lens: lookup("lens"),
               since: lookup("since"), until: lookup("until") ? lookup("until") + " 23:59:59" : "", album: ""})} />
-            <Text style={title}>{t("Minimum rating")}</Text>
+            <Text style={title()}>{t("Minimum rating")}</Text>
             <View style={row}>{stars.map(n => <Button text={String(n)} active={filters().rating === n} press={() => filter({rating: filters().rating === n ? null : n})} />)}</View>
-            <Text style={title}>{t("Color label")}</Text>
+            <Text style={title()}>{t("Color label")}</Text>
             <View style={row}>{labels.map(n => <Button text={String(n)} dot={colors[n]} active={filters().label === n} press={() => filter({label: filters().label === n ? null : n})} />)}</View>
             <Choices values={[...editable, "RAW", "HEIF", "Video", "Audio"]} value={filters().format} choose={v => filter({format: filters().format === v ? "" : v})} />
             {["protected", "iptc"].map(k => <Button text={k + " · " + (filters()[k] == null ? "any" : filters()[k] ? "yes" : "no")}
               active={filters()[k] != null} press={() => filter({[k]: filters()[k] == null ? true : filters()[k] ? false : null})} />)}
-            <Text style={title}>{t("Sort by")}</Text>
+            <Text style={title()}>{t("Sort by")}</Text>
             <Choices values={["Name", "Capture", "Modified", "Size", "Type", "Rating", "Label", "ISO", "Shutter", "Focal"]} value={filters().sort} choose={v => filter({sort: v})} />
             <Button text={filters().descending ? "Descending" : "Ascending"} press={() => filter({descending: !filters().descending})} />
             <Button text="Reset filters" press={() => {
@@ -592,36 +593,37 @@ function Studio() {
           </View> : null}
           {left() === "Import" ? <View style={{gap: 9}}>
             <Button text="Find mounted cards" press={()=>submit("volumes")}/>
-            {volumes()?.length===0?<Text style={small}>{t("No mounted cards found. Enter a folder path.")}</Text>:null}
+            {volumes()?.length===0?<Text style={small()}>{t("No mounted cards found. Enter a folder path.")}</Text>:null}
             {(volumes()||[]).map(path=><Button literal text={path} active={lookup("source")===path} press={()=>change("source",path)}/>)}
             {field("source", "Card or volume path")}
             <Button text="Count files" press={() => ingest("inspectSource")} />
             {field("backup", "Optional second volume")}
             {field("folder", "Library subfolder template")}
-            <Text style={small}>{"{date} / {camera} / {card}"}</Text>
+            <Text style={small()}>{"{date} / {camera} / {card}"}</Text>
             {lookup("folder").includes("{card}")?field("cardNumber","Card label"):null}
             {field("rename", "Filename template")}
             {field("initialPreset","Initial adjustment set")}
             {field("defaults", "Optional edits · JSON")}
-            <Text style={title}>{t("Different content with the same name")}</Text>
+            <Text style={title()}>{t("Different content with the same name")}</Text>
             <Choices values={["Rename","Skip","Replace"]} value={collision()} choose={v=>{collision.set(v);importReview.set("");}}/>
-            {collision()==="Replace"?<Text style={{color:"#963c21"}}>{t("Existing originals go to local trash. Protected files, conflicting edits and existing backup files are never replaced.")}</Text>:null}
-            <Text style={title}>{t("After import")}</Text>
+            {collision()==="Replace"?<Text style={{color:palette().danger}}>{t("Existing originals go to local trash. Protected files, conflicting edits and existing backup files are never replaced.")}</Text>:null}
+            <Text style={title()}>{t("After import")}</Text>
             <Choices values={["Stay here","Open first folder","Review upload"]} value={postImport()} choose={v=>postImport.set(v)} />
             <Button text={importReview()===planToken()?"Confirm replacement":"Start import"} active press={() => ingest("import")} />
-            {importErrors().map(error=><Text style={{color:"#963c21"}}>{error}</Text>)}
+            {importErrors().map(error=><Text style={{color:palette().danger}}>{error}</Text>)}
             {field("reportPath","New report path · .json")}
             <Button text="Save import report" press={()=>submit("saveReport",{target:lookup("reportPath")})}/>
           </View> : null}
           {left() === "Settings" ? <View style={{gap: 9}}>
-            <Text style={title}>{t("Library preferences")}</Text>
+            <Text style={title()}>{t("Library preferences")}</Text>
+            <Button text="High contrast" active={highContrast()} press={toggleContrast}/>
             <Updates bridge={cloud}/>
-            <Text style={small}>{t("Language")}</Text>
+            <Text style={small()}>{t("Language")}</Text>
             <Choices values={["English", "中文", "日本語"]} value={language()} choose={v => language.set(v)} />
-            <Text style={small}>{t("Save layout, spacing, profile paths, slideshow and shortcut changes across devices.")}</Text>
+            <Text style={small()}>{t("Save layout, spacing, profile paths, slideshow and shortcut changes across devices.")}</Text>
             <View style={row}>
               <Button text="−" press={() => gap.set(Math.max(0,gap()-2))} />
-              <Text style={small}>{gap() + " px spacing"}</Text>
+              <Text style={small()}>{gap() + " px spacing"}</Text>
               <Button text="+" press={() => gap.set(Math.min(32,gap()+2))} />
             </View>
             <Button text="Save settings" active press={() => saveSettings("preferences")} />
@@ -630,8 +632,8 @@ function Studio() {
               <Button text="Import file" press={() => saveSettings("settingsImport")} />
               <Button text="Export file" press={() => saveSettings("settingsExport")} />
             </View>
-            <Text style={title}>{commands.length + " shortcuts"}</Text>
-            <Text style={small}>{t("Use these keys in the image area. Select a command below to change it.")}</Text>
+            <Text style={title()}>{commands.length + " shortcuts"}</Text>
+            <Text style={small()}>{t("Use these keys in the image area. Select a command below to change it.")}</Text>
             {field("shortcut",binding())}
             <View style={row}>
               <Button text="Assign" press={() => setBindings({...custom(),[binding()]:lookup("shortcut")})} />
@@ -644,7 +646,7 @@ function Studio() {
               }} />)}
           </View> : null}
           {left() === "Tools" ? <View style={{gap:9}}>
-            <Text style={title}>{t("External programs")}</Text>
+            <Text style={title()}>{t("External programs")}</Text>
             <Choices values={["Photo editor","Video editor","Print tool","Transfer","Tethering","Camera setup","Picture Control"]}
               value={tool()} choose={role => {
                 tool.set(role); reviewed.set(null);
@@ -652,16 +654,16 @@ function Studio() {
               }} />
             <Field label="Program · absolute path" value={programs()[tool()]||""}
               change={program => {programs.set({...programs(),[tool()]:program});reviewed.set(null);}} />
-            <Text style={small}>{t("Only choose trusted installed programs. Program paths stay on this device.")}</Text>
+            <Text style={small()}>{t("Only choose trusted installed programs. Program paths stay on this device.")}</Text>
             <Choices values={["Launch only","Library folder","Original files","TIFF copy"]} value={toolMode()}
               choose={mode => {toolMode.set(mode);reviewed.set(null);}} />
             {toolMode()==="TIFF copy" ? field("converted","New TIFF · absolute path") : null}
-            {toolMode()==="Original files" ? <Text style={small}>{t("The external program can change original files. Choose TIFF copy to keep them separate.")}</Text> : null}
+            {toolMode()==="Original files" ? <Text style={small()}>{t("The external program can change original files. Choose TIFF copy to keep them separate.")}</Text> : null}
             <Button text="Review launch" press={() => {reviewed.set(null); submit("inspectTool",{tool:toolOptions()});}} />
             {reviewed() ? <View style={{gap:6}}>
-              <Text style={small}>{reviewed()!.program}</Text>
-              {reviewed()!.arguments.map((name:string) => <Text style={small}>{name}</Text>)}
-              <Text style={small}>{"SHA-256  " + reviewed()!.digest}</Text>
+              <Text style={small()}>{reviewed()!.program}</Text>
+              {reviewed()!.arguments.map((name:string) => <Text style={small()}>{name}</Text>)}
+              <Text style={small()}>{"SHA-256  " + reviewed()!.digest}</Text>
               <Button text="Launch program" active press={() => {
                 if (tool()==="Tethering" || tool()==="Transfer") {watch.set(true);lastCheck=Date.now();}
                 submit("launchTool",{tool:toolOptions()});reviewed.set(null);
@@ -677,12 +679,12 @@ function Studio() {
             }} />
           </View> : null}
           {left() === "Cache" ? <View style={{gap: 10}}>
-            <Text style={title}>{(page().cache / 1048576).toFixed(1) + " MiB in use"}</Text>
+            <Text style={title()}>{(page().cache / 1048576).toFixed(1) + " MiB in use"}</Text>
             {field("cache", "Preview limit · MiB")}
             <Button text="Set limit" press={() => submit("limit", {id: Number(lookup("cache"))})} />
             <Button text={preparation().active?"Stop preparing previews":"Prepare library previews"}
               press={()=>submit(preparation().active?"stopPreviews":"previews")} />
-            {preparation().summary?<Text style={small}>{preparation().summary}</Text>:null}
+            {preparation().summary?<Text style={small()}>{preparation().summary}</Text>:null}
             <Button text="Clear folder previews" press={() => submit("clear", {name: filters().folder})} />
           </View> : null}
         </View></Scroll>
@@ -775,7 +777,7 @@ function Studio() {
             <Text style={{color: "#c5d6d3"}}>{t(page().root ? "Choose another folder or clear search filters." : "Enter a library path to index photos or import a card. Originals stay in place.")}</Text>
           </View> : null}
           <View style={{...row, alignItems: "flex-start", gap: gap()}}>
-            {page().files.map(a => <View role="button" onPress={() => select(a.path)} style={{
+            {page().files.map(a => <View role="button" focusable focusVisibleStyle={{borderWidth:2,borderColor:"#ffe297"}} accessibilityLabel={a.name+" · "+a.format+" · "+(a.edits.rating||0)+" ★"} accessibilityState={{selected:selected().includes(a.path)}} onPress={() => select(a.path)} style={{
               padding: 7, borderRadius: 7, backgroundColor: selected().includes(a.path) ? "#097568" : "#26393b",
               width: layout() === "Grid" ? edge() + 14 : "100%", flexDirection: layout() === "Grid" ? "column" : "row", gap: 6,
             }}>
@@ -790,7 +792,7 @@ function Studio() {
                   <Text style={{color: "#daebe6", fontSize: 12}}>{(a.edits.rating ?? 0) + " ★  " + (a.edits.protect ? "Locked  " : "") + (a.linked ? "RAW + JPEG" : a.format)}</Text>
                 </View>
                 {extra() || layout() === "List" ? <Text style={{fontSize: 12, color: "#c7dcd6"}}>{[a.exif.shot_at, a.exif.camera, a.exif.lens, a.exif.exposure,
-                  a.exif.iso ? "ISO " + a.exif.iso : "", (a.bytes / 1048576).toFixed(1) + " MiB"].filter(Boolean).join("  ·  ")}</Text> : null}
+                  a.exif.iso ? "ISO " + a.exif.iso : "", byteSize(a.bytes)].filter(Boolean).join("  ·  ")}</Text> : null}
                 {a.sequence ? <Text style={{color:"#b9e7df", fontSize:12}}>{t(a.cover ? "Cover" : "Sequence") + " · " + a.sequence}</Text> : null}
                 {a.problem ? <Text style={{color: "#ffb299"}}>{a.problem}</Text> : null}
               </View>
@@ -803,27 +805,27 @@ function Studio() {
           <Button text="Next page" press={() => filter({offset: page().offset + 48})} />
         </View> : null}
       </View>
-      {!expanded() ? <View style={{width: 296, backgroundColor: "#ffffff"}}>
+      {!expanded() ? <View style={{width: 296, backgroundColor: palette().surface}}>
         <Scroll style={{flex: 1}}><View style={panel}>
           <Choices values={["Edit", "Info", "Export", "Tasks", "Print", "Video", "Show"]} value={right()} choose={v => right.set(v)} />
           {viewer().length ? <Histogram data={viewer()[0].frame.histogram} /> : null}
           {right() === "Edit" || right() === "Info" ? <View style={{gap: 9}}>
-            <Text style={title}>{active()?.name || "Select a file"}</Text>
-            <Text style={{color: "#835111", fontSize: 13}}>{t("Same-name RAW and JPEG share ratings, labels and adjustments.")}</Text>
+            <Text style={title()}>{active()?.name || "Select a file"}</Text>
+            <Text style={{color: palette().warning, fontSize: 13}}>{t("Same-name RAW and JPEG share ratings, labels and adjustments.")}</Text>
             {selected().some(path => page().files.some(a => a.path === path && a.sequence)) ? <View style={{gap:6}}>
-              <Text style={title}>{t("Apply edits to")}</Text>
+              <Text style={title()}>{t("Apply edits to")}</Text>
               <Choices values={["Selection","Cover","Sequence"]} value={scope()} choose={v => scope.set(v)} />
               {active()?.sequence ? <Button text="Set as cover" active={active()?.cover} press={() => submit("cover")} /> : null}
             </View> : null}
-            {active()?.problem ? <Text style={{color: "#9a3412"}}>{active()?.problem}</Text> : null}
+            {active()?.problem ? <Text style={{color: palette().danger}}>{active()?.problem}</Text> : null}
             <View style={row}>
               {["undo", "redo", "reset"].map(s => <Button text={s} press={() => apply(s)} />)}
             </View>
           </View> : null}
           {right() === "Edit" ? <View style={{gap: 9}}>
-            <Text style={small}>{t("Rating · 0–5 stars")}</Text>
+            <Text style={small()}>{t("Rating · 0–5 stars")}</Text>
             <View style={row}>{stars.map(n => <Button text={String(n)} active={edits().rating === n} press={() => edit({rating: n})} />)}</View>
-            <Text style={small}>{t("Color label · 0–9")}</Text>
+            <Text style={small()}>{t("Color label · 0–9")}</Text>
             <View style={row}>{labels.map(n => <Button text={String(n)} dot={colors[n]} active={edits().label === n} press={() => edit({label: n})} />)}</View>
             <View style={row}>
               <Button text="No label" press={() => edit({label: null})} />
@@ -835,9 +837,9 @@ function Studio() {
               <Choices values={["Light", "Detail", "Geometry", "White balance", "Masks", "Color", "Presets", "Advanced"]} value={section()} choose={s => {mark.set("");section.set(s);if(s==="Color")readMixer();}} />
               {section() === "Light" || section() === "Detail" ? (section() === "Light" ? tone : details).map(k =>
                 <View style={row}>
-                  <View style={{flex: 1}}><Text style={small}>{k}</Text></View>
+                  <View style={{flex: 1}}><Text style={small()}>{k}</Text></View>
                   <Button text="−" press={() => adjust(k, +(value(k) - step(k)).toFixed(2))} />
-                  <Text style={title}>{String(value(k))}</Text>
+                  <Text style={title()}>{String(value(k))}</Text>
                   <Button text="+" press={() => adjust(k, +(value(k) + step(k)).toFixed(2))} />
                 </View>
               ) : null}
@@ -853,38 +855,38 @@ function Studio() {
                   <Button text="Sample gray" active={mark()==="sample"} press={()=>markPhoto("sample")}/>
                   <Button text="As shot" active={!edits().adjust?.wb} press={()=>{mark.set("");edit({adjust:{wb:null}});}}/>
                 </View>
-                {mark()==="sample"?<Text style={small}>{t("Click a neutral area in the photo.")}</Text>:null}
-                {white().gains?<Text style={small}>{"RGB   "+white().gains.map((v:number)=>v.toFixed(3)).join(" / ")}</Text>:null}
+                {mark()==="sample"?<Text style={small()}>{t("Click a neutral area in the photo.")}</Text>:null}
+                {white().gains?<Text style={small()}>{"RGB   "+white().gains.map((v:number)=>v.toFixed(3)).join(" / ")}</Text>:null}
                 <Choices values={automatic} value={white().mode} choose={applyWhite}/>
-                <Text style={small}>{t("Approximate temperature presets")}</Text>
+                <Text style={small()}>{t("Approximate temperature presets")}</Text>
                 <Choices values={Object.keys(temperatures)} value={white().mode} choose={applyWhite}/>
                 {["amber","green"].map(axis=><View style={row}>
-                  <Text style={small}>{t(axis==="amber"?"Blue / amber":"Magenta / green")}</Text>
+                  <Text style={small()}>{t(axis==="amber"?"Blue / amber":"Magenta / green")}</Text>
                   <Button text="−" press={()=>fine(axis,-1)}/>
-                  <Text style={title}>{String(white()[axis]||0)}</Text>
+                  <Text style={title()}>{String(white()[axis]||0)}</Text>
                   <Button text="+" press={()=>fine(axis,1)}/>
                 </View>)}
                 {["wb.temp","wb.tint"].map(k=><View style={row}>
-                  <Text style={small}>{k}</Text>
+                  <Text style={small()}>{k}</Text>
                   <Button text="−" press={()=>adjust(k,value(k)-step(k))}/>
-                  <Text style={title}>{String(value(k))}</Text>
+                  <Text style={title()}>{String(value(k))}</Text>
                   <Button text="+" press={()=>adjust(k,value(k)+step(k))}/>
                 </View>)}
               </View>:null}
               {section()==="Masks"?<View style={{gap:8}}>
-                <Text style={small}>{t("Choose a tool and drag on the photo. Choose it again to pan.")}</Text>
+                <Text style={small()}>{t("Choose a tool and drag on the photo. Choose it again to pan.")}</Text>
                 <Choices values={["point","radial","gradient","brush","redEye"]} value={mark()} choose={markPhoto}/>
                 <View style={row}>{[1,3,5,10,20,40].map(n=><Button text={n+"%"} active={radius()===n} press={()=>radius.set(n)}/>)}</View>
-                <Text style={small}>{t("Radius · percent of the shorter edge")}</Text>
+                <Text style={small()}>{t("Radius · percent of the shorter edge")}</Text>
                 <View style={row}>
                   <Button text="−" press={()=>strength.set(Math.max(-5,strength()-0.25))}/>
-                  <Text style={title}>{strength().toFixed(2)+" EV"}</Text>
+                  <Text style={title()}>{strength().toFixed(2)+" EV"}</Text>
                   <Button text="+" press={()=>strength.set(Math.min(5,strength()+0.25))}/>
                 </View>
-                <Text style={small}>{t("Opacity")}</Text>
+                <Text style={small()}>{t("Opacity")}</Text>
                 <View style={row}>{[25,50,75,100].map(n=><Button text={n+"%"} active={opacity()===n} press={()=>opacity.set(n)}/>)}</View>
-                {layers().map((layer,i)=><View style={{padding:8,gap:6,backgroundColor:"#eef5f2"}}>
-                  <Text style={title}>{(i+1)+"  ·  "+t(layer.type)+"  ·  "+Math.round((layer.params.opacity??1)*100)+"%"}</Text>
+                {layers().map((layer,i)=><View style={{padding:8,gap:6,backgroundColor:palette().inset}}>
+                  <Text style={title()}>{(i+1)+"  ·  "+t(layer.type)+"  ·  "+Math.round((layer.params.opacity??1)*100)+"%"}</Text>
                   <View style={row}>
                     <Button text="Apply values" press={()=>maskChange(i,{exposure:strength(),opacity:opacity()/100})}/>
                     <Button text={layer.params.bypass?"Enable":"Bypass"} press={()=>maskChange(i,{bypass:!layer.params.bypass})}/>
@@ -903,11 +905,11 @@ function Studio() {
                   <Button text="Apply mixer" press={mixer}/>
                   <Button text="Reset mixer" press={()=>{mono.set(false);edit({adjust:{monochrome:null,balance:null}});}}/>
                 </View>
-                <Text style={small}>{t("Assign source profile")}</Text>
+                <Text style={small()}>{t("Assign source profile")}</Text>
                 <Choices values={["Embedded", ...spaces]} value={edits().adjust?.assignIcc || "Embedded"}
                   choose={s => edit({adjust: {assignIcc: s === "Embedded" ? null : s}})} />
                 {field("display", "Monitor ICC · library-relative path")}
-                <Text style={small}>{t("Soft proof · preview only")}</Text>
+                <Text style={small()}>{t("Soft proof · preview only")}</Text>
                 <Choices values={["Off", ...spaces]} value={proof()} choose={s => {proof.set(s); view();}} />
                 {field("lut", "User LUT · library-relative .cube")}
                 <Choices values={["rgb", "lab"]} value={mode()} choose={s => mode.set(s)} />
@@ -916,7 +918,7 @@ function Studio() {
                   edit({adjust: {luts: [...(edits().adjust?.luts || []), {path: lookup("lut"), mode: mode(), bypass: false}]}});
                 }} />
                 {(edits().adjust?.luts || []).map((layer: Fields, i: number) => <View style={{gap: 5}}>
-                  <Text style={small}>{layer.path + "  ·  " + layer.mode}</Text>
+                  <Text style={small()}>{layer.path + "  ·  " + layer.mode}</Text>
                   <View style={row}>
                     <Button text={layer.bypass ? "Enable" : "Bypass"} press={() => edit({adjust: {
                       luts: edits().adjust.luts.map((v: Fields, j: number) => i === j ? {...v, bypass: !v.bypass} : v)}})} />
@@ -937,7 +939,7 @@ function Studio() {
                 {field("patch", "Adjustment fields · JSON")}
                 <Button text="Load current values" press={() => change("patch", JSON.stringify(edits().adjust || {}))} />
                 <Button text="Apply fields" press={() => parse(lookup("patch"), a => edit({adjust: a}))} />
-                <Text style={small}>{t("Use curve, redCurve, greenCurve or blueCurve with pairs of input and output values from 0 to 1.")}</Text>
+                <Text style={small()}>{t("Use curve, redCurve, greenCurve or blueCurve with pairs of input and output values from 0 to 1.")}</Text>
               </View> : null}
               <View style={row}>
                 <Button text="Copy adjustments" press={copyEdits} />
@@ -947,12 +949,12 @@ function Studio() {
                 {Object.keys(clipboard() || {}).map(key => <Button text={key} active={pasteKeys().includes(key)}
                   press={() => pasteKeys.set(pasteKeys().includes(key) ? pasteKeys().filter(k => k !== key) : [...pasteKeys(),key])} />)}
               </View>
-            </View> : selected().length ? <Text style={small}>{t("The selection contains a format without a development decoder. You can still edit metadata.")}</Text> : null}
+            </View> : selected().length ? <Text style={small()}>{t("The selection contains a format without a development decoder. You can still edit metadata.")}</Text> : null}
           </View> : null}
           {right() === "Info" ? <View style={{gap: 10}}>
-            <Text style={title}>{t("Location")}</Text>
-            <Text style={small}>{active()?.location?.gps?degrees(active()!.location!.gps!):t("No coordinates")}</Text>
-            {active()?.location?.heading!=null?<Text style={small}>{t("Heading")+"  "+active()!.location!.heading!.toFixed(1)+"°"}</Text>:null}
+            <Text style={title()}>{t("Location")}</Text>
+            <Text style={small()}>{active()?.location?.gps?degrees(active()!.location!.gps!):t("No coordinates")}</Text>
+            {active()?.location?.heading!=null?<Text style={small()}>{t("Heading")+"  "+active()!.location!.heading!.toFixed(1)+"°"}</Text>:null}
             <View style={row}>
               {active()?.location?.gps?<Button text="Copy location" press={()=>copiedPlace.set(active()?.location?.gps||"")}/>:null}
               {copiedPlace()?<Button text="Paste location" press={()=>edit({gps:copiedPlace()})}/>:null}
@@ -960,8 +962,8 @@ function Studio() {
               <Button text="Remove heading" press={()=>edit({hideHeading:"1"})}/>
               <Button text="Use original location" press={()=>edit({gps:null,hideGps:null,hideHeading:null})}/>
             </View>
-            {copiedPlace()?<Text style={small}>{t("Paste location")+" · "+degrees(copiedPlace())}</Text>:null}
-            <Text style={small}>{t("Original EXIF stays unchanged. Copies omit EXIF after location edits.")}</Text>
+            {copiedPlace()?<Text style={small()}>{t("Paste location")+" · "+degrees(copiedPlace())}</Text>:null}
+            <Text style={small()}>{t("Original EXIF stays unchanged. Copies omit EXIF after location edits.")}</Text>
             {["headline", "caption", "author", "rights", "subject", "gps", "captureTime"].map(k =>
               <View style={{gap: 4}}>
                 <Field label={k === "subject" ? "Keywords · comma-separated" : k==="gps"?"Latitude,longitude · µ°":k}
@@ -973,7 +975,7 @@ function Studio() {
                 }} />
               </View>
             )}
-            <Text style={title}>{t("Metadata templates")}</Text>
+            <Text style={title()}>{t("Metadata templates")}</Text>
             {field("metadataName","Template name")}
             {field("metadataFields","Fields as JSON · null clears a field")}
             <Button text="Copy current fields" press={() => {
@@ -986,38 +988,38 @@ function Studio() {
               <Button text="Preview fields" press={() => submit("previewMetadata",{name:lookup("metadataName")})} />
             </View>
             {Object.keys(metadata()).length ? <View style={{gap: 7}}>
-              <Text style={small}>{JSON.stringify(metadata())}</Text>
+              <Text style={small()}>{JSON.stringify(metadata())}</Text>
               <Button text={"Apply to " + selected().length + " selected"} press={() => edit(metadata())} />
             </View> : null}
-            <Text style={title}>{t("Export metadata")}</Text>
+            <Text style={title()}>{t("Export metadata")}</Text>
             {field("tableColumns","Columns · separated by commas")}
             {field("tablePath","New CSV or TXT · absolute path")}
             <Button text={selected().length ? "Export selected rows" : "Export entire catalog"} press={() => submit("table",{target:lookup("tablePath"), name:lookup("tableColumns")})} />
-            <Text style={title}>{t("EXIF")}</Text>
-            {Object.entries(active()?.exif || {}).map(([k, v]) => <Text style={small}>{k + "   " + String(v)}</Text>)}
+            <Text style={title()}>{t("EXIF")}</Text>
+            {Object.entries(active()?.exif || {}).map(([k, v]) => <Text style={small()}>{k + "   " + String(v)}</Text>)}
           </View> : null}
           {right() === "Export" ? <View style={{gap: 11}}>
             {field("destination", "Output directory · absolute path")}
             {field("exportName", "Template · {stem}, {date}, {seq}")}
             <Choices values={["jpeg", "tiff8", "tiff16"]} value={output().format} choose={v => output.set({...output(), format: v})} />
             {output().format === "jpeg" ? <View style={{gap: 5}}>
-              <Text style={small}>{t("JPEG quality")}</Text>
+              <Text style={small()}>{t("JPEG quality")}</Text>
               <Choices values={["1", "2", "3", "4", "5"]} value={String(output().quality)} choose={v => output.set({...output(), quality: Number(v)})} />
             </View> : <Button text="LZW compression" active={output().lzw} press={() => output.set({...output(), lzw: !output().lzw})} />}
-            <Text style={small}>{t("Convert to")}</Text>
+            <Text style={small()}>{t("Convert to")}</Text>
             <Choices values={["Source", ...spaces]} value={output().space} choose={s => output.set({...output(), space: s})} />
-            <Text style={small}>{t("Resize")}</Text>
+            <Text style={small()}>{t("Resize")}</Text>
             <Choices values={["original", "long", "short", "percent"]} value={output().size} choose={v => output.set({...output(), size: v})} />
             {output().size !== "original" ? field("length", output().size === "percent" ? "Percentage" : "Pixels") : null}
             {[["enlarge", "Allow enlargement"], ["keep_icc", "Embed ICC"], ["keep_xmp", "Include XMP"], ["keep_exif", "JPEG · keep EXIF and GPS"]].map(([key, label]) =>
               key !== "keep_exif" || output().format === "jpeg" ? <Button text={label} active={!!output()[key]} press={() => output.set({...output(), [key]: !output()[key]})} /> : null)}
-            <Text style={small}>{t("Original EXIF stays unchanged. Copies omit EXIF after location edits.")}</Text>
-            <Text style={small}>{t("Existing files are kept. XMP may include GPS coordinates and author details.")}</Text>
+            <Text style={small()}>{t("Original EXIF stays unchanged. Copies omit EXIF after location edits.")}</Text>
+            <Text style={small()}>{t("Existing files are kept. XMP may include GPS coordinates and author details.")}</Text>
             <Watermark value={credit()} set={credit.set} request={requestStamp} preview={sample().token===stampToken()?sample().src:""}/>
             <Button text="Estimate size" press={() => exportImages("estimate")} />
             <Button text="Export selection" active press={() => { exportImages("export"); right.set("Tasks"); }} />
-            <Text style={title}>{t("Batch recipes")}</Text>
-            <Text style={small}>{t("Save the adjustments of one selected photo with the export settings and filename template. Running a recipe changes only the exported copies.")}</Text>
+            <Text style={title()}>{t("Batch recipes")}</Text>
+            <Text style={small()}>{t("Save the adjustments of one selected photo with the export settings and filename template. Running a recipe changes only the exported copies.")}</Text>
             {field("recipe","Recipe name")}
             <View style={row}>
               <Button text="Save new recipe" press={()=>batchRecipe("saveRecipe")} />
@@ -1030,31 +1032,31 @@ function Studio() {
               choose={v=>{allMatches.set(v==="All matching files");recipe.set(null);}}/>
             <Button text="Review batch" press={()=>batchRecipe("reviewRecipe")} />
             {recipe()&&recipe()!.name===lookup("recipe").trim()&&recipe()!.target===lookup("destination")?<View style={{gap:7}}>
-              <Text style={title}>{recipe()!.name+" · "+recipe()!.files+" · "+recipe()!.output.format}</Text>
-              <Text style={small}>{recipe()!.first+" … "+recipe()!.last}</Text>
-              <Text style={small}>{recipe()!.target+" · "+recipe()!.template}</Text>
-              <Text style={small}>{[recipe()!.style,...recipe()!.adjustments].filter(Boolean).join(", ")}</Text>
-              <Text style={small}>{recipe()!.output.size+" · "+recipe()!.output.length+" · "+recipe()!.output.space+" · Q"+recipe()!.output.quality}</Text>
-              {recipe()!.output.credit?<Text style={small}>{t("Watermark")+" · "+recipe()!.output.credit.content+" · "+t(recipe()!.output.credit.position)}</Text>:null}
-              {recipe()!.output.keep_exif||recipe()!.output.keep_xmp?<Text style={{color:"#963c21"}}>
+              <Text style={title()}>{recipe()!.name+" · "+recipe()!.files+" · "+recipe()!.output.format}</Text>
+              <Text style={small()}>{recipe()!.first+" … "+recipe()!.last}</Text>
+              <Text style={small()}>{recipe()!.target+" · "+recipe()!.template}</Text>
+              <Text style={small()}>{[recipe()!.style,...recipe()!.adjustments].filter(Boolean).join(", ")}</Text>
+              <Text style={small()}>{recipe()!.output.size+" · "+recipe()!.output.length+" · "+recipe()!.output.space+" · Q"+recipe()!.output.quality}</Text>
+              {recipe()!.output.credit?<Text style={small()}>{t("Watermark")+" · "+recipe()!.output.credit.content+" · "+t(recipe()!.output.credit.position)}</Text>:null}
+              {recipe()!.output.keep_exif||recipe()!.output.keep_xmp?<Text style={{color:palette().danger}}>
                 {t("Metadata may include GPS and author details.")+" "+(recipe()!.output.keep_exif?"EXIF ":"")+(recipe()!.output.keep_xmp?"XMP":"")}
               </Text>:null}
               <Button active text="Run reviewed batch" press={()=>batchRecipe("runRecipe")}/>
             </View>:null}
           </View> : null}
           {right() === "Show" ? <View style={{gap: 9}}>
-            <Text style={title}>{t("Display")}</Text>
+            <Text style={title()}>{t("Display")}</Text>
             <Button text="Current display" active={!monitor()} press={()=>monitor.set("")}/>
             {displays().map(d=><Button literal text={d.name||d.id} active={monitor()===d.id} press={()=>monitor.set(d.id)}/>)}
             <Button text="Full screen" active={projecting()} press={fullScreen}/>
-            <Text style={title}>{t("Slideshow")}</Text>
-            <Text style={small}>{t("Show developed photos on this page, in the current sort order.")}</Text>
+            <Text style={title()}>{t("Slideshow")}</Text>
+            <Text style={small()}>{t("Show developed photos on this page, in the current sort order.")}</Text>
             {field("seconds", "Seconds per photo")}
             <Button text="Loop" active={sheet().loop} press={() => sheet.set({...sheet(), loop: !sheet().loop})} />
           </View> : null}
           {right() === "Video" ? <View style={{gap: 9}}>
-            <Text style={title}>{t("Video tools")}</Text>
-            <Text style={small}>{t("Select a video and choose View / Compare. Use its source frame rate for stepping. Seeking accuracy depends on the system decoder.")}</Text>
+            <Text style={title()}>{t("Video tools")}</Text>
+            <Text style={small()}>{t("Select a video and choose View / Compare. Use its source frame rate for stepping. Seeking accuracy depends on the system decoder.")}</Text>
             {field("fps", "Frames per second")}
             {field("ffmpeg", "Installed FFmpeg · absolute path")}
             {field("videoOutput", "New .png frame or .mp4 clip path")}
@@ -1063,11 +1065,11 @@ function Studio() {
               <Button text={"In   " + lookup("in")} press={() => change("in", time().toFixed(3))} />
               <Button text={"Out   " + lookup("out")} press={() => change("out", time().toFixed(3))} />
             </View>
-            <Text style={small}>{t("Stream copy may start at an earlier keyframe.")}</Text>
+            <Text style={small()}>{t("Stream copy may start at an earlier keyframe.")}</Text>
             <Button text="Save clip" press={() => videoExport(false)} />
           </View> : null}
           {right() === "Print" ? <View style={{gap: 9}}>
-            <Text style={title}>{t("Print layout")}</Text>
+            <Text style={title()}>{t("Print layout")}</Text>
             <Choices values={["A3","A4","A5","Letter","4x6"]} value={sheet().paper} choose={s => sheet.set({...sheet(),paper: s})} />
             <View style={row}>
               <Button text="Landscape" active={sheet().landscape} press={() => sheet.set({...sheet(),landscape: !sheet().landscape})} />
@@ -1080,7 +1082,7 @@ function Studio() {
             <Button text="Output sharpening" active={sheet().sharpen} press={() => sheet.set({...sheet(), sharpen: !sheet().sharpen})} />
             <Button text="Preview first page" press={() => printSheet("sheet")} />
             {proofPage().src ? <Image src={proofPage().src} style={{width: 265,height: 350,objectFit: "contain",backgroundColor: "#dfebe9"}} /> : null}
-            {proofPage().pages ? <Text style={small}>{String(proofPage().pages) + " pages"}</Text> : null}
+            {proofPage().pages ? <Text style={small()}>{String(proofPage().pages) + " pages"}</Text> : null}
             {field("pdf","New PDF · absolute file path")}
             <Button active text="Save print PDF" press={() => printSheet("print")} />
             {proofPage().url ? <Button text="Open PDF to print" press={async () => {
@@ -1092,7 +1094,7 @@ function Studio() {
           {incoming().length?<View style={{gap:7}}>
             <Button text="Review upload" active={uploadOffset()>=0} press={()=>uploadOffset.set(uploadOffset()>=0?-1:0)}/>
             {uploadOffset()>=0?<View style={row}>
-              <Text style={small}>{t("Imported files")+" · "+(uploadOffset()+1)+"–"+Math.min(uploadOffset()+32,incoming().length)+" / "+incoming().length}</Text>
+              <Text style={small()}>{t("Imported files")+" · "+(uploadOffset()+1)+"–"+Math.min(uploadOffset()+32,incoming().length)+" / "+incoming().length}</Text>
               {uploadOffset()>0?<Button text="Previous" press={()=>uploadOffset.set(uploadOffset()-32)}/>:null}
               {uploadOffset()+32<incoming().length?<Button text="Next" press={()=>uploadOffset.set(uploadOffset()+32)}/>:null}
               <Button text="Use current selection" press={()=>uploadOffset.set(-1)}/>
@@ -1100,17 +1102,17 @@ function Studio() {
           </View>:null}
           <UploadPanel bridge={cloud} root={page().root} paths={uploadOffset()>=0?incoming().slice(uploadOffset(),uploadOffset()+32):selected()} />
             {batch().root===page().root ? <View style={row}>
-              <Text style={small}>{batch().summary}</Text>
+              <Text style={small()}>{batch().summary}</Text>
               {batch().active?<Button text="Cancel exports" press={()=>submit("cancelExports")}/>:null}
             </View>:null}
             <Button text="Save failure report" press={() => submit("failures")} />
-            {jobs().length === 0 ? <Text style={small}>{t("No export tasks")}</Text> : null}
-            {jobs().map(j => <View style={{padding: 8, backgroundColor: "#edf4f0", gap: 5}}>
-              <Text style={title}>{j.source}</Text>
-              <Text style={small}>{j.state}</Text>
-              {j.destination?<Text style={small}>{j.destination}</Text>:null}
+            {jobs().length === 0 ? <Text style={small()}>{t("No export tasks")}</Text> : null}
+            {jobs().map(j => <View style={{padding: 8, backgroundColor: palette().background, gap: 5}}>
+              <Text style={title()}>{j.source}</Text>
+              <Text style={small()}>{j.state}</Text>
+              {j.destination?<Text style={small()}>{j.destination}</Text>:null}
               {j.state==="queued"&&!batch().active?<Button text="Resume export" press={()=>submit("resumeExport",{id:j.id})}/>:null}
-              {j.error ? <Text style={{color: "#992b0a"}}>{j.error}</Text> : null}
+              {j.error ? <Text style={{color: palette().danger}}>{j.error}</Text> : null}
               {["failed", "interrupted", "cancelled"].includes(j.state) ? <View style={row}>
                 <Button text="Retry" press={() => submit("retry", {id: j.id})} />
                 <Button text="Skip" press={() => submit("skip", {id: j.id})} />
@@ -1120,8 +1122,8 @@ function Studio() {
         </View></Scroll>
       </View> : null}
     </View>
-    <View style={{...row, padding: 10, backgroundColor: "#ffffff"}}>
-      <Text style={{...small, flex: 1, color: failure() ? "#a32f12" : ink}}>{failure() || progress() || notice()}</Text>
+    <View style={{...row, padding: 10, backgroundColor: palette().surface}}>
+      <Text style={{...small(), flex: 1, color: failure() ? palette().danger : palette().text}}>{failure() || progress() || notice()}</Text>
       {pending() > 0 ? <Button text="Cancel" press={() => backend.command("cancel")} /> : null}
     </View>
   </View>;
