@@ -23,13 +23,14 @@ pub use handoff::{
 pub use pairing::{PairError, Paired, Pairing, PairingStore, RenameError};
 pub use session::{LinkMode, PtpSession, SessionConfig, RECONNECT_LIMIT};
 
-pub mod ptp;
-pub mod live;
-mod monitor;
 mod conditions;
+pub mod live;
+mod log_views;
+mod monitor;
+pub mod ptp;
 pub mod ptpip;
 pub mod usb;
 
-pub mod transfer;
-pub mod rules;
 pub mod controller;
+pub mod rules;
+pub mod transfer;

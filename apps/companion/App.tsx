@@ -76,6 +76,7 @@ function Companion() {
   let body!: ScrollRef;
   const frame = signal<Data|null>(null);
   const grid = signal(false);
+  const logFamily=signal("Library LUT");
   const frozen = signal(false);
   const frameWidth = signal(240);
   const externalEdge=signal(1280);
@@ -679,11 +680,22 @@ function Companion() {
                     frozen.set(false);doCamera("monitor",{mode});
                   }}/>)}
               </View>
-              {field("look","Library LUT · .cube")}
               <View style={row}>
-                {["Look","Compare"].map(mode=><Button text={mode==="Compare"?"Split LUT":"View LUT"} active={state().monitor===mode} press={()=>{
-                  frozen.set(false);doCamera("monitor",{mode,path:get("look").trim()});
-                }}/>)}
+                {["Library LUT","N-Log","Log3G10"].map(family=><Button text={family} active={logFamily()===family} press={()=>logFamily.set(family)}/>)}
+              </View>
+              {logFamily()==="Library LUT"?field("look","Library LUT · .cube"):<View style={{gap:6}}>
+                <Text style={note()}>{t("Z-nsh preview looks. Use only with matching log input. Choose Original for a normal camera preview.")}</Text>
+                <View style={row}>
+                  {(platform.logViews||[]).filter((l:Data)=>l.family===logFamily()).map((l:Data)=>
+                    <Button text={l.label} active={state().logView===l.id} press={()=>{
+                      frozen.set(false);doCamera("monitor",{mode:state().monitor==="Compare"?"Compare":"Look",path:"monitor:"+l.id});
+                    }}/>)}
+                </View>
+              </View>}
+              <View style={row}>
+                {logFamily()==="Library LUT"||(platform.logViews||[]).some((l:Data)=>l.family===logFamily()&&l.id===state().logView)?["Look","Compare"].map(mode=><Button text={mode==="Compare"?"Split LUT":"View LUT"} active={state().monitor===mode} press={()=>{
+                  frozen.set(false);doCamera("monitor",{mode,path:logFamily()==="Library LUT"?get("look").trim():"monitor:"+state().logView});
+                }}/>):null}
                 {frame()?.src?<Button text={frozen()?"Resume":"Freeze frame"} press={()=>frozen.set(!frozen())}/>:null}
                 {frozen()&&frame()?.src?<Button text="Save preview copy" press={()=>doCamera("saveView",{src:frame()!.src})}/>:null}
               </View>

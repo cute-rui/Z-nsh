@@ -4,6 +4,11 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Library LUT":["图库 LUT", "ライブラリ LUT"],
+  "Soft":["柔和", "ソフト"],
+  "Muted":["低饱和", "低彩度"],
+  "Contrast":["对比度", "コントラスト"],
+  "Z-nsh preview looks. Use only with matching log input. Choose Original for a normal camera preview.":["Z-nsh 监看效果仅适用于对应的 Log 输入。普通相机预览请选择原始画面。", "Z-nsh のプレビューは対応するログ入力専用です。通常のカメラ映像にはオリジナルを選んでください。"],
   "Display clipping":["显示裁切警告", "表示のクリッピング"],
   "Native preview · warnings off":["原生预览 · 警告已关闭", "標準プレビュー · 警告オフ"],
   "GPU preview":["GPU 预览", "GPU プレビュー"],

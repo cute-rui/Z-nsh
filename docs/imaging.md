@@ -179,3 +179,12 @@ Create a separate `standard-ab.json` beside the other manifests. Include `versio
 
 A negative `linearMinusEncodedFullRmse` favors the linear path. Inspect the per-capture errors and highlight clipping before drawing conclusions. Sub-0.5% error requires measurements on physical captures. The test chart supplies known input pixels and synthetic references. It exercises demosaicing, split integrity and scoring without reproducing a vendor's sensor corrections, denoising or tone decisions. This experiment leaves the installed converter and release gate unchanged.
 
+
+## Log preview looks
+
+Open **Remote** during live view and choose **N-Log** or **Log3G10**. Select a look, then use **Split LUT** to inspect the incoming image beside the result. Return to **Original** for an ordinary sRGB feed. Choose **Library LUT** to load a separate RGB cube file.
+
+The five N-Log and eight Log3G10 options are original Z-nsh display transforms. They follow the [Nikon N-Log specification](https://download.nikonimglib.com/archive3/deHU500g8zYS03Crat379bMLUc33/N-Log_Specification_%28En%2901.pdf) and the [REDWideGamutRGB and Log3G10 white paper](https://docs.red.com/955-0187/PDF/915-0187%20Rev-C%20%20%20RED%20OPS%2C%20White%20Paper%20on%20REDWideGamutRGB%20and%20Log3G10.pdf). Each expects normalized full-range log RGB with the specified input primaries. Camera previews that already have a display transform, different range scaling or clipped channels cannot reproduce the original log signal.
+
+Each 33³ table is generated on first use and cached in memory. The renderer converts to linear sRGB primaries, applies exposure, contrast and a highlight shoulder around 18% gray, limits chroma and encodes for an sRGB preview. Both sets include Natural, Soft, Contrast and ±1 EV alternatives. The RED set also includes Vivid, Muted and Monochrome. The look is visible in an explicitly saved preview copy. It has no effect on the camera, imported assets, sidecars or subsequent exports.
+

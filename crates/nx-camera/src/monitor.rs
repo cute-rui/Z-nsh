@@ -31,12 +31,18 @@ enum Mode {
 #[derive(Default)]
 struct Look {
     mode: Mode,
-    cube: Option<Cube>,
+    cube: Option<Arc<Cube>>,
 }
 impl Look {
     fn load(root: &Path, mode: Mode, name: &str) -> Result<Self> {
         if !matches!(mode, Mode::Look | Mode::Compare) {
             return Ok(Self { mode, cube: None });
+        }
+        if let Some(id) = name.strip_prefix("monitor:") {
+            return Ok(Self {
+                mode,
+                cube: Some(crate::log_views::lookup(id).context("Unknown display look")?),
+            });
         }
         ensure!(
             name.to_lowercase().ends_with(".cube"),
@@ -58,7 +64,7 @@ impl Look {
         ensure!(text.len() <= 24 << 20, "LUT is too large");
         Ok(Self {
             mode,
-            cube: Some(Cube::parse(&text).map_err(anyhow::Error::msg)?),
+            cube: Some(Arc::new(Cube::parse(&text).map_err(anyhow::Error::msg)?)),
         })
     }
     fn paint(&self, image: &mut image::RgbImage) -> [u32; 32] {
@@ -229,6 +235,54 @@ impl Monitor {
 mod tests {
     use super::*;
     use image::{Rgb, RgbImage};
+    #[test]
+    #[ignore = "CI release measurements"]
+    fn monitor_latency_720p() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let source = RgbImage::from_fn(1280, 720, |x, y| {
+            Rgb([(x / 5) as u8, (y / 3) as u8, ((x + y) / 8) as u8])
+        });
+        let mut jpeg = vec![];
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90).encode_image(&source)?;
+        for name in [
+            "Original",
+            "Histogram",
+            "Zebra",
+            "FalseColor",
+            "Peaking",
+            "Look",
+            "Compare",
+        ] {
+            let begin = Instant::now();
+            let mode = serde_json::from_value(json!(name))?;
+            let look = Look::load(root.path(), mode, "monitor:r-natural")?;
+            let prepare = begin.elapsed();
+            let mut paint = Vec::new();
+            let mut total = Vec::new();
+            for _ in 0..5 {
+                let mut input = source.clone();
+                let start = Instant::now();
+                if mode != Mode::Original {
+                    std::hint::black_box(look.paint(&mut input));
+                }
+                paint.push(start.elapsed());
+                let frame = Frame {
+                    jpeg: jpeg.clone(),
+                    width: 1280,
+                    height: 720,
+                    area: None,
+                };
+                let start = Instant::now();
+                std::hint::black_box(look.preview(frame, false, 10)?);
+                total.push(start.elapsed());
+            }
+            paint.sort();
+            total.sort();
+            println!("720p monitor {name}, prepare {prepare:?}, median paint {:?}, median JPEG to UI packet {:?}",paint[2],total[2]);
+        }
+        Ok(())
+    }
+
     #[test]
     fn adaptive_preview_limits_resolution_and_preserves_frame_ratio() -> Result<()> {
         let mut jpeg = Vec::new();

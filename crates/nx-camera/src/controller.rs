@@ -474,7 +474,7 @@ impl<P: Platform> Worker<P> {
     fn reset_frame(&mut self) {
         self.focus_area = None;
         self.monitor.reset();
-        self.send(json!({"monitor":"Original"}));
+        self.send(json!({"monitor":"Original","logView":""}));
         self.bad_frames = 0;
     }
     fn stop_external(&mut self) {
@@ -945,7 +945,7 @@ impl<P: Platform> Worker<P> {
                     text("mode"),
                     text("path"),
                 )?;
-                self.send(json!({"monitor":text("mode")}));
+                self.send(json!({"monitor":text("mode"),"logView":text("path").strip_prefix("monitor:").unwrap_or("")}));
             }
             "browse" => self.browse(number("offset")?.try_into()?)?,
             "deleteFile" | "protectFile" => {
@@ -1484,7 +1484,7 @@ impl Controller {
             return self.frame.lock().unwrap().take().unwrap_or_default();
         }
         if text == "config" {
-            return json!({"port":nx_contract::DEFAULT_PTP_PORT,"android":cfg!(target_os="android")}).to_string();
+            return json!({"port":nx_contract::DEFAULT_PTP_PORT,"android":cfg!(target_os="android"),"logViews":crate::log_views::list()}).to_string();
         }
         let Ok(r) = serde_json::from_str::<Value>(text) else {
             return "Invalid request".into();

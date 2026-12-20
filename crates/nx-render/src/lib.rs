@@ -1130,6 +1130,27 @@ pub struct Cube {
     maximum: [f64; 3],
 }
 impl Cube {
+    /// Build a full-domain display LUT, using the same interpolation as a
+    /// library cube. A generated look is never a calibrated camera profile.
+    pub fn monitor_33(sample: impl Fn([f64; 3]) -> [u16; 3]) -> Self {
+        let mut rows = Vec::with_capacity(33usize.pow(3));
+        for r in 0..33 {
+            for g in 0..33 {
+                for b in 0..33 {
+                    rows.push(sample([r, g, b].map(|v| f64::from(v) / 32.0)));
+                }
+            }
+        }
+        Self {
+            lattice: ProfileLut {
+                size: 33,
+                samples: rows,
+            },
+            minimum: [0.; 3],
+            maximum: [1.; 3],
+        }
+    }
+
     pub fn parse(text: &str) -> Result<Self, &'static str> {
         let mut size = 0usize;
         let (mut minimum, mut maximum) = (None, None);

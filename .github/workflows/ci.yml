@@ -95,6 +95,8 @@ jobs:
         env:
           NX_TRANSFER_REPORT: ${{ runner.temp }}/transfer-rate.json
         run: cargo test --locked --release -p nx-camera --test network -- --ignored --nocapture
+      - name: Record 720p monitoring overlay and JPEG pipeline timings
+        run: cargo test --locked --release -p nx-camera --lib monitor_latency_720p -- --ignored --nocapture
       - name: Edit and export 100 million pixels
         env:
           NX_EDITOR_REPORT: ${{ runner.temp }}/editor-memory.json
