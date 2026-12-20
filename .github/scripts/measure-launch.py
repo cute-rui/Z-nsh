@@ -35,12 +35,19 @@ for scale, font in [(1, "1"), (1, "1.5"), (2, "1")]:
             if app.poll() is not None:
                 raise SystemExit("Package closed after showing its window")
             image = out / f"scale-{scale}-font-{font}.png"
-            subprocess.run(["import", "-silent", "-window", "root", str(image)], check=True, timeout=20)
-            colors = int(subprocess.check_output(["identify", "-format", "%k", str(image)]))
+            surface = Path(home) / "display.png"
+            subprocess.run(["import", "-silent", "-window", "root", str(surface)], check=True, timeout=20)
+            subprocess.run(["convert", str(surface), "-trim", "+repage", str(image)], check=True, timeout=20)
+            width, height, colors = map(int, subprocess.check_output(
+                ["identify", "-format", "%w %h %k", str(image)]).split())
+            # The unconfigured Linux host can open at phone width and leave
+            # just a sliver of usable space between the two tool panels.
+            if width < 930 * scale or height < 590 * scale:
+                raise SystemExit(f"Clipped workstation at {scale}x: {width}x{height}")
             if colors < 32:
                 raise SystemExit("Blank workstation surface")
             report.append(dict(windowMs=seen, targetMs=4000, gdkScale=scale,
-                               gdkDpiScale=font, colors=colors))
+                               gdkDpiScale=font, width=width, height=height, colors=colors))
             print(json.dumps(report[-1]))
         finally:
             if app.poll() is None:

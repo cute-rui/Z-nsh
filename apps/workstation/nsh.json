@@ -11,6 +11,11 @@
       "path": "../sync-panel"
     }
   },
+  "window": {
+    "defaultSize": { "width": 1280, "height": 800 },
+    "minSize": { "width": 940, "height": 600 },
+    "restoreBounds": true
+  },
   "capabilities": {
     "picker": true,
     "windows": true
