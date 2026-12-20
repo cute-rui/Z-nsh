@@ -111,6 +111,7 @@ fn portable_preferences_and_templates_reopen_and_table_export_quotes_metadata() 
     let mut prefs = Preferences {
         language: "日本語".into(),
         thumbnails: 188,
+        panel: vec!["iso".to_string(), "camera".to_string()],
         color_thumbnails: true,
         relative: true,
         ..Default::default()
@@ -122,6 +123,9 @@ fn portable_preferences_and_templates_reopen_and_table_export_quotes_metadata() 
         .insert("First photo".into(), "CTRL+N".into());
     assert!(library.save_preferences(&prefs, None).is_err());
     prefs.shortcuts.clear();
+    prefs.panel.push("iso".into());
+    assert!(library.save_preferences(&prefs, None).is_err());
+    prefs.panel.pop();
     prefs.monitor = "/private/monitor.icc".into();
     assert!(library.save_preferences(&prefs, None).is_err());
     let patch = json!({"author":"=disallowed","rights":"A, \"B\"","caption":null});
@@ -135,6 +139,7 @@ fn portable_preferences_and_templates_reopen_and_table_export_quotes_metadata() 
     assert_eq!(loaded.language, "日本語");
     assert!(loaded.color_thumbnails && loaded.relative);
     assert_eq!(loaded.thumbnails, 188);
+    assert_eq!(loaded.panel, ["iso", "camera"]);
     assert_eq!(loaded.shortcuts.len(), 1);
     let backup = root.join("prefs.json");
     library.save_preferences(&loaded, Some(&backup))?;

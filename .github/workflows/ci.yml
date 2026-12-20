@@ -24,9 +24,11 @@ jobs:
       - name: Round trip 10-bit HLG and PQ through an isolated HEVC codec
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libheif-dev libheif-plugin-x265 libheif-plugin-libde265
+          sudo apt-get install -y --no-install-recommends libheif-dev libheif-plugin-x265 libheif-plugin-libde265 libimage-exiftool-perl
           c++ -std=c++17 -O2 tools/heif/nxheif.cpp -o "$RUNNER_TEMP/nxheif" $(pkg-config --cflags --libs libheif)
           NX_HEIF_TEST="$RUNNER_TEMP/nxheif" cargo test --locked -p nx-studio --lib real_heif_codec_round_trip -- --ignored --nocapture
+      - name: Read shared XMP fields in ExifTool
+        run: cargo test -p nx-core --locked --lib read_iptc_with_exiftool -- --ignored --nocapture
       - name: Verify frame extraction and keyframe clip export
         run: |
           if ! command -v ffmpeg >/dev/null; then

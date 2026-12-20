@@ -1,6 +1,7 @@
 import { palette, focusRing, highContrast, toggleContrast, byteSize } from "sync-panel";
 import { Projection, soundtrack, tracks, transitions } from "./Show";
 import { Places, degrees, type PlacesPage } from "./Places";
+import { CurveEditor } from "./CurveEditor";
 import { DevelopCanvas, automatic, temperatures } from "./Develop";
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
 import { VoiceMemo, Comparison, Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, ReleaseGate, SyncPanel, language, t, libraryRevision } from "sync-panel";
@@ -30,6 +31,14 @@ const colors = ["#83949b", "#db4845", "#da792e", "#dabc36", "#88b13a", "#3daf78"
 const baseFilter = { children: true, folder: "", sort: "Name", offset: 0 };
 const editable = ["JPEG", "TIFF", "BMP", "PNG", "WebP"];
 const spaces = ["sRGB", "Adobe RGB", "Display P3", "BT.2020"];
+const groups:Record<string,string[]>={
+  "Camera":["make","camera","serial","software","shot_at","width","height","orientation"],
+  "Optics":["lensMake","lens","focal","equivalent","digitalZoom","distance","focusRange"],
+  "Exposure":["program","mode","metering","compensation","aperture","exposure","iso","flash"],
+  "Rendering":["scene","whiteBalance","light","colorSpace","contrast","saturation","sharpness"],
+  "Location":["gps","heading"]
+};
+const defaultPanel=Object.values(groups).flat();
 const tone = ["exposure", "brightness", "contrast", "highlights", "shadows", "whitePoint", "blackPoint", "saturation", "hue"];
 const details = ["wb.temp", "wb.tint", "sharpen.amount", "sharpen.radius", "sharpen.threshold", "midSharp", "clarity", "nr.luma", "nr.chroma", "lens.vignette", "lens.distortion", "lens.ca"];
 function Button(props: {literal?: boolean,  text: string, press: () => void, active?: boolean, dot?: string }) {
@@ -94,6 +103,28 @@ function Studio() {
   const active = () => page().files.find(a => a.path === selected()[0]);
   const edits = () => active()?.edits || {};
   const renderable = () => selected().length > 0 && page().files.every(a => !selected().includes(a.path) || editable.includes(a.format) || (page().heif && a.format==="HEIF") || (page().raw && a.format === "RAW"));
+  function availableOnAll(test:(item:Asset)=>boolean){
+    const items=page().files.filter(f=>selected().includes(f.path));
+    return items.length>0 && items.length===selected().length && items.every(test);
+  }
+  const model=(a?:Asset)=>String(a?.exif.camera||"").trim().toLowerCase();
+  const canMatch=()=>!!model(active()) && availableOnAll(a=>model(a)===model(active()));
+  const canCorrect=()=>availableOnAll(a=>/fish[ -]?eye/i.test(a.exif.lens||""));
+  const customPanel=signal<string[]>([]);
+  const choosing=signal(false);
+  const infoKeys=()=>customPanel().length?customPanel():defaultPanel;
+  const exifValue=(k:string)=>{
+    const f=active();
+    if(k==="gps")return f?.location?.gps?degrees(f.location.gps):"";
+    if(k==="heading")return f?.location?.heading!=null?f.location.heading.toFixed(1)+"°":"";
+    return String(f?.exif[k]??"");
+  };
+  function moveField(i:number,step:number){
+    const items=infoKeys().slice();
+    const field=items.splice(i,1)[0];
+    items.splice(i+step,0,field);
+    customPanel.set(items);
+  }
   const root = signal("");
   const directories=signal<Fields|null>(null);
   const location=signal<{folder:string,names:string[]}|null>(null);
@@ -390,6 +421,7 @@ function Studio() {
   }
   function preferences(p: Fields) {
     if (!setBindings(p.shortcuts)) return;
+    customPanel.set((p.panel||[]).filter((k:string)=>defaultPanel.includes(k)));choosing.set(false);
     language.set(p.language); edge.set(p.thumbnails); gap.set(p.gap); extra.set(p.info); layout.set(p.grid);
     change("display",p.monitor); change("printer",p.printer); change("seconds",String(p.seconds));
     manageThumbnails.set(!!p.color_thumbnails);
@@ -397,7 +429,7 @@ function Studio() {
   }
   function saveSettings(action: string) {
     submit(action,{target: lookup("settingsFile"),patch: {
-      version:1, language:language(), thumbnails:edge(), gap:gap(), grid:layout(), info:extra(),
+      version:1, language:language(), thumbnails:edge(), gap:gap(), grid:layout(), info:extra(), panel:customPanel(),
       color_space:output().space, monitor:lookup("display"), printer:lookup("printer"),
       relative:!!output().relative,color_thumbnails:manageThumbnails(),
       shortcuts:custom(), seconds:Number(lookup("seconds")), loop_show:!!sheet().loop,
@@ -987,7 +1019,7 @@ function Studio() {
             {page().root?<LocalTrash plan={namePlan()} root={page().root} revision={page().revision} paths={selected()} protected={!!edits().protect} items={trash()} send={submit}/>:null}
             {renderable() ? <View style={{gap: 10}}>
               <Button text="Auto contrast and white balance" press={() => apply("auto")} />
-              <Choices values={["Light", "Detail", "Geometry", "White balance", "Masks", "Color", "Presets", "Advanced"]} value={section()} choose={s => {mark.set("");section.set(s);if(s==="Color")readMixer();}} />
+              <Choices values={["Light", "Curves", "Detail", "Geometry", "White balance", "Masks", "Color", "Presets", "Advanced"]} value={section()} choose={s => {mark.set("");section.set(s);if(s==="Color")readMixer();}} />
               {section() === "Light" || section() === "Detail" ? (section() === "Light" ? tone : details).map(k =>
                 <View style={row}>
                   <View style={{flex: 1}}><Text style={small()}>{k}</Text></View>
@@ -996,6 +1028,8 @@ function Studio() {
                   <Button text="+" press={() => adjust(k, +(value(k) + step(k)).toFixed(2))} />
                 </View>
               ) : null}
+              {section()==="Curves"?<CurveEditor adjust={edits().adjust||{}} selection={JSON.stringify([page().root,selected(),scope()])}
+                save={(key,points)=>edit({adjust:{[key]:points}})}/>:null}
               {section()==="Light"?<View style={{gap:7}}>
                 <Text style={title()}>{t("Adaptive lighting")}</Text>
                 <Text style={small()}>{t("HS uses pixel brightness. HQ also measures surrounding light.")}</Text>
@@ -1033,7 +1067,7 @@ function Studio() {
                   <View style={row}>{[-10,-1,0,1,10].map(n=>
                     <Button text={n>0?"+"+n:String(n)} press={()=>adjust(k,n===0?0:Math.min(100,Math.max(-100,value(k)+n)))}/>)}</View>
                 </View>)}
-                {/fish[ -]?eye/i.test(active()?.exif.lens||"")?<View style={{gap:4}}>
+                {canCorrect()?<View style={{gap:4}}>
                   <Text style={small()}>{t("Fisheye correction")}</Text>
                   <View style={row}>{[0,25,50,75,100].map(n=>
                     <Button text={String(n)} active={value("lens.fisheye")===n} press={()=>adjust("lens.fisheye",n)}/>)}</View>
@@ -1148,7 +1182,7 @@ function Studio() {
                 {field("style", "Profile ID in color-profiles")}
                 <View style={row}>
                   <Button text="Set profile" press={()=>apply("setProfile",{name:lookup("style")})}/>
-                  <Button text="Match camera" press={()=>apply("setProfile",{name:lookup("style"),patch:{camera:true}})}/>
+                  {canMatch()?<Button text="Match camera" press={()=>apply("setProfile",{name:lookup("style"),patch:{camera:true}})}/>:null}
                 </View>
                 <Text style={small()}>{t("Camera mode checks the profile model against the selected files.")}</Text>
                 {field("profileFile","Profile JSON · absolute path")}
@@ -1193,14 +1227,14 @@ function Studio() {
             </View>
             {copiedPlace()?<Text style={small()}>{t("Paste location")+" · "+degrees(copiedPlace())}</Text>:null}
             <Text style={small()}>{t("Original EXIF stays unchanged. Copies omit EXIF after location edits.")}</Text>
-            {["headline", "caption", "author", "rights", "subject", "gps", "captureTime"].map(k =>
+            {["title","headline","caption","author","rights","subject","contactEmail","sublocation","city","province","country","event","sceneCodes","gps","captureTime"].map(k =>
               <View style={{gap: 4}}>
-                <Field label={k === "subject" ? "Keywords · comma-separated" : k==="gps"?"Latitude,longitude · µ°":k}
-                  value={fields()["info." + k] ?? (k === "subject" ? (edits().subject || []).join(", ") : edits()[k] || "")}
+                <Field label={k === "subject" ? "Keywords · comma-separated" : k==="sceneCodes"?"Scene codes · six digits, comma-separated":k==="gps"?"Latitude,longitude · µ°":k}
+                  value={fields()["info." + k] ?? (["subject","sceneCodes"].includes(k) ? (edits()[k] || []).join(", ") : edits()[k] || "")}
                   change={v => change("info." + k, v)} />
                 <Button text={"Save " + k} press={() => {
                   const s = fields()["info." + k];
-                  if (s !== undefined) edit({[k]: !s ? null : k === "subject" ? s.split(",").map((v: string) => v.trim()).filter(Boolean) : s});
+                  if (s !== undefined) edit({[k]: !s ? null : ["subject","sceneCodes"].includes(k) ? s.split(",").map((v: string) => v.trim()).filter(Boolean) : s});
                 }} />
               </View>
             )}
@@ -1209,7 +1243,7 @@ function Studio() {
             {field("metadataFields","Fields as JSON · null clears a field")}
             <Button text="Copy current fields" press={() => {
               const values: Fields = {};
-              for (const k of ["author","rights","subject","caption","headline","gps","captureTime"]) if (edits()[k] !== undefined) values[k] = edits()[k];
+              for (const k of ["title","author","rights","subject","caption","headline","contactEmail","sublocation","city","province","country","event","sceneCodes","gps","captureTime"]) if (edits()[k] !== undefined) values[k] = edits()[k];
               change("metadataFields",JSON.stringify(values));
             }} />
             <View style={row}>
@@ -1225,7 +1259,28 @@ function Studio() {
             {field("tablePath","New CSV or TXT · absolute path")}
             <Button text={selected().length ? "Export selected rows" : "Export entire catalog"} press={() => submit("table",{target:lookup("tablePath"), name:lookup("tableColumns")})} />
             <Text style={title()}>{t("EXIF")}</Text>
-            {Object.entries(active()?.exif || {}).map(([k, v]) => <Text style={small()}>{k + "   " + String(v)}</Text>)}
+            <Button text="Choose visible fields" active={choosing()} press={()=>choosing.set(!choosing())}/>
+            {choosing()?<View style={{gap:6}}>
+              <Text style={small()}>{t("Choose fields in display order, then save settings.")}</Text>
+              {infoKeys().map((k,i)=><View style={row}>
+                <Button text={k} active press={()=>{
+                  if(infoKeys().length>1)customPanel.set(infoKeys().filter(key=>key!==k));
+                }}/>
+                {i>0?<Button text="↑" press={()=>moveField(i,-1)}/>:null}
+                {i<infoKeys().length-1?<Button text="↓" press={()=>moveField(i,1)}/>:null}
+              </View>)}
+              <View style={row}>
+                {defaultPanel.filter(k=>!infoKeys().includes(k)).map(k=>
+                  <Button text={"+ "+k} press={()=>customPanel.set([...infoKeys(),k])}/>)}
+              </View>
+              <Button text="Use grouped fields" press={()=>customPanel.set([])}/>
+              <Button text="Save settings" active press={()=>saveSettings("preferences")}/>
+            </View>:null}
+            {customPanel().length?customPanel().map(k=><Text style={small()}>{t(k)+"   "+(exifValue(k)||"—")}</Text>):
+              Object.keys(groups).map(name=>groups[name].some(k=>!!exifValue(k))?<View style={{gap:5}}>
+                <Text style={title()}>{t(name)}</Text>
+                {groups[name].map(k=>exifValue(k)?<Text style={small()}>{t(k)+"   "+exifValue(k)}</Text>:null)}
+              </View>:null)}
           </View> : null}
           {right() === "Export" ? <View style={{gap: 11}}>
             {field("destination", "Output directory · absolute path")}

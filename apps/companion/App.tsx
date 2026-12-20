@@ -953,11 +953,11 @@ function Companion() {
             </View>
             {field("presetName", "Adjustment set name")}
             <Button text="Apply preset" press={() => local("applyPreset", {name: get("presetName")})} />
-            {["headline","caption","rights","author","subject"].map(k => <View style={{gap: 6}}>
+            {["headline","caption","rights","author","subject","title","contactEmail","sublocation","city","province","country","event","sceneCodes"].map(k => <View style={{gap: 6}}>
               {field("meta." + k, k + "  ·  " + (original()?.edits[k] || ""))}
               <Button text={"Save " + k} press={() => {
                 const s = get("meta." + k);
-                if (s) local("edit", {patch: {[k]: k === "subject" ? s.split(",").map((v: string) => v.trim()) : s}});
+                if (s) local("edit", {patch: {[k]: ["subject","sceneCodes"].includes(k) ? s.split(",").map((v: string) => v.trim()) : s}});
               }} />
             </View>)}
             <Text style={title()}>{t("Metadata templates")}</Text>
@@ -965,7 +965,7 @@ function Companion() {
             <View style={row}>
               <Button text="Save template" press={() => {
                 const patch:Data={};
-                for (const key of ["headline","caption","author","rights","subject","gps","captureTime"]) {
+                for (const key of ["title","headline","caption","author","rights","subject","contactEmail","sublocation","city","province","country","event","sceneCodes","gps","captureTime"]) {
                   const value=original()?.edits[key];
                   if (value != null) patch[key]=value;
                 }

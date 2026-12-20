@@ -44,6 +44,8 @@ pub struct Preferences {
     pub language: String,
     pub thumbnails: u32,
     pub info: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub panel: Vec<String>,
     pub grid: String,
     pub gap: u32,
     pub color_space: String,
@@ -64,6 +66,7 @@ impl Default for Preferences {
             language: "English".into(),
             thumbnails: 148,
             info: false,
+            panel: vec![],
             grid: "Grid".into(),
             gap: 9,
             color_space: "Source".into(),
@@ -81,6 +84,14 @@ impl Default for Preferences {
 impl Preferences {
     pub fn validate(&self) -> Result<()> {
         ensure!(self.version == 1, "Unknown settings version");
+        let mut fields = BTreeSet::new();
+        ensure!(
+            self.panel.len() <= 64
+                && self.panel.iter().all(|k| (1..=32).contains(&k.len())
+                    && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    && fields.insert(k)),
+            "Invalid metadata panel"
+        );
         if let Some(settings) = &self.companion {
             settings.validate()?;
         }
@@ -143,6 +154,14 @@ fn template_name(name: &str) -> Result<String> {
     Ok(format!("presets/metadata-{name}.json"))
 }
 const FIELDS: &[&str] = &[
+    "title",
+    "sublocation",
+    "city",
+    "province",
+    "country",
+    "contactEmail",
+    "event",
+    "sceneCodes",
     "author",
     "rights",
     "subject",

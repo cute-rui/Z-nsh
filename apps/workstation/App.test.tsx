@@ -149,3 +149,19 @@ test("show keeps the previous pixels underneath each transition and fades audio 
   expect(gain(0,1250,true)).toBe(0.55);
   expect(gain(0.3,2000,false)).toBe(0);
 });
+
+import { insertKnot, moveKnot, type Point } from "./CurveEditor";
+
+test("curve gestures retain ordering, reject duplicates and stop at sixteen points",()=>{
+  const initial:Point[]=[[0,0],[1,1]];
+  const inserted=insertKnot(initial,[0.4,0.6]);
+  expect(inserted[1][1]).toBe(0.6);
+  expect(insertKnot(inserted,[0.4,0.9]).length).toBe(3);
+  const dragged=moveKnot(inserted,1,1.2,-1);
+  expect(dragged[1][0]<dragged[2][0]).toBe(true);
+  expect(dragged[1][1]).toBe(0);
+  expect(inserted[1][0]).toBe(0.4);
+  let full=initial;
+  for(let i=1;i<20;i++)full=insertKnot(full,[i/20,0.25]);
+  expect(full.length).toBe(16);
+});

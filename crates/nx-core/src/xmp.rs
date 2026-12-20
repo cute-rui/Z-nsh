@@ -6,6 +6,8 @@ use serde_json::{Map, Value};
 const NX: &str = "https://github.com/cute-rui/Z-nsh/ns/2/";
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const DC: &str = "http://purl.org/dc/elements/1.1/";
+const IPTC: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
+const EXT: &str = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/";
 const PS: &str = "http://ns.adobe.com/photoshop/1.0/";
 fn bad() -> SidecarError {
     SidecarError::Contract(Error::Shape)
@@ -44,6 +46,10 @@ pub fn sidecar_value(bytes: &[u8]) -> Result<Value, SidecarError> {
         let k = match (attr.namespace(), attr.name()) {
             (Some(NX), key) => key,
             (Some(PS), "Headline") => "headline",
+            (Some(IPTC), "Location") => "sublocation",
+            (Some(PS), "City") => "city",
+            (Some(PS), "State") => "province",
+            (Some(PS), "Country") => "country",
             (Some(RDF), "about") if attr.value().is_empty() => continue,
             (ns, local) => {
                 let expanded = format!("{{{}}}{local}", ns.unwrap_or_default());
@@ -77,14 +83,36 @@ pub fn sidecar_value(bytes: &[u8]) -> Result<Value, SidecarError> {
         }
     }
     for node in desc.children().filter(|n| n.is_element()) {
-        if node.tag_name().namespace() != Some(DC) {
-            return Err(bad());
-        }
-        let (key, list) = match node.tag_name().name() {
-            "subject" => ("subject", true),
-            "rights" => ("rights", false),
-            "description" => ("caption", false),
-            "creator" => ("author", false),
+        let (key, list) = match (node.tag_name().namespace(), node.tag_name().name()) {
+            (Some(IPTC), "CreatorContactInfo") => {
+                let mut fields = node.children().filter(|n| n.is_element());
+                let email = fields.next().ok_or_else(bad)?;
+                if fields.next().is_some()
+                    || !email.has_tag_name((IPTC, "CiEmailWork"))
+                    || email.children().any(|child| child.is_element())
+                    || node.attributes().any(|a| {
+                        a.namespace() != Some(RDF)
+                            || a.name() != "parseType"
+                            || a.value() != "Resource"
+                    })
+                    || out
+                        .insert(
+                            "contactEmail".into(),
+                            Value::String(email.text().unwrap_or_default().into()),
+                        )
+                        .is_some()
+                {
+                    return Err(bad());
+                }
+                continue;
+            }
+            (Some(IPTC), "Scene") => ("sceneCodes", true),
+            (Some(EXT), "Event") => ("event", false),
+            (Some(DC), "title") => ("title", false),
+            (Some(DC), "subject") => ("subject", true),
+            (Some(DC), "rights") => ("rights", false),
+            (Some(DC), "description") => ("caption", false),
+            (Some(DC), "creator") => ("author", false),
             _ => return Err(bad()),
         };
         let mut items: Vec<_> = node
@@ -140,25 +168,45 @@ pub fn sidecar_bytes(doc: &Value) -> Result<Vec<u8>, SidecarError> {
             "schema" | "rating" | "label" | "editor" | "styleId" | "crop" | "adjust"
             | "protect" | "gps" | "captureTime" => format!("nx:{k}"),
             "headline" => "photoshop:Headline".into(),
-            "subject" | "rights" | "caption" | "author" => {
+            "sublocation" => "Iptc4xmpCore:Location".into(),
+            "city" => "photoshop:City".into(),
+            "province" => "photoshop:State".into(),
+            "country" => "photoshop:Country".into(),
+            "contactEmail" => {
+                let email = escape(v.as_str().ok_or_else(bad)?);
+                elements.push_str(&format!(r#"<Iptc4xmpCore:CreatorContactInfo rdf:parseType="Resource"><Iptc4xmpCore:CiEmailWork>{email}</Iptc4xmpCore:CiEmailWork></Iptc4xmpCore:CreatorContactInfo>"#));
+                continue;
+            }
+            "sceneCodes" | "event" | "title" | "subject" | "rights" | "caption" | "author" => {
+                let lang = " xml:lang=\"x-default\"";
                 let (tag, container, attr) = match k.as_str() {
-                    "subject" => ("subject", "Bag", ""),
-                    "author" => ("creator", "Seq", ""),
-                    "rights" => ("rights", "Alt", " xml:lang=\"x-default\""),
-                    _ => ("description", "Alt", " xml:lang=\"x-default\""),
+                    "sceneCodes" => ("Iptc4xmpCore:Scene", "Bag", ""),
+                    "event" => ("Iptc4xmpExt:Event", "Alt", lang),
+                    "title" => ("dc:title", "Alt", lang),
+                    "subject" => ("dc:subject", "Bag", ""),
+                    "author" => ("dc:creator", "Seq", ""),
+                    "rights" => ("dc:rights", "Alt", lang),
+                    _ => ("dc:description", "Alt", lang),
                 };
-                elements.push_str(&format!("<dc:{tag}><rdf:{container}>"));
+                elements.push_str(&format!("<{tag}><rdf:{container}>"));
                 for value in v
                     .as_array()
                     .map(Vec::as_slice)
                     .unwrap_or(std::slice::from_ref(v))
                 {
+                    if k == "sceneCodes"
+                        && !value
+                            .as_str()
+                            .is_some_and(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_digit()))
+                    {
+                        return Err(bad());
+                    }
                     elements.push_str(&format!(
                         "<rdf:li{attr}>{}</rdf:li>",
                         escape(value.as_str().ok_or_else(bad)?)
                     ));
                 }
-                elements.push_str(&format!("</rdf:{container}></dc:{tag}>"));
+                elements.push_str(&format!("</rdf:{container}></{tag}>"));
                 continue;
             }
             _ if k.starts_with('{') && k.contains('}') => {
@@ -197,7 +245,7 @@ pub fn sidecar_bytes(doc: &Value) -> Result<Vec<u8>, SidecarError> {
         ))
     }
     let xml = format!(
-        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="{RDF}"><rdf:Description rdf:about="" xmlns:nx="{NX}" xmlns:dc="{DC}" xmlns:photoshop="{PS}"{properties}>{elements}</rdf:Description></rdf:RDF></x:xmpmeta>"#
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="{RDF}"><rdf:Description rdf:about="" xmlns:nx="{NX}" xmlns:dc="{DC}" xmlns:photoshop="{PS}" xmlns:Iptc4xmpCore="{IPTC}" xmlns:Iptc4xmpExt="{EXT}"{properties}>{elements}</rdf:Description></rdf:RDF></x:xmpmeta>"#
     );
     if sidecar_value(xml.as_bytes())? != *doc {
         return Err(bad());
@@ -241,4 +289,49 @@ fn foreign_attributes_survive_editing_and_parser_limits_apply() {
     assert!(sidecar_value(wrapped(31).as_bytes()).is_err());
     assert!(sidecar_value(format!("<!DOCTYPE x [<!ENTITY a 'x'>]>{raw}").as_bytes()).is_err());
     assert!(sidecar_value(format!("<x>{raw}{raw}</x>").as_bytes()).is_err());
+}
+
+#[cfg(test)]
+fn agency_fixture() -> Value {
+    serde_json::json!({"schema":2,"editor":"Z/2","title":"News & Sport","headline":"Final",
+        "sublocation":"Bay 3","country":"Japan","city":"Tokyo","province":"Tokyo",
+        "contactEmail":"desk@example.org","event":"Summer games","sceneCodes":["010100","010200"]})
+}
+
+#[test]
+fn extended_fields_stay_independent_after_a_round_trip() {
+    let mut doc = agency_fixture();
+    let bytes = sidecar_bytes(&doc).unwrap();
+    assert_eq!(sidecar_value(&bytes).unwrap(), doc);
+    doc["sceneCodes"] = serde_json::json!(["short"]);
+    assert!(sidecar_bytes(&doc).is_err());
+    let unsupported = String::from_utf8(bytes).unwrap().replace(
+        "</Iptc4xmpCore:CreatorContactInfo>",
+        "<Iptc4xmpCore:CiTelWork>555</Iptc4xmpCore:CiTelWork></Iptc4xmpCore:CreatorContactInfo>",
+    );
+    assert!(sidecar_value(unsupported.as_bytes()).is_err());
+}
+
+#[test]
+#[ignore = "requires the PR runner's ExifTool"]
+fn read_iptc_with_exiftool() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("agency.xmp");
+    std::fs::write(&path, sidecar_bytes(&agency_fixture()).unwrap()).unwrap();
+    let result = std::process::Command::new("exiftool")
+        .args(["-j", "-n", "-struct"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let result: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let x = &result[0];
+    println!("{x}");
+    assert_eq!(x["Title"], "News & Sport");
+    assert_eq!(x["Headline"], "Final");
+    assert_eq!(x["City"], "Tokyo");
+    assert_eq!(x["Location"], "Bay 3");
+    assert_eq!(x["Event"], "Summer games");
+    assert_eq!(x["Scene"], serde_json::json!(["010100", "010200"]));
+    assert_eq!(x["CreatorContactInfo"]["CiEmailWork"], "desk@example.org");
 }

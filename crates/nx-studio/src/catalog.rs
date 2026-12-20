@@ -109,6 +109,21 @@ pub(crate) fn metadata(path: &Path) -> Result<Value> {
             ("whiteBalance", Tag::WhiteBalance),
             ("exposure", Tag::ExposureTime),
             ("scene", Tag::SceneCaptureType),
+            ("program", Tag::ExposureProgram),
+            ("mode", Tag::ExposureMode),
+            ("compensation", Tag::ExposureBiasValue),
+            ("metering", Tag::MeteringMode),
+            ("distance", Tag::SubjectDistance),
+            ("focusRange", Tag::SubjectDistanceRange),
+            ("equivalent", Tag::FocalLengthIn35mmFilm),
+            ("light", Tag::LightSource),
+            ("colorSpace", Tag::ColorSpace),
+            ("software", Tag::Software),
+            ("lensMake", Tag::LensMake),
+            ("orientation", Tag::Orientation),
+            ("contrast", Tag::Contrast),
+            ("saturation", Tag::Saturation),
+            ("sharpness", Tag::Sharpness),
             ("flash", Tag::Flash),
             ("digitalZoom", Tag::DigitalZoomRatio),
             ("gpsLatitude", Tag::GPSLatitude),
@@ -174,13 +189,13 @@ impl Catalog {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         ensure!(
-            version <= 4,
+            version <= 5,
             "Newer library.db. Open this library with an updated workstation."
         );
         db.execute_batch(
             "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
         )?;
-        if version < 4 {
+        if version < 5 {
             if db.query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type='table'",
                 [],
@@ -204,8 +219,8 @@ impl Catalog {
             if version < 3 {
                 tx.execute_batch(include_str!("catalog-v3.sql"))?;
             }
-            // Parse DMS and direction directly from EXIF on the next refresh.
-            tx.execute_batch("UPDATE file SET mtime=-1; PRAGMA user_version=4;")?;
+            // Refresh grouped camera, metering and lens fields on the next refresh.
+            tx.execute_batch("UPDATE file SET mtime=-1; PRAGMA user_version=5;")?;
             tx.commit()?;
         }
         db.execute_batch(
