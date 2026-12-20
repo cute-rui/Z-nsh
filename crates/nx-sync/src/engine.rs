@@ -146,6 +146,9 @@ struct State {
     shares: BTreeMap<String, shares::Share>,
     #[serde(default)]
     cached: BTreeMap<String, (u64, u128, String)>,
+    /// Hash of each verified age envelope, saved with its authenticated base.
+    #[serde(default)]
+    verified: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Default)]
@@ -158,6 +161,8 @@ pub struct Report {
     /// Documents, replacements and trash operations applied on this device.
     pub applied: usize,
     pub uploaded: usize,
+    pub reused: usize,
+    pub upload_checkpoints: usize,
     pub deferred: BTreeMap<String, String>,
     pub published: bool,
 }
@@ -212,6 +217,15 @@ fn validate(path: &str, value: &Value) -> Result<()> {
     Ok(())
 }
 
+fn media_stamp(path: &Path) -> Result<(u64, u128)> {
+    let metadata = path.metadata()?;
+    let stamp = metadata
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| Error::LocalIo)?
+        .as_nanos();
+    Ok((metadata.len(), stamp))
+}
 fn digest(path: &Path) -> Result<String> {
     let mut sha = Sha256::new();
     std::io::copy(&mut File::open(path)?, &mut sha)?;
@@ -442,7 +456,7 @@ impl LibrarySync {
         self.save()
     }
 
-    fn unpack(&self, files: &Files) -> Result<(String, Records)> {
+    fn unpack(&self, files: &Files, report: &mut Report) -> Result<(String, Records)> {
         let header = files.get("vault.age").ok_or(Error::VaultMismatch)?;
         let vault = String::from_utf8(self.key.open(header)?).map_err(|_| Error::VaultMismatch)?;
         if !opaque(&vault)
@@ -455,14 +469,39 @@ impl LibrarySync {
             return Err(Error::VaultMismatch);
         }
         let mut records = Records::new();
+        report.reused = 0;
+        let known: BTreeMap<_, _> = self
+            .state
+            .base
+            .values()
+            .map(|item| (item.file(), item))
+            .collect();
+
         for (file, data) in files {
             if file == "vault.age" {
                 continue;
             }
-            let (owner, item): (String, Record) = serde_json::from_slice(&self.key.open(data)?)?;
-            if owner != vault || item.file() != *file {
-                return Err(Error::VaultMismatch);
-            }
+            // The vault header is always opened first. Only reuse a record
+            // when its exact ciphertext and its outer identity still match
+            // the last authenticated snapshot for this same library.
+            let item = if let Some(previous) = known.get(file).copied().filter(|_| {
+                self.state.vault.as_ref() == Some(&vault)
+                    && self
+                        .state
+                        .verified
+                        .get(file)
+                        .is_some_and(|hash| *hash == format!("{:x}", Sha256::digest(data)))
+            }) {
+                report.reused += 1;
+                previous.clone()
+            } else {
+                let (owner, item): (String, Record) =
+                    serde_json::from_slice(&self.key.open(data)?)?;
+                if owner != vault || item.file() != *file {
+                    return Err(Error::VaultMismatch);
+                }
+                item
+            };
             item.validate()?;
             self.path(&item.path)?;
             if records.insert(item.path.clone(), item).is_some() {
@@ -480,101 +519,146 @@ impl LibrarySync {
         Ok((vault, records))
     }
 
+    // Persist every allocated object ID before the first network write.
+    // Group small files but cap each batch's hashing work for large videos.
+    fn stage(&mut self, paths: &[String], report: &mut Report) -> Result<usize> {
+        let mut dirty = false;
+        let mut bytes = 0u64;
+        let mut count = 0;
+        for path in paths.iter().take(128) {
+            count += 1;
+            if kind(path) != Some(Kind::Media) || self.mode(path) == Policy::Off {
+                continue;
+            }
+            let source = self.path(path)?;
+            let (len, stamp) = media_stamp(&source)?;
+            let sha = match self.state.cached.get(path) {
+                Some((size, time, sha)) if *size == len && *time == stamp => sha.clone(),
+                _ => {
+                    bytes = bytes.saturating_add(len);
+                    let sha = digest(&source)?;
+                    self.state
+                        .cached
+                        .insert(path.clone(), (len, stamp, sha.clone()));
+                    sha
+                }
+            };
+            if !self
+                .state
+                .base
+                .get(path)
+                .and_then(|item| item.media.as_ref())
+                .is_some_and(|a| a.sha == sha)
+                && !self.state.uploads.get(path).is_some_and(|a| a.sha == sha)
+            {
+                self.state.uploads.insert(
+                    path.clone(),
+                    Asset {
+                        sha,
+                        size: len,
+                        object: id(),
+                    },
+                );
+                dirty = true;
+            }
+            if bytes >= 256 << 20 {
+                break;
+            }
+        }
+        if dirty {
+            self.save()?;
+            report.upload_checkpoints += 1;
+        }
+        Ok(count)
+    }
     fn scan(&mut self, media: Option<&dyn MediaStore>, report: &mut Report) -> Result<Records> {
         let mut local = self.state.base.clone();
         let mut files = vec![];
         walk(&self.root, &self.root, &mut files)?;
-        for path in files {
-            let p = self.path(&path)?;
-            let mut item = local
-                .get(&path)
-                .cloned()
-                .unwrap_or_else(|| Record::new(&path));
-            match kind(&path) {
-                Some(Kind::Document) => {
-                    let value = read_document(&p)?;
-                    validate(&path, &value)?;
-                    item.document = Some(value);
-                }
-                Some(Kind::Media) if self.mode(&path) != Policy::Off && media.is_some() => {
-                    let m = p.metadata()?;
-                    let stamp = m
-                        .modified()?
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_err(|_| Error::LocalIo)?
-                        .as_nanos();
-                    let sha = match self.state.cached.get(&path) {
-                        Some((len, t, s)) if *len == m.len() && *t == stamp => s.clone(),
-                        _ => digest(&p)?,
-                    };
-                    self.state
-                        .cached
-                        .insert(path.clone(), (m.len(), stamp, sha.clone()));
-                    if item.media.as_ref().is_none_or(|a| a.sha != sha) {
-                        let asset =
-                            self.state
-                                .uploads
-                                .entry(path.clone())
-                                .or_insert_with(|| Asset {
-                                    sha: sha.clone(),
-                                    size: m.len(),
-                                    object: id(),
-                                });
-                        if asset.sha != sha {
-                            *asset = Asset {
-                                sha,
-                                size: m.len(),
-                                object: id(),
-                            };
-                        }
-                        let asset = asset.clone();
-                        self.save()?;
-                        let checkpoint = self.work.join(format!("{}.upload", asset.object));
-                        guard_link(&checkpoint)?;
-                        let backend = media.ok_or(Error::NeedsMedia)?;
-                        match backend.put(&asset.object, &p, &checkpoint) {
-                            Err(Error::RemoteChanged) => {
-                                // A previous MOVE might have succeeded before a lost reply.
-                                let verify = self.work.join(format!("{}.verify", asset.object));
-                                guard_link(&verify)?;
-                                backend.get(&asset.object, &verify, asset.size)?;
-                                if digest(&verify)? != asset.sha {
-                                    return Err(Error::Integrity);
-                                }
-                                fs::remove_file(verify)?;
-                            }
-                            Err(
-                                error @ (Error::Network
-                                | Error::Auth
-                                | Error::Quota
-                                | Error::RateLimit
-                                | Error::Unsupported
-                                | Error::NotFound),
-                            ) => {
-                                report.deferred.insert(path.clone(), error.to_string());
-                                continue;
-                            }
-                            result => result?,
-                        }
-                        if digest(&p)? != asset.sha {
+        let mut remaining = files.as_slice();
+        while !remaining.is_empty() {
+            let batch = if media.is_some() {
+                self.stage(remaining, report)?
+            } else {
+                remaining.len()
+            };
+            let (paths, rest) = remaining.split_at(batch);
+            remaining = rest;
+            for path in paths.iter().cloned() {
+                let p = self.path(&path)?;
+                let mut item = local
+                    .get(&path)
+                    .cloned()
+                    .unwrap_or_else(|| Record::new(&path));
+                match kind(&path) {
+                    Some(Kind::Document) => {
+                        let value = read_document(&p)?;
+                        validate(&path, &value)?;
+                        item.document = Some(value);
+                    }
+                    Some(Kind::Media) if self.mode(&path) != Policy::Off && media.is_some() => {
+                        let (len, stamp, sha) =
+                            self.state.cached.get(&path).ok_or(Error::LocalIo)?;
+                        if media_stamp(&p)? != (*len, *stamp) {
                             return Err(Error::Conflict);
                         }
-                        item.media = Some(asset);
-                        report.uploaded += 1;
+                        if item.media.as_ref().is_none_or(|a| &a.sha != sha) {
+                            let asset = self
+                                .state
+                                .uploads
+                                .get(&path)
+                                .filter(|a| &a.sha == sha && a.size == *len)
+                                .cloned()
+                                .ok_or(Error::Integrity)?;
+                            let checkpoint = self.work.join(format!("{}.upload", asset.object));
+                            guard_link(&checkpoint)?;
+                            let backend = media.ok_or(Error::NeedsMedia)?;
+                            match backend.put(&asset.object, &p, &checkpoint) {
+                                Err(Error::RemoteChanged) => {
+                                    // A previous MOVE might have succeeded before a lost reply.
+                                    let verify = self.work.join(format!("{}.verify", asset.object));
+                                    guard_link(&verify)?;
+                                    backend.get(&asset.object, &verify, asset.size)?;
+                                    if digest(&verify)? != asset.sha {
+                                        return Err(Error::Integrity);
+                                    }
+                                    fs::remove_file(verify)?;
+                                }
+                                Err(
+                                    error @ (Error::Network
+                                    | Error::Auth
+                                    | Error::Quota
+                                    | Error::RateLimit
+                                    | Error::Unsupported
+                                    | Error::NotFound),
+                                ) => {
+                                    report.deferred.insert(path.clone(), error.to_string());
+                                    continue;
+                                }
+                                result => result?,
+                            }
+                            if digest(&p)? != asset.sha {
+                                return Err(Error::Conflict);
+                            }
+                            item.media = Some(asset);
+                            report.uploaded += 1;
+                        }
                     }
+                    _ => continue,
                 }
-                _ => continue,
+                if item.deleted.is_some() && self.state.base.get(&path) == Some(&item) {
+                    // An offline or excluded folder can still have the original.
+                    // Only an explicit restore revives an unchanged tombstone.
+                    continue;
+                }
+                item.deleted = None;
+                if self.state.pending.contains_key(&path)
+                    && self.state.base.get(&path) != Some(&item)
+                {
+                    return Err(Error::Conflict);
+                }
+                local.insert(path, item);
             }
-            if item.deleted.is_some() && self.state.base.get(&path) == Some(&item) {
-                // An offline or excluded folder can still have the original.
-                // Only an explicit restore revives an unchanged tombstone.
-                continue;
-            }
-            item.deleted = None;
-            if self.state.pending.contains_key(&path) && self.state.base.get(&path) != Some(&item) {
-                return Err(Error::Conflict);
-            }
-            local.insert(path, item);
         }
         local.extend(self.state.pending.clone());
         Ok(local)
@@ -599,7 +683,7 @@ impl LibrarySync {
                 files.insert("vault.age".into(), self.key.seal(vault.as_bytes())?);
                 (vault, Records::new())
             } else {
-                self.unpack(&files)?
+                self.unpack(&files, &mut report)?
             };
             if local.is_none() {
                 local = Some(self.scan(media, &mut report)?);
@@ -703,6 +787,11 @@ impl LibrarySync {
                 }
             }
             self.state.vault = Some(vault);
+            self.state.verified = files
+                .iter()
+                .filter(|(name, _)| name.as_str() != "vault.age")
+                .map(|(name, data)| (name.clone(), format!("{:x}", Sha256::digest(data))))
+                .collect();
             self.state.base = merged;
             self.state.pending.clear();
             self.state

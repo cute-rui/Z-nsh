@@ -712,3 +712,113 @@ fn camera_codes_are_local_hints_without_credentials_or_recovery_data() {
         assert!(camera_tag(tag.to_string().as_bytes()).is_err());
     }
 }
+
+#[test]
+fn changed_envelopes_cannot_reuse_an_authenticated_local_record() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    write(root.path(), json!({"schema":1,"rating":3}));
+    let mut library = LibrarySync::open(root.path(), Recovery::generate())?;
+    let mut remote = Memory::default();
+    library.sync(&mut remote, None, true)?;
+    assert_eq!(library.sync(&mut remote, None, false)?.reused, 1);
+    let files = remote.0.as_mut().unwrap();
+    let (_, payload) = files
+        .iter_mut()
+        .find(|(key, _)| key.as_str() != "vault.age")
+        .unwrap();
+    *payload.last_mut().unwrap() ^= 1;
+    assert!(library.sync(&mut remote, None, false).is_err());
+    assert_eq!(read(root.path())["rating"], 3);
+    Ok(())
+}
+
+#[test]
+#[ignore = "PR benchmark with disposable media and separate devices"]
+fn encrypted_catalog_scale() -> Result<()> {
+    use std::time::Instant;
+    let one = tempfile::tempdir()?;
+    let two = tempfile::tempdir()?;
+    let key = Recovery::generate();
+    let secret = key.expose();
+    let mut a = LibrarySync::open(one.path(), key)?;
+    let open = || LibrarySync::open(two.path(), Recovery::import(&secret)?);
+    let mut remote = Memory::default();
+    let media = Media::default();
+    a.policy("", Policy::OnDemand)?;
+    for i in 0..1000u32 {
+        fs::write(one.path().join(format!("photo-{i}.jpg")), i.to_le_bytes())?;
+    }
+    write(one.path(), json!({"schema":1,"rating":1}));
+    let start = Instant::now();
+    let first = a.sync(&mut remote, Some(&media), true)?;
+    let publish = start.elapsed();
+    assert_eq!(first.uploaded, 1000);
+    assert_eq!(first.upload_checkpoints, 8);
+    let start = Instant::now();
+    let cold = open()?.sync(&mut remote, Some(&media), false)?;
+    let cold_time = start.elapsed();
+    assert_eq!(cold.online.len(), 1000);
+    assert_eq!(cold.downloaded, 0);
+    assert_eq!(cold.reused, 0);
+    let start = Instant::now();
+    let warm = open()?.sync(&mut remote, Some(&media), false)?;
+    let warm_time = start.elapsed();
+    assert_eq!(warm.reused, 1001);
+    assert_eq!(warm.upload_checkpoints, 0);
+    assert!(!warm.published);
+    write(one.path(), json!({"schema":1,"rating":5}));
+    let change = a.sync(&mut remote, Some(&media), false)?;
+    assert_eq!(change.uploaded, 0);
+    assert_eq!(change.upload_checkpoints, 0);
+    let start = Instant::now();
+    let edited = open()?.sync(&mut remote, Some(&media), false)?;
+    let changed_time = start.elapsed();
+    assert_eq!(edited.reused, 1000);
+    assert_eq!(read(two.path())["rating"], 5);
+    println!("Encrypted sync, 1000 tiny files and one edit, in-memory transports, publish {publish:?}, 8 durable upload batches, cold metadata {cold_time:?}, unchanged reopen {warm_time:?}, one changed rating {changed_time:?}");
+    Ok(())
+}
+
+#[test]
+fn interrupted_batch_reuses_object_names_after_restart() -> Result<()> {
+    struct Crash(RefCell<Vec<String>>);
+    impl MediaStore for Crash {
+        fn put(&self, object: &str, _: &Path, _: &Path) -> Result<()> {
+            self.0.borrow_mut().push(object.to_owned());
+            if self.0.borrow().len() == 2 {
+                return Err(Error::LocalIo);
+            }
+            Ok(())
+        }
+        fn get(&self, _: &str, _: &Path, _: u64) -> Result<()> {
+            unreachable!()
+        }
+        fn remove(&self, _: &str) -> Result<()> {
+            unreachable!()
+        }
+    }
+    let root = tempfile::tempdir()?;
+    let key = Recovery::generate();
+    let secret = key.expose();
+    let mut remote = Memory::default();
+    let crash = Crash(RefCell::default());
+    let mut library = LibrarySync::open(root.path(), key)?;
+    library.policy("", Policy::OnDemand)?;
+    for item in ["a.jpg", "b.nef"] {
+        fs::write(root.path().join(item), item)?;
+    }
+    assert!(matches!(
+        library.sync(&mut remote, Some(&crash), true),
+        Err(Error::LocalIo)
+    ));
+    assert!(remote.0.is_none());
+    drop(library);
+    let mut reopened = LibrarySync::open(root.path(), Recovery::import(&secret)?)?;
+    let retry = Media::default();
+    let result = reopened.sync(&mut remote, Some(&retry), true)?;
+    assert_eq!((result.uploaded, result.upload_checkpoints), (2, 0));
+    for object in crash.0.into_inner() {
+        assert!(retry.0.borrow().contains_key(&object));
+    }
+    Ok(())
+}
