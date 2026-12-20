@@ -200,10 +200,12 @@ pub(crate) fn destination(
     for part in ["Pictures", "Z-nsh", &camera, &day] {
         path.push(part);
         ensure!(!path.is_symlink(), "Unexpected link in download directory");
-        if !path.try_exists()? {
-            std::fs::create_dir(&path)?;
-        }
-        ensure!(path.is_dir(), "Invalid download directory");
+        // Two independent sessions can create the shared parents on the same tick.
+        std::fs::create_dir_all(&path)?;
+        ensure!(
+            !path.is_symlink() && path.is_dir(),
+            "Invalid download directory"
+        );
     }
     Ok(path)
 }

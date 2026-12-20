@@ -38,7 +38,7 @@ openssl x509 -in "$work/server.pem" -outform der -out "$work/server.der"
 python3 .github/scripts/upload-proxy.py "$work" > "$work/proxy.log" 2>&1 &
 proxy=$!
 trap 'kill "$sftp" "$ftps" "$proxy" 2>/dev/null || true' EXIT
-trap 'tail -30 "$work/"*.log' ERR
+trap 'tail -n 30 "$work/"*.log' ERR
 for port in 17943 17944 17945; do
     timeout 15 bash -c 'until echo > "/dev/tcp/127.0.0.1/$1" 2>/dev/null; do sleep 0.3; done' _ "$port"
 done

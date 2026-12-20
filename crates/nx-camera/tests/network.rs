@@ -16,6 +16,9 @@ fn string(data: &mut Vec<u8>, text: &str) {
     data.extend(text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
 }
 fn capabilities() -> Vec<u8> {
+    capabilities_for("1234")
+}
+fn capabilities_for(serial: &str) -> Vec<u8> {
     let mut d = vec![0; 11];
     for list in [
         &[
@@ -31,7 +34,7 @@ fn capabilities() -> Vec<u8> {
             d.extend(n.to_le_bytes());
         }
     }
-    for s in ["CI", "Camera α", "1.0", "1234"] {
+    for s in ["CI", "Camera α", "1.0", serial] {
         string(&mut d, s);
     }
     d
@@ -255,5 +258,141 @@ fn camera_card_mutations_reject_wildcards_reuse_and_protection() -> Result<()> {
     camera.protect_file(&protected, false)?;
     camera.delete_file(&file)?;
     assert!(card.deleted);
+    Ok(())
+}
+
+#[test]
+fn two_camera_queues_read_in_parallel_and_cannot_claim_each_other() -> Result<()> {
+    use nx_camera::controller::Controller;
+    use serde_json::{json, Value};
+    use sha2::{Digest, Sha256};
+    use std::sync::mpsc;
+    use std::time::Instant;
+    fn request(link: &Controller, event: Value) {
+        assert_eq!(link.command(&event.to_string()), "");
+    }
+    fn wait(link: &Controller, field: &str) -> Value {
+        let start = Instant::now();
+        loop {
+            let raw = link.command("poll");
+            if !raw.is_empty() {
+                let v: Value = serde_json::from_str(&raw).unwrap();
+                if !v[field].is_null() && v[field] != false {
+                    return v;
+                }
+                assert!(v["error"].is_null(), "{v}");
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(8),
+                "Timeout waiting for {field}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join(".znsh-camera");
+    fs::create_dir(&dir)?;
+    let mut registry = json!({"guid":[8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8],"cameras":{},"presets":{}});
+    let (arrived, reads) = mpsc::channel();
+    let mut peers = vec![];
+    for serial in ["1234", "4321"] {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let id = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&json!([
+                "CI",
+                "Camera α",
+                serial,
+                null
+            ]))?)
+        );
+        registry["cameras"][&id] = json!({"address":listener.local_addr()?,"model":"Camera α","serial":serial,"alias":serial});
+        let (resume, gate) = mpsc::channel();
+        let arrived = arrived.clone();
+        let server = std::thread::spawn(move || {
+            let (mut command, _) = listener.accept().unwrap();
+            assert_eq!(packet(&mut command, 1)[..16], [8; 16]);
+            let mut ack = vec![0; 26];
+            ack[0] = 37;
+            send(&mut command, 2, &ack);
+            let (mut events, _) = listener.accept().unwrap();
+            assert_eq!(packet(&mut events, 3), [37, 0, 0, 0]);
+            send(&mut events, 4, &[]);
+            let mut card = Card::default();
+            loop {
+                let req = packet(&mut command, 6);
+                let op = u16::from_le_bytes(req[4..6].try_into().unwrap());
+                let tx = &req[6..10];
+                let params = req[10..]
+                    .chunks_exact(4)
+                    .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+                    .collect::<Vec<_>>();
+                if op == 0x101b && params[1] == 0 {
+                    arrived.send(serial).unwrap();
+                    gate.recv_timeout(Duration::from_secs(4)).unwrap();
+                }
+                let data = match op {
+                    0x1001 => capabilities_for(serial),
+                    0x1003 => vec![],
+                    0x1014 => vec![15, 80, 4, 0, 1, 100, 0, 100, 0, 2, 2, 0, 100, 0, 200, 0],
+                    _ => (&mut card).operation(op, &params, None, 8192).unwrap(),
+                };
+                if !data.is_empty() {
+                    send(
+                        &mut command,
+                        9,
+                        &[tx, &(data.len() as u64).to_le_bytes()].concat(),
+                    );
+                    send(&mut command, 12, &[tx, &data[..]].concat());
+                }
+                send(&mut command, 7, &[&[1, 32][..], tx].concat());
+                if op == 0x1003 {
+                    break;
+                }
+            }
+        });
+        peers.push((Controller::start(Direct), id, resume, server));
+    }
+    fs::write(dir.join("devices.json"), serde_json::to_vec(&registry)?)?;
+    for (i, (controller, id, _, _)) in peers.iter().enumerate() {
+        request(
+            controller,
+            json!({"action":"init","root":root.path(),"transferOnly":i==1}),
+        );
+        wait(controller, "root");
+        if i == 1 {
+            request(controller, json!({"action":"connect","id":peers[0].1}));
+            assert!(wait(controller, "error")["error"]
+                .as_str()
+                .unwrap()
+                .contains("already active"));
+        }
+        request(controller, json!({"action":"connect","id":id}));
+        assert_eq!(wait(controller, "connected")["id"], *id);
+        request(controller, json!({"action":"browse","offset":0}));
+        assert_eq!(wait(controller, "files")["files"][0]["handle"], 13);
+    }
+    for (controller, _, _, _) in &peers {
+        request(
+            controller,
+            json!({"action":"download","ids":[13],"reserve":0}),
+        );
+    }
+    // Neither server releases the first chunk until both reads are in flight.
+    let a = reads.recv_timeout(Duration::from_secs(4))?;
+    let b = reads.recv_timeout(Duration::from_secs(4))?;
+    assert_ne!(a, b);
+    for (_, _, resume, _) in &peers {
+        resume.send(())?;
+    }
+    for (controller, id, _, server) in peers {
+        wait(&controller, "downloaded");
+        let file = format!("Pictures/Z-nsh/Cameraα-{}/2026-12-15/image.jpg", &id[..8]);
+        assert_eq!(fs::read(root.path().join(file))?, b"abcdefghi");
+        assert!(dir.join(format!("{id}.queue")).is_file());
+        request(&controller, json!({"action":"disconnect"}));
+        server.join().unwrap();
+    }
     Ok(())
 }

@@ -97,7 +97,28 @@ struct Timer {
     interval: u64,
     left: u32,
 }
+// Both controller threads use the same saved-camera registry. Only the primary
+// writes it. Each active camera has an exclusive lease on its own queue.
+fn camera_lease(dir: &Path, id: &str) -> Result<fs::File> {
+    ensure!(
+        id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
+        "Unknown camera"
+    );
+    let path = dir.join(format!("{id}.session"));
+    ensure!(!path.is_symlink(), "Unexpected session link");
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)?;
+    lock.try_lock()
+        .context("This camera is already active in another session")?;
+    Ok(lock)
+}
 struct Worker<P: Platform> {
+    secondary: bool,
+    lease: Option<fs::File>,
     platform: P,
     dir: PathBuf,
     registry: Registry,
@@ -139,7 +160,9 @@ impl<P: Platform> Worker<P> {
         self.send(json!({"status":text}));
     }
     fn registry(&self) -> Result<()> {
-        write(&self.dir.join("devices.json"), &self.registry)?;
+        if !self.secondary {
+            write(&self.dir.join("devices.json"), &self.registry)?;
+        }
         self.send(json!({"cameras":self.registry.cameras}));
         Ok(())
     }
@@ -162,6 +185,7 @@ impl<P: Platform> Worker<P> {
         fs::create_dir_all(&dir)?;
         let mut registry = load::<Registry>(&dir.join("devices.json"))?;
         if registry.guid.is_none() {
+            ensure!(!self.secondary, "Open this library in Cameras first");
             let mut guid = [0; 16];
             getrandom::fill(&mut guid).map_err(|_| anyhow::anyhow!("Device ID unavailable"))?;
             registry.guid = Some(guid);
@@ -198,6 +222,7 @@ impl<P: Platform> Worker<P> {
         if let Some(mut link) = self.link.take() {
             let _ = link.close();
         }
+        self.lease.take();
         self.send(json!({"connected":false,"usb":false,"external":false,"status":"Disconnected"}));
     }
     fn connect(&mut self, mut target: Target) -> Result<()> {
@@ -237,6 +262,13 @@ impl<P: Platform> Worker<P> {
                 target.serial.is_empty().then_some(&endpoint)
             ))?)
         );
+        ensure!(
+            self.device.is_empty() || self.device == id,
+            "Different camera at this address. Add it separately."
+        );
+        if self.lease.is_none() {
+            self.lease = Some(camera_lease(&self.dir, &id)?);
+        }
         self.photos.clear();
         self.queue = load(&self.dir.join(format!("{id}.queue")))?;
         self.queue.rule.validate()?;
@@ -507,6 +539,24 @@ impl<P: Platform> Worker<P> {
         {
             bail!("Stop camera recording first");
         }
+        if self.secondary {
+            ensure!(
+                matches!(
+                    text("action"),
+                    "init"
+                        | "disconnect"
+                        | "connect"
+                        | "browse"
+                        | "download"
+                        | "pause"
+                        | "resume"
+                        | "retry"
+                        | "cancelFile"
+                        | "prioritize"
+                ),
+                "Use the main connection for camera control"
+            );
+        }
         match text("action") {
             "radio" => {
                 let response = self.platform.radio(r)?;
@@ -524,7 +574,10 @@ impl<P: Platform> Worker<P> {
                 }
                 return Ok(());
             }
-            "init" => return self.init(text("root")),
+            "init" => {
+                self.secondary = r["transferOnly"] == true;
+                return self.init(text("root"));
+            }
             "disconnect" => {
                 self.close();
                 return Ok(());
@@ -593,9 +646,23 @@ impl<P: Platform> Worker<P> {
                         "Check the saved camera address"
                     );
                 }
+                ensure!(
+                    !self.secondary
+                        || (!id.is_empty() && t.address.is_some() && !t.model.is_empty()),
+                    "Choose a saved Wi-Fi camera"
+                );
                 self.close();
+                if !id.is_empty() {
+                    self.lease = Some(camera_lease(&self.dir, id)?);
+                    self.device = id.to_owned();
+                }
                 self.status("Connecting…");
-                self.connect(t)?;
+                if let Err(e) = self.connect(t) {
+                    if self.link.is_none() {
+                        self.close();
+                    }
+                    return Err(e);
+                }
             }
             "forget" => {
                 ensure!(
@@ -607,6 +674,7 @@ impl<P: Platform> Worker<P> {
                 if self.device == id {
                     self.close();
                 }
+                let _exclusive = camera_lease(&self.dir, id)?;
                 self.registry.cameras.remove(id);
                 let path = self.dir.join(format!("{id}.queue"));
                 if path.try_exists()? {
@@ -981,8 +1049,11 @@ impl<P: Platform> Worker<P> {
         let link = self.link.as_mut().context("Camera disconnected")?;
         let platform = &self.platform;
         let mut notification = Instant::now();
-        let foreground =
-            cfg!(target_os = "android") && platform.radio(&json!({"operation":"transfer"})).is_ok();
+        let notification_device = self.device.clone();
+        let foreground = cfg!(target_os = "android")
+            && platform
+                .radio(&json!({"operation":"transfer","device":notification_device}))
+                .is_ok();
         let transfer = Operation::start(Area::Transfer, "download");
         let started = Instant::now();
         let mut sampled = started;
@@ -1024,7 +1095,7 @@ impl<P: Platform> Worker<P> {
                 previous = Some((n, Instant::now()));
                 if foreground && notification.elapsed() >= Duration::from_secs(1) {
                     let _ = platform.radio(
-                    &json!({"operation":"transfer","percent":u64::from(n)*100/u64::from(total)}),
+                    &json!({"operation":"transfer","device":notification_device,"percent":u64::from(n)*100/u64::from(total)}),
                 );
                     notification = Instant::now();
                 }
@@ -1179,6 +1250,8 @@ impl Controller {
             platform,
             dir: PathBuf::new(),
             registry: Registry::default(),
+            secondary: false,
+            lease: None,
             device: String::new(),
             target: None,
             link: None,

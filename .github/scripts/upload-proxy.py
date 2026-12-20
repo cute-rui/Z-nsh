@@ -38,7 +38,9 @@ class Tunnel(socketserver.StreamRequestHandler):
         try:
             with tls.wrap_socket(self.request, server_side=True) as secure:
                 with secure.makefile("rb") as stream:
-                    assert stream.readline().startswith(b"PUT /shot HTTP/")
+                    method, path, version = stream.readline().split()
+                    assert method == b"PUT" and version == b"HTTP/1.1"
+                    assert path in (b"/shot", b"https://127.0.0.1:17946/shot")
                     headers = {}
                     while (line := stream.readline()) not in (b"", b"\r\n"):
                         key, value = line.split(b":", 1)

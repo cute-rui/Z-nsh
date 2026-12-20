@@ -142,7 +142,6 @@ public final class CameraRadio {
             JSONObject data = new JSONObject(input);
             if (data.getString("operation").startsWith("usb")) return UsbHost.command(context, data);
             ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
-            Intent transfer = new Intent(context, Transfers.class);
             switch (data.getString("operation")) {
                 case "externalList":return ExternalVideo.devices(context).toString();
                 case "externalStart":
@@ -184,12 +183,9 @@ public final class CameraRadio {
                 case "scan": ble.scan(context); break;
                 case "identify": ble.identify(context, data.getString("address")); break;
                 case "transfer":
-                    transfer.putExtra("percent", data.optInt("percent"));
-                    if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(transfer);
-                    else context.startService(transfer);
+                    Transfers.progress(context, data.getString("device"), data.optInt("percent"));
                     return "{}";
                 case "finished":
-                    context.stopService(transfer);
                     Transfers.finished(context, data.optString("outcome"), data.optString("device"));
                     return "{}";
                 case "network":

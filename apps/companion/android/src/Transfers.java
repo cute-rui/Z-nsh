@@ -11,7 +11,7 @@ public final class Transfers extends Service {
     private static PendingIntent tasks(Context ctx, String retry) {
         Intent intent = new Intent(ctx, OpenTransfers.class);
         if (retry != null) intent.putExtra("retry", retry);
-        return PendingIntent.getActivity(ctx, retry == null ? 0 : 1, intent,
+        return PendingIntent.getActivity(ctx, retry == null ? 0 : retry.hashCode(), intent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
@@ -28,7 +28,26 @@ public final class Transfers extends Service {
             .setOnlyAlertOnce(true).setContentIntent(tasks(ctx, null));
     }
 
-    static void finished(Context ctx, String outcome, String device) {
+    private static final java.util.Map<String, Integer> active = new java.util.HashMap<>();
+
+    static synchronized void progress(Context ctx, String device, int percent) {
+        active.put(device, percent);
+        int total = 0;
+        for (int value : active.values()) total += value;
+        Intent transfer = new Intent(ctx, Transfers.class)
+            .putExtra("percent", total / active.size()).putExtra("cameras", active.size());
+        try {
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(transfer);
+            else ctx.startService(transfer);
+        } catch (RuntimeException error) {
+            active.remove(device);
+            throw error;
+        }
+    }
+
+    static synchronized void finished(Context ctx, String outcome, String device) {
+        active.remove(device);
+        if (active.isEmpty()) ctx.stopService(new Intent(ctx, Transfers.class));
         if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return;
         if (outcome.equals("paused")) return;
         boolean failed = outcome.equals("failed");
@@ -39,13 +58,13 @@ public final class Transfers extends Service {
             builder.addAction(new Notification.Action.Builder(android.R.drawable.ic_popup_sync,
                 "Retry", tasks(ctx, device)).build());
         }
-        ctx.getSystemService(NotificationManager.class).notify(failed ? 49 : 48, builder.build());
+        ctx.getSystemService(NotificationManager.class).notify(device, failed ? 49 : 48, builder.build());
     }
 
     @Override public int onStartCommand(Intent i, int flags, int startId) {
         int percent = i == null ? 0 : Math.max(0, Math.min(100, i.getIntExtra("percent", 0)));
         startForeground(47, notification(this).setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentText("Downloading camera files").setOngoing(true)
+            .setContentText(i != null && i.getIntExtra("cameras", 1) > 1 ? "Downloading from two cameras" : "Downloading camera files").setOngoing(true)
             .setProgress(100, percent, percent == 0).build());
         return START_NOT_STICKY;
     }

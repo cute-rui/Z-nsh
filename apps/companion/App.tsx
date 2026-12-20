@@ -9,6 +9,7 @@ import { Input } from "nsh/base";
 
 const cloud = new CloudSync();
 const camera = new CameraLink();
+const parallel = new CameraLink();
 const gallery = new Gallery();
 const platform = JSON.parse(camera.command("config"));
 const row = {flexDirection: "row" as const, flexWrap: "wrap" as const, alignItems: "center" as const, gap: 7};
@@ -185,6 +186,39 @@ function Companion() {
     const problem = camera.command(JSON.stringify({action, ...options}));
     if (problem || !["status","updates"].includes(options.operation)) error.set(problem);
   };
+  const secondary=signal<Data>({});
+  const secondId=signal("");
+  const extraFiles=signal<number[]>([]);
+  const extraProgress=signal("");
+  function secondaryCommand(action:string,options:Data={}){
+    const problem=parallel.command(JSON.stringify({action,...options}));
+    if(problem)error.set(problem);
+  }
+  function closeSecondary(){
+    secondaryCommand("disconnect");
+    secondId.set("");secondary.set({});extraFiles.set([]);extraProgress.set("");
+  }
+  function attach(id:string){
+    if(!currentRoot()||id===state().id&&state().connected||!state().cameras[id]?.address)return;
+    secondary.set({status:"Connecting…"});secondId.set(id);extraFiles.set([]);extraProgress.set("");
+    secondaryCommand("init",{root:currentRoot(),transferOnly:true});
+    secondaryCommand("connect",{id,expectedAddress:state().cameras[id].address});
+  }
+  function pollSecondary(){
+    for(let i=0;i<16;i++){
+      const raw=parallel.command("poll");if(!raw)break;
+      const event=JSON.parse(raw);
+      if(!secondId()||event.idle||event.preview||event.cameras||event.root)continue;
+      if(event.error){error.set(event.error);extraProgress.set("");continue;}
+      if(event.connected===false||event.files)extraFiles.set([]);
+      if(event.connected===false){secondary.set({status:event.status});extraProgress.set("");continue;}
+      if(event.id&&event.id!==secondId())continue;
+      if(event.file)extraProgress.set(event.file+"  "+Math.floor(event.received*100/event.bytes)+"%");
+      if(event.downloaded||event.clear_progress)extraProgress.set("");
+      if(event.downloaded)local("scan");
+      secondary.set({...secondary(),...event});
+    }
+  }
   function local(action: string, options: Data = {}) {
     const problem = gallery.command(JSON.stringify({action, paths: paths(), filter: {children: true, offset: page().offset,
       album: album(), query: get("query"), sort: "Modified", descending: true}, ...options}));
@@ -194,6 +228,7 @@ function Companion() {
   }
   function openLibrary() {
     if (!root().trim()) {error.set("Enter a library folder"); return;}
+    if(secondId())closeSecondary();
     doCamera("init", {root: root().trim()});
   }
   function radio(operation: string, options: Data = {}) {
@@ -204,6 +239,7 @@ function Companion() {
   }
   let revision = libraryRevision();
   function update() {
+    pollSecondary();
     if (revision !== libraryRevision()) {
       revision = libraryRevision();
       if (currentRoot()) local("synced");
@@ -239,7 +275,7 @@ function Companion() {
         lastNetwork = network;
         if (!network) attempted = "";
         const saved = auto();
-        if (network && attempted !== network && !state().connected && !state().external && !state().usb && saved.id && saved.root === currentRoot() &&
+        if (network && attempted !== network && !state().connected && !state().external && !state().usb && saved.id && saved.id!==secondId() && saved.root === currentRoot() &&
             saved.address === state().cameras[saved.id]?.address) {
           attempted = network;
           doCamera("connect", {id:saved.id, expectedAddress:saved.address});
@@ -247,6 +283,9 @@ function Companion() {
         if (event.updates.task) {
           switchTab("Tasks");
           requestedRetry = event.updates.task === "open" ? "" : event.updates.task;
+          if(requestedRetry&&requestedRetry===secondId()&&secondary().connected){
+            secondaryCommand("retry",{id:requestedRetry});requestedRetry="";
+          }
           if (requestedRetry && !state().connected) error.set("Reconnect the camera to retry");
         }
       }
@@ -382,6 +421,7 @@ function Companion() {
   function connect(id = "") {
     if (!currentRoot()) {error.set("Choose a library in Settings"); return;}
     if (!id && !get("host")) {error.set("Enter the camera IP address"); return;}
+    if(id&&id===secondId()){error.set(t("Disconnect the second session first"));return;}
     doCamera("connect", {host: get("host"), port: Number(get("port")), name: get("alias"), id});
   }
   function changePhoto(patch: Data) {
@@ -426,6 +466,9 @@ function Companion() {
               <Text style={note()}>{state().cameras[id].model + "  ·  " + (state().cameras[id].address || "USB")}</Text>
               <View style={row}>
                 <Button text="Reconnect" press={() => connect(id)} />
+                {state().cameras[id].address&&(!state().connected||state().id!==id)&&!secondId()?
+                  <Button text="Download in parallel" press={()=>{attach(id);switchTab("Tasks");}}/>:null}
+                {id===secondId()?<Button text="Second camera" active press={()=>switchTab("Tasks")}/>:null}
                 {state().cameras[id].address ? <Button text="Auto-connect on Wi-Fi" active={auto().id === id && auto().root === currentRoot()}
                   press={() => remember(auto().id === id && auto().root === currentRoot() ? "" : id)} /> : null}
                 <Button text="Rename" press={() => doCamera("rename", {id, name: get("alias")})} />
@@ -681,6 +724,38 @@ function Companion() {
                 <Button text="Retry" press={() => local("retry",{id:job.id})} /> : null}
             </View>)}
           </View> : null}
+          {secondId()?<View style={{gap:7}}>
+            <Text style={title()}>{t("Second camera")+" · "+(state().cameras[secondId()]?.alias||"")}</Text>
+            <Text style={note()}>{extraProgress()||t(secondary().status||"Disconnected")}</Text>
+            <View style={row}>
+              <Button text="Disconnect" press={closeSecondary}/>
+              {!secondary().connected?<Button text="Reconnect" press={()=>attach(secondId())}/>:null}
+            </View>
+            {secondary().connected?<View style={{gap:6}}>
+              <Text style={note()}>{(secondary().queue?.pending?.length||0)+" "+t("Pending")+" · "+(secondary().queue?.failed?.length||0)+" "+t("Failed")}</Text>
+              <View style={row}>
+                <Button text={secondary().queue?.paused?"Resume":"Pause"} press={()=>secondaryCommand(secondary().queue?.paused?"resume":"pause")}/>
+                <Button text="Retry failed" press={()=>secondaryCommand("retry",{id:secondId()})}/>
+                <Button text="Browse second card" press={()=>secondaryCommand("browse",{offset:0})}/>
+              </View>
+              {secondary().downloaded?<Text style={note()}>{secondary().downloaded.name+" · "+byteSize(secondary().downloaded.bytes)}</Text>:null}
+              {secondary().files?.length?<View style={{gap:5}}>
+                <View style={row}>
+                  <Button text="Select page" press={()=>extraFiles.set(secondary().files.map((f:Data)=>f.handle))}/>
+                  {extraFiles().length?<Button active text={t("Download")+" · "+extraFiles().length} press={()=>{
+                    secondaryCommand("download",{ids:extraFiles(),reserve:Number(get("reserve"))});extraFiles.set([]);
+                  }}/>:null}
+                </View>
+                {secondary().files.map((f:Data)=><Button literal active={extraFiles().includes(f.handle)}
+                  text={f.name+" · "+byteSize(f.bytes)} press={()=>extraFiles.set(extraFiles().includes(f.handle)?
+                    extraFiles().filter(h=>h!==f.handle):[...extraFiles(),f.handle])}/>)}
+                <View style={row}>
+                  {secondary().offset>0?<Button text="Previous" press={()=>secondaryCommand("browse",{offset:secondary().offset-24})}/>:null}
+                  {secondary().offset+24<secondary().total?<Button text="Next" press={()=>secondaryCommand("browse",{offset:secondary().offset+24})}/>:null}
+                </View>
+              </View>:null}
+            </View>:null}
+          </View>:null}
           <Text style={title()}>{t("Camera downloads")}</Text>
           {state().protection?<Text style={{color:palette().warning}}>{t(state().protection)}</Text>:null}
           {state().queue?.records?<View style={{gap:5}}>
