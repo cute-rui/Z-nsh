@@ -20,6 +20,10 @@ public final class Transfers extends Service {
     }
 
     private static Notification.Builder notification(Context ctx) {
+        return notification(ctx,"transfer");
+    }
+
+    private static Notification.Builder notification(Context ctx, String channel) {
         NotificationManager manager = ctx.getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(new NotificationChannel("transfer", "Transfers", NotificationManager.IMPORTANCE_LOW));
@@ -27,9 +31,33 @@ public final class Transfers extends Service {
             manager.createNotificationChannel(new NotificationChannel("system", "System notices", NotificationManager.IMPORTANCE_DEFAULT));
         }
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
-            ? new Notification.Builder(ctx, "transfer") : new Notification.Builder(ctx);
+            ? new Notification.Builder(ctx, channel) : new Notification.Builder(ctx);
         return builder.setContentTitle("Camera companion").setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true).setContentIntent(tasks(ctx, null));
+    }
+
+    static synchronized void notice(Context ctx, String build, boolean recordingUnknown) {
+        boolean camera = build.isEmpty();
+        if (!camera && (!build.matches("[0-9]{1,19}") || shooting)) return;
+        if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return;
+        NotificationManager manager = ctx.getSystemService(NotificationManager.class);
+        if (!manager.areNotificationsEnabled()) return;
+        SharedPreferences sent = ctx.getSharedPreferences("notices", Context.MODE_PRIVATE);
+        if (!camera && build.equals(sent.getString("update",""))) return;
+        String channel = camera ? "camera" : "system";
+        Notification.Builder builder = notification(ctx,channel);
+        if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(channel).getImportance()==NotificationManager.IMPORTANCE_NONE) return;
+        String message = camera
+            ? (recordingUnknown ? "Camera disconnected. Check the recording on the camera." : "Camera disconnected. Retrying…")
+            : "A signed application update is available. Review it in Settings.";
+        Intent intent = new Intent(ctx, OpenTransfers.class).putExtra("section", channel);
+        int id = camera ? 50 : 51;
+        manager.notify(id, builder.setContentText(message).setStyle(new Notification.BigTextStyle().bigText(message))
+            .setSmallIcon(camera ? android.R.drawable.stat_notify_error : android.R.drawable.ic_popup_sync)
+            .setContentIntent(PendingIntent.getActivity(ctx, -id, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE))
+            .setAutoCancel(true).build());
+        if (!camera) sent.edit().putString("update",build).apply();
     }
 
     private static final java.util.Map<String, Integer> active = new java.util.HashMap<>();

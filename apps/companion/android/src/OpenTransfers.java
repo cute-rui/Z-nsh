@@ -10,7 +10,9 @@ public final class OpenTransfers extends Activity {
         super.onCreate(state);
         if (state == null) {
             String retry = getIntent().getStringExtra("retry");
-            CameraRadio.transferAction.set(retry == null ? "open" : retry);
+            String section = getIntent().getStringExtra("section");
+            CameraRadio.transferAction.set("camera".equals(section) ? ":camera" :
+                "system".equals(section) ? ":system" : retry == null ? "open" : retry);
             Intent main = getPackageManager().getLaunchIntentForPackage(getPackageName());
             if (main != null) {
                 main.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);

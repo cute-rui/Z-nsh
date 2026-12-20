@@ -11,5 +11,6 @@ JSON
 export NX_RELEASE_MANIFEST="$work/signed.json"
 export NX_RELEASE_PAYLOAD="$work/fixture.bin"
 export NX_RELEASE_KEY
-NX_RELEASE_KEY=$("$1" tools/sign-release.py "$work/entries.json" --key "$work/test.pem" --output "$NX_RELEASE_MANIFEST")
+echo '{"product":"org.example.camera","channel":"stable","parallel_download":40,"exposure_bracket":0}' > "$work/features.json"
+NX_RELEASE_KEY=$("$1" tools/sign-release.py "$work/entries.json" --features "$work/features.json" --key "$work/test.pem" --output "$NX_RELEASE_MANIFEST")
 cargo test --locked -p nx-sync check_release_tool_output -- --ignored

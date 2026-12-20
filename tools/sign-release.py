@@ -19,6 +19,7 @@ def main():
     parser.add_argument("--key", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--days", type=int, default=14, choices=range(1, 91), metavar="1..90")
+    parser.add_argument("--features", type=Path, help="Optional Android feature percentages")
     args = parser.parse_args()
     raw = args.key.read_bytes()
     secret = getpass.getpass("Signing key passphrase > ").encode() if b"ENCRYPTED" in raw else None
@@ -63,7 +64,19 @@ def main():
         if not 0 < size <= 2**31:
             parser.error("Artifact must be between one byte and two GiB")
         e.update(size=size, sha256=digest.hexdigest())
-    data = json.dumps(dict(schema=1, expires=int(time.time()) + args.days * 86400, entries=entries),
+    payload = dict(schema=1, expires=int(time.time()) + args.days * 86400, entries=entries)
+    if args.features:
+        features = json.loads(args.features.read_text(encoding="utf-8"))
+        if (not isinstance(features, dict)
+                or set(features) != {"product", "channel", "parallel_download", "exposure_bracket"}
+                or not isinstance(features["product"], str) or not 1 <= len(features["product"].encode()) <= 200
+                or not isinstance(features["channel"], str)
+                or not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", features["channel"])
+                or any(type(features[k]) is not int or not 0 <= features[k] <= 100
+                       for k in ("parallel_download", "exposure_bracket"))):
+            parser.error("Invalid Android feature configuration")
+        payload["features"] = features
+    data = json.dumps(payload,
                       separators=(",",":"), ensure_ascii=False).encode()
     signature = key.sign(b"Z-nsh release catalog v1\n" + data)
     envelope = json.dumps(dict(manifest=base64.b64encode(data).decode(),

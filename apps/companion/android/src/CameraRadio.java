@@ -182,6 +182,9 @@ public final class CameraRadio {
                 case "discover": discover(context.getSystemService(NsdManager.class)); break;
                 case "scan": ble.scan(context); break;
                 case "identify": ble.identify(context, data.getString("address")); break;
+                case "notice":
+                    Transfers.notice(context, data.optString("build"), data.optBoolean("unknown"));
+                    return "{}";
                 case "shooting":
                     Transfers.shooting = data.getBoolean("active");
                     return "{}";

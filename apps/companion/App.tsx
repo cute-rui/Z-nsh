@@ -46,6 +46,15 @@ function toggle<T>(list: T[], value: T) { return list.includes(value) ? list.fil
 
 function Companion() {
   const tab = signal("Cameras");
+  const news = signal<Data>({});
+  function checkNews(){
+    if(!platform.android)return;
+    const current = JSON.parse(cloud.command(JSON.stringify({action:"release.features"})));
+    if(JSON.stringify(news())!==JSON.stringify(current))news.set(current);
+    if(current.build&&!state().recording&&!state().bracketing&&!state().remaining&&!progress()){
+      camera.command(JSON.stringify({action:"radio",operation:"notice",build:current.build}));
+    }
+  }
   let body!: ScrollRef;
   const frame = signal<Data|null>(null);
   const grid = signal(false);
@@ -281,7 +290,9 @@ function Companion() {
           attempted = network;
           doCamera("connect", {id:saved.id, expectedAddress:saved.address});
         }
-        if (event.updates.task) {
+        if(event.updates.task===":system"||event.updates.task===":camera"){
+          switchTab(event.updates.task===":system"?"Settings":"Cameras");
+        }else if (event.updates.task) {
           switchTab("Tasks");
           requestedRetry = event.updates.task === "open" ? "" : event.updates.task;
           if(requestedRetry&&requestedRetry===secondId()&&secondary().connected){
@@ -383,6 +394,9 @@ function Companion() {
       if (state().recording) elapsed.set(Math.max(0,Math.floor((Date.now()-acknowledged)/1000)));
     }
   },33);
+  checkNews();
+  const policyTimer = setInterval(checkNews, 15000);
+  cleanup(()=>clearInterval(policyTimer));
   const timer = setInterval(update, 95);
   const discovery = setInterval(() => {
     if (platform.android && !progress() && !state().bracketing) {
@@ -469,7 +483,7 @@ function Companion() {
               <Text style={note()}>{state().cameras[id].model + "  ·  " + (state().cameras[id].address || "USB")}</Text>
               <View style={row}>
                 <Button text="Reconnect" press={() => connect(id)} />
-                {state().cameras[id].address&&(!state().connected||state().id!==id)&&!secondId()?
+                {news().parallel!==false&&state().cameras[id].address&&(!state().connected||state().id!==id)&&!secondId()?
                   <Button text="Download in parallel" press={()=>{attach(id);switchTab("Tasks");}}/>:null}
                 {id===secondId()?<Button text="Second camera" active press={()=>switchTab("Tasks")}/>:null}
                 {state().cameras[id].address ? <Button text="Auto-connect on Wi-Fi" active={auto().id === id && auto().root === currentRoot()}
@@ -639,7 +653,7 @@ function Companion() {
               <Button text="Stop" press={() => doCamera("stop")} />
               {state().remaining ? <Text style={note()}>{state().remaining + " remaining"}</Text> : null}
             </View>
-            {!state().live && !state().recording && !state().remaining && state().brackets?.length?<View style={{gap:6}}>
+            {(news().bracket!==false||state().bracketing) && !state().live && !state().recording && !state().remaining && state().brackets?.length?<View style={{gap:6}}>
               <Text style={title()}>{t("Three-shot exposure bracket")}</Text>
               <Text style={note()}>{t("Camera compensation values in capture order. The middle value is restored after shooting.")}</Text>
               {state().bracketing?<Text style={title()}>{(state().bracketDone||0)+" / 3"}</Text>:
@@ -1030,6 +1044,10 @@ function Companion() {
             press={()=>local("clear",{id:n})}/>):null}
           <Button text="Clear previews" press={() => local("clear", {name: ""})} />
           <Updates bridge={cloud} model={state().info?.model} firmware={state().info?.firmware}/>
+          {news().expires||news().refreshes?<View style={{gap:5}}>
+            <Text style={note()}>{t("Update hints / refreshes / errors")+"   "+news().hints+" / "+news().refreshes+" / "+news().failures}</Text>
+            {news().build?<Text style={title()}>{t("Check for an available update")}</Text>:null}
+          </View>:null}
           <Button text="Allow transfer notifications" press={() => radio("permissions", {purpose: "notifications"})} />
         </View> : null}
       </View>

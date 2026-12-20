@@ -1,5 +1,6 @@
 //! The release channel is fixed when packaging. Runtime requests can choose
 //! an installed product or camera model, never a verification key or URL.
+mod watch;
 use crate::{client, endpoint, engine::guard_link, now, read_limited, Error, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ring::signature::{self, UnparsedPublicKey};
@@ -33,6 +34,8 @@ struct Catalog {
     schema: u32,
     expires: u64,
     entries: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    features: Option<watch::Features>,
 }
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -160,7 +163,11 @@ fn verify(envelope: &[u8], key: &str) -> Result<Catalog> {
         )
         .map_err(|_| Error::Integrity)?;
     let manifest: Catalog = serde_json::from_slice(&signed)?;
-    if manifest.schema != 1 || now() >= manifest.expires || manifest.entries.len() > 512 {
+    if manifest.schema != 1
+        || now() >= manifest.expires
+        || manifest.entries.len() > 512
+        || manifest.features.as_ref().is_some_and(|f| !f.valid())
+    {
         return Err(Error::InvalidDocument);
     }
     for e in &manifest.entries {
@@ -365,6 +372,7 @@ impl Offer {
     }
 }
 pub struct Releases {
+    notices: watch::State,
     tx: mpsc::SyncSender<Request>,
     stop: Arc<AtomicBool>,
     status: View,
@@ -381,9 +389,12 @@ impl Releases {
         let status = Arc::new(Mutex::new(
             json!({"state":if configured{"Ready"}else{"Unconfigured"}}),
         ));
+        let notices = watch::State::default();
+        let news = notices.clone();
         let (shared, stopping, working) = (status.clone(), stop.clone(), busy.clone());
         std::thread::spawn(move || {
             let mut offer: Option<Offer> = None;
+            let mut watching = false;
             while let Ok(mut r) = rx.recv() {
                 use nx_core::diagnostics::{Area, Operation};
                 let op = Operation::start(Area::Update, &r.action);
@@ -399,8 +410,17 @@ impl Releases {
                         let dir = r.root.canonicalize()?.join("signed-updates");
                         guard_link(&dir)?;
                         fs::create_dir_all(&dir)?;
-                        let catalog = policy(&dir, key, feed, r.action == "release.start")?;
                         r.bucket = bucket(&dir)?;
+                        if cfg!(target_os = "android") && !watching && r.action == "release.start" {
+                            watch::start(&news, dir.clone(), meta, key, feed);
+                            watching = true;
+                        }
+                        let catalog = policy(&dir, key, feed, r.action == "release.start")?;
+                        if cfg!(target_os = "android") {
+                            news.lock()
+                                .unwrap()
+                                .accept(&catalog, &installed, r.bucket)?;
+                        }
                         let Some(entry) = select(&catalog, std::env::consts::OS, &installed, &r)?
                         else {
                             offer = None;
@@ -456,6 +476,7 @@ impl Releases {
             }
         });
         Self {
+            notices,
             tx,
             stop,
             status,
@@ -464,6 +485,9 @@ impl Releases {
     }
     pub fn call(&self, input: &str) -> Result<Value> {
         let req: Request = serde_json::from_str(input)?;
+        if req.action == "release.features" {
+            return Ok(self.notices.lock().unwrap().status());
+        }
         if req.action == "release.pause" {
             self.stop.store(true, Ordering::Release)
         } else if req.action != "release.status" {
@@ -540,6 +564,7 @@ mod tests {
         e.rollout = Some(rule);
         let mut catalog = Catalog {
             schema: 1,
+            features: None,
             expires: now() + 3600,
             entries: vec![e],
         };
@@ -576,6 +601,7 @@ mod tests {
         let key = STANDARD.encode(pair.public_key().as_ref());
         let catalog = Catalog {
             schema: 1,
+            features: None,
             expires: now() + 60,
             entries: vec![release()],
         };
@@ -619,6 +645,7 @@ mod tests {
         let key = STANDARD.encode(pair.public_key().as_ref());
         let mut catalog = Catalog {
             schema: 1,
+            features: None,
             expires: now() + 3600,
             entries: vec![release()],
         };
@@ -712,6 +739,20 @@ mod tests {
         let envelope = fs::read(std::env::var_os("NX_RELEASE_MANIFEST").unwrap())?;
         let c = verify(&envelope, &key)?;
         assert_eq!(c.entries.len(), 2);
+        let mut notices = watch::Notices::default();
+        let mut installed = Installed {
+            id: "org.example.camera".into(),
+            build: 1,
+        };
+        notices.accept(&c, &installed, 39)?;
+        assert_eq!(notices.status()["parallel"], true);
+        assert_eq!(notices.status()["bracket"], false);
+        notices.accept(&c, &installed, 40)?;
+        assert_eq!(notices.status()["parallel"], false);
+        installed.id = "unrelated".into();
+        notices.accept(&c, &installed, 40)?;
+        assert_eq!(notices.status()["parallel"], true);
+        assert_eq!(notices.status()["bracket"], true);
         assert_eq!(c.entries[1].rollout.as_ref().unwrap().minimum_build, 5);
         check_file(
             Path::new(&std::env::var_os("NX_RELEASE_PAYLOAD").unwrap()),

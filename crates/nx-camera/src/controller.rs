@@ -577,6 +577,9 @@ impl<P: Platform> Worker<P> {
         match text("action") {
             "radio" => {
                 let response = self.platform.radio(r)?;
+                if text("operation") == "notice" {
+                    return Ok(());
+                }
                 if text("operation") == "updates" {
                     self.interactive = response["interactive"].as_bool().unwrap_or(true);
                     self.send(json!({"updates":response}));
@@ -1278,6 +1281,9 @@ impl<P: Platform> Worker<P> {
             self.link = None;
             self.timer = None;
             self.next = Instant::now() + Duration::from_secs(1);
+            let _ = self
+                .platform
+                .radio(&json!({"operation":"notice","unknown":recording_unknown}));
             self.send(json!({"connected":false,"unknownRecording":recording_unknown,"status":"Camera disconnected. Retrying…"}));
         }
         self.send(json!({"error":error.to_string()}));

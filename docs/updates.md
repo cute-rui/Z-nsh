@@ -51,3 +51,17 @@ Set the build variables `ZNSH_UPDATE_CHANNEL` and `ZNSH_UPDATE_REGION` for a dis
 Only configured builds check at startup. A valid signed catalog can require an update for installations below the highest minimum of all applicable offers. The minimum must be at or below the offered build. During that startup gate, only checking, downloading and the configured installation path are available. On a network failure the app re-verifies the last catalog for that endpoint and key. Without a valid, unexpired policy the library remains accessible. A manual check requires a new response.
 
 To withdraw an offer, issue a new signed catalog removing it or setting its percentage to zero. This stops new offers. Installed applications keep their existing build. Use a higher build number for a corrective release.
+
+## Android feature rollout and notices
+
+For a configured Android build, the publisher can add `--features flags.json` to the offline signing command. For example, this policy enables new parallel transfers for 40 percent of the stable channel and temporarily hides new bracket sequences.
+
+```json
+{"product":"org.example.camera","channel":"stable","parallel_download":40,"exposure_bracket":0}
+```
+
+Use the exact installed product identifier. Values range from 0 through 100 and reuse the device's local rollout group. Changes leave in-progress transfers and captures alone. Absent, expired and unrelated rules use the built-in controls. The optional field requires a client that understands this catalog revision. Keep older distributions with strict readers on their original feed.
+
+While the configured process runs, a separate worker checks the signed feed every 210 seconds. Set `ZNSH_UPDATE_EVENTS` at build time to receive publisher hints from an HTTPS event stream. A server can hold the response for up to 60 seconds. Return HTTP 200 with `text/event-stream`, an optional heartbeat comment and a single `data: refresh` line followed by a blank line. End an idle response cleanly before the timeout. The worker bounds the response at 8 KiB, limits reconnect frequency and keeps polling on disconnect. The hint can only request a fresh signature check. It cannot supply a version, link, installation instruction or notification text.
+
+Settings shows per-process counts for hints, refresh attempts and transport or verification errors. A newer eligible application build can post one system notice per build after notification permission is granted. Camera connection loss uses its own channel, including a warning when recording status becomes unknown. Both deep links open the relevant section. Provider delivery after the process exits still needs a push service integration. Test delivery latency, standby restrictions and notification controls on target devices.

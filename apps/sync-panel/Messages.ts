@@ -3,6 +3,8 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Update hints / refreshes / errors":["更新推送 / 拉取 / 错误", "更新通知 / 取得 / エラー"],
+  "Check for an available update":["有新版本，请检查更新", "新しいバージョンを確認してください"],
   "Browse…":["浏览…", "参照…"],
   "Requested folder":["请求打开的文件夹", "開くフォルダー"],
   "Switch library":["切换图库", "ライブラリを切り替える"],
