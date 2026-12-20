@@ -1,0 +1,262 @@
+//! PTP/IP framing. The socket factory controls routing for both channels.
+use crate::ptp::{Event, Transport};
+use anyhow::{bail, ensure, Context, Result};
+use std::{
+    io::{Read, Write},
+    net::{Shutdown, SocketAddr, TcpStream},
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+const SOCKET_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_PACKET: usize = 16 * 1024 * 1024;
+const COMMAND_REQUEST: u32 = 1;
+const COMMAND_ACK: u32 = 2;
+const EVENT_REQUEST: u32 = 3;
+const EVENT_ACK: u32 = 4;
+const OPERATION: u32 = 6;
+const RESPONSE: u32 = 7;
+const EVENT: u32 = 8;
+const START: u32 = 9;
+const DATA: u32 = 10;
+const END: u32 = 12;
+const PING: u32 = 13;
+const PONG: u32 = 14;
+
+pub trait SocketFactory {
+    fn connect(&self, address: SocketAddr) -> Result<TcpStream>;
+}
+
+pub struct Direct;
+impl SocketFactory for Direct {
+    fn connect(&self, address: SocketAddr) -> Result<TcpStream> {
+        Ok(TcpStream::connect_timeout(
+            &address,
+            Duration::from_secs(3),
+        )?)
+    }
+}
+
+fn setup(stream: &TcpStream) -> Result<()> {
+    stream.set_read_timeout(Some(SOCKET_TIMEOUT))?;
+    stream.set_write_timeout(Some(SOCKET_TIMEOUT))?;
+    stream.set_nodelay(true)?;
+    Ok(())
+}
+fn send(mut stream: impl Write, kind: u32, body: &[u8]) -> Result<()> {
+    ensure!(body.len() <= MAX_PACKET, "PTP message too large");
+    stream.write_all(&(body.len() as u32 + 8).to_le_bytes())?;
+    stream.write_all(&kind.to_le_bytes())?;
+    stream.write_all(body)?;
+    Ok(())
+}
+fn packet(mut stream: impl Read, max: usize) -> Result<(u32, Vec<u8>)> {
+    let mut head = [0; 8];
+    stream.read_exact(&mut head)?;
+    let len = u32::from_le_bytes(head[..4].try_into()?) as usize;
+    ensure!(
+        (8..=max.min(MAX_PACKET) + 8).contains(&len),
+        "Invalid PTP packet length"
+    );
+    let mut body = vec![0; len - 8];
+    stream.read_exact(&mut body)?;
+    Ok((u32::from_le_bytes(head[4..].try_into()?), body))
+}
+fn event_loop(stream: TcpStream, tx: mpsc::SyncSender<Event>) -> Result<()> {
+    loop {
+        let (kind, body) = packet(&stream, 64)?;
+        match kind {
+            PING => send(&stream, PONG, &[])?,
+            PONG => {
+                let _ = tx.try_send(Event::Alive);
+            }
+            EVENT => {
+                ensure!(
+                    (6..=18).contains(&body.len()) && (body.len() - 6) % 4 == 0,
+                    "Invalid camera event"
+                );
+                let code = u16::from_le_bytes(body[..2].try_into()?);
+                let parameter = body
+                    .get(6..10)
+                    .map(|v| u32::from_le_bytes(v.try_into().unwrap()));
+                let _ = tx.try_send(Event::Change { code, parameter });
+            }
+            _ => bail!("Unexpected camera event"),
+        }
+    }
+}
+
+pub struct PtpIp {
+    control: TcpStream,
+    events: TcpStream,
+    rx: mpsc::Receiver<Event>,
+    transaction: u32,
+    last_ping: Instant,
+    last_event: Instant,
+}
+impl PtpIp {
+    pub fn connect(
+        factory: &impl SocketFactory,
+        address: SocketAddr,
+        guid: [u8; 16],
+    ) -> Result<Self> {
+        ensure!(
+            address.port() != 0 && !address.ip().is_unspecified() && !address.ip().is_multicast(),
+            "Choose a valid camera address"
+        );
+        let control = factory.connect(address)?;
+        setup(&control)?;
+        let mut identity = guid.to_vec();
+        identity.extend("Z-nsh\0".encode_utf16().flat_map(u16::to_le_bytes));
+        identity.extend(0x00010000u32.to_le_bytes());
+        send(&control, COMMAND_REQUEST, &identity)?;
+        let (kind, body) = packet(&control, 4096)?;
+        ensure!(
+            kind == COMMAND_ACK && body.len() >= 22,
+            "Camera refused pairing. Confirm this device on the camera."
+        );
+        let events = factory.connect(address)?;
+        setup(&events)?;
+        send(&events, EVENT_REQUEST, &body[..4])?;
+        ensure!(
+            packet(&events, 256)?.0 == EVENT_ACK,
+            "Camera refused event connection"
+        );
+        let (tx, rx) = mpsc::sync_channel(64);
+        let listener = events.try_clone()?;
+        std::thread::Builder::new()
+            .name("ptp-events".into())
+            .spawn(move || {
+                let _ = event_loop(listener, tx);
+            })?;
+        Ok(Self {
+            control,
+            events,
+            rx,
+            transaction: 0,
+            last_ping: Instant::now(),
+            last_event: Instant::now(),
+        })
+    }
+}
+
+impl Transport for PtpIp {
+    fn operation(
+        &mut self,
+        op: u16,
+        params: &[u32],
+        outgoing: Option<&[u8]>,
+        max: usize,
+    ) -> Result<Vec<u8>> {
+        ensure!(
+            params.len() <= 5 && max <= 64 << 20,
+            "Invalid operation bounds"
+        );
+        let id = self.transaction;
+        self.transaction = self
+            .transaction
+            .checked_add(1)
+            .context("Reopen the camera session")?;
+        let phase: u32 = if outgoing.is_some() {
+            2
+        } else if max == 0 {
+            1
+        } else {
+            3
+        };
+        let mut body = phase.to_le_bytes().to_vec();
+        body.extend(op.to_le_bytes());
+        body.extend(id.to_le_bytes());
+        for p in params {
+            body.extend(p.to_le_bytes());
+        }
+        send(&self.control, OPERATION, &body)?;
+        if let Some(bytes) = outgoing {
+            let mut start = id.to_le_bytes().to_vec();
+            start.extend((bytes.len() as u64).to_le_bytes());
+            send(&self.control, START, &start)?;
+            let mut data = id.to_le_bytes().to_vec();
+            data.extend_from_slice(bytes);
+            send(&self.control, END, &data)?;
+        }
+        let mut data = Vec::new();
+        let mut expected = None;
+        let mut finished = false;
+        let begin = Instant::now();
+        loop {
+            ensure!(
+                begin.elapsed() < Duration::from_secs(60),
+                "PTP transaction timeout"
+            );
+            let (kind, body) = packet(&self.control, (max - data.len() + 4).max(26))?;
+            if kind == RESPONSE {
+                ensure!(
+                    (6..=26).contains(&body.len()) && body[2..6] == id.to_le_bytes(),
+                    "Unexpected transaction response"
+                );
+                let code = u16::from_le_bytes(body[..2].try_into()?);
+                if code != 0x2001 {
+                    return Err(crate::ptp::CameraError(code).into());
+                }
+                ensure!(
+                    finished || (max == 0 && expected.is_none()),
+                    "Incomplete camera data"
+                );
+                return Ok(data);
+            }
+            ensure!(
+                max > 0 && !finished && body.starts_with(&id.to_le_bytes()),
+                "Unexpected camera data"
+            );
+            match kind {
+                START if expected.is_none() && body.len() == 12 => {
+                    let total = u64::from_le_bytes(body[4..].try_into()?);
+                    ensure!(total <= max as u64, "Camera object exceeds request size");
+                    expected = Some(total as usize);
+                }
+                DATA | END => {
+                    let total = expected.context("Missing PTP start")?;
+                    ensure!(
+                        body.len() - 4 <= total - data.len(),
+                        "Camera returned too many bytes"
+                    );
+                    data.extend_from_slice(&body[4..]);
+                    if kind == END {
+                        ensure!(data.len() == total, "Incomplete camera object");
+                        finished = true;
+                    }
+                }
+                _ => bail!("Unexpected transaction phase"),
+            }
+        }
+    }
+    fn poll(&mut self) -> Result<Vec<Event>> {
+        let mut events = vec![];
+        loop {
+            match self.rx.try_recv() {
+                Ok(e) => {
+                    self.last_event = Instant::now();
+                    events.push(e);
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(_) => bail!("Camera event channel disconnected"),
+            }
+        }
+        ensure!(
+            self.last_event.elapsed() < SOCKET_TIMEOUT,
+            "Camera stopped responding"
+        );
+        if self.last_ping.elapsed() >= Duration::from_secs(4) {
+            send(&self.events, PING, &[])?;
+            self.last_ping = Instant::now();
+        }
+        Ok(events)
+    }
+}
+
+impl Drop for PtpIp {
+    fn drop(&mut self) {
+        let _ = self.events.shutdown(Shutdown::Both);
+        let _ = self.control.shutdown(Shutdown::Both);
+    }
+}

@@ -1,0 +1,347 @@
+//! Standard, capability-gated camera operations. No vendor commands are inferred.
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::{fmt, io::Read};
+
+#[derive(Debug)]
+pub struct CameraError(pub u16);
+impl std::error::Error for CameraError {}
+impl fmt::Display for CameraError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let hint = match self.0 {
+            0x2005 => "Unsupported operation",
+            0x2007 => "Incomplete transfer",
+            0x2009 => "Object no longer available",
+            0x200c => "Camera storage full",
+            0x200f => "Camera denied access",
+            0x2019 => "Camera busy. Retry when ready",
+            0x201c => "Unsupported property value",
+            _ => "Camera rejected the command",
+        };
+        write!(f, "{hint} ({:#06x})", self.0)
+    }
+}
+#[derive(Debug)]
+pub enum Event {
+    Alive,
+    Change { code: u16, parameter: Option<u32> },
+}
+pub trait Transport {
+    fn operation(
+        &mut self,
+        op: u16,
+        params: &[u32],
+        outgoing: Option<&[u8]>,
+        max: usize,
+    ) -> Result<Vec<u8>>;
+    fn poll(&mut self) -> Result<Vec<Event>>;
+}
+
+struct Dataset<'a>(&'a [u8]);
+impl Dataset<'_> {
+    fn take<const N: usize>(&mut self) -> Result<[u8; N]> {
+        let mut out = [0; N];
+        self.0
+            .read_exact(&mut out)
+            .context("Incomplete PTP dataset")?;
+        Ok(out)
+    }
+    fn byte(&mut self) -> Result<u8> {
+        Ok(self.take::<1>()?[0])
+    }
+    fn word(&mut self) -> Result<u16> {
+        Ok(u16::from_le_bytes(self.take()?))
+    }
+    fn dword(&mut self) -> Result<u32> {
+        Ok(u32::from_le_bytes(self.take()?))
+    }
+    fn words(&mut self) -> Result<Vec<u16>> {
+        let n = self.dword()? as usize;
+        ensure!(
+            n <= self.0.len() / 2 && n <= 65536,
+            "Invalid capability count"
+        );
+        (0..n).map(|_| self.word()).collect()
+    }
+    fn string(&mut self) -> Result<String> {
+        let len = self.byte()?;
+        if len == 0 {
+            return Ok(String::new());
+        }
+        let chars = (0..len - 1)
+            .map(|_| self.word())
+            .collect::<Result<Vec<_>>>()?;
+        ensure!(self.word()? == 0, "Unterminated PTP string");
+        Ok(String::from_utf16(&chars)?)
+    }
+    fn number(&mut self, kind: u16) -> Result<i64> {
+        Ok(match kind {
+            1 => self.byte()? as i8 as i64,
+            2 => self.byte()? as i64,
+            3 => self.word()? as i16 as i64,
+            4 => self.word()? as i64,
+            5 => self.dword()? as i32 as i64,
+            6 => self.dword()? as i64,
+            _ => anyhow::bail!("Unsupported property type"),
+        })
+    }
+}
+#[derive(Debug, Serialize)]
+pub struct DeviceInfo {
+    pub vendor: u32,
+    pub make: String,
+    pub model: String,
+    pub firmware: String,
+    pub serial: String,
+    pub operations: Vec<u16>,
+    pub properties: Vec<u16>,
+    pub events: Vec<u16>,
+    pub formats: Vec<u16>,
+}
+impl DeviceInfo {
+    fn parse(bytes: &[u8]) -> Result<Self> {
+        let mut d = Dataset(bytes);
+        d.word()?;
+        let vendor = d.dword()?;
+        d.word()?;
+        d.string()?;
+        d.word()?;
+        let operations = d.words()?;
+        let events = d.words()?;
+        let properties = d.words()?;
+        d.words()?;
+        let formats = d.words()?;
+        Ok(Self {
+            vendor,
+            operations,
+            events,
+            properties,
+            formats,
+            make: d.string()?,
+            model: d.string()?,
+            firmware: d.string()?,
+            serial: d.string()?,
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Photo {
+    pub handle: u32,
+    pub storage: u32,
+    pub format: u16,
+    pub protected: bool,
+    pub bytes: u32,
+    pub name: String,
+    pub captured: String,
+    pub width: u32,
+    pub height: u32,
+    pub thumb: u32,
+}
+impl Photo {
+    fn parse(handle: u32, bytes: &[u8]) -> Result<Self> {
+        let mut d = Dataset(bytes);
+        let storage = d.dword()?;
+        let format = d.word()?;
+        let protected = d.word()? != 0;
+        let bytes = d.dword()?;
+        d.word()?;
+        let thumb = d.dword()?;
+        d.take::<8>()?;
+        let width = d.dword()?;
+        let height = d.dword()?;
+        d.take::<18>()?;
+        let name = d.string()?;
+        let captured = d.string()?;
+        Ok(Self {
+            handle,
+            storage,
+            format,
+            protected,
+            bytes,
+            name,
+            captured,
+            width,
+            height,
+            thumb,
+        })
+    }
+}
+pub const PROPERTIES: &[(u16, &str)] = &[
+    (0x5001, "Battery"),
+    (0x5005, "White balance"),
+    (0x5007, "Aperture"),
+    (0x500a, "Focus mode"),
+    (0x500c, "Flash mode"),
+    (0x500d, "Shutter"),
+    (0x500e, "Exposure program"),
+    (0x500f, "ISO"),
+    (0x5010, "Compensation"),
+    (0x5013, "Capture mode"),
+    (0x5018, "Burst count"),
+];
+#[derive(Serialize, Debug)]
+pub struct Property {
+    pub code: u16,
+    pub name: String,
+    pub writable: bool,
+    pub current: i64,
+    pub choices: Vec<i64>,
+    pub range: Option<[i64; 3]>,
+    kind: u16,
+}
+impl Property {
+    fn parse(bytes: &[u8], code: u16, name: &str) -> Result<Self> {
+        let mut d = Dataset(bytes);
+        ensure!(d.word()? == code, "Property mismatch");
+        let kind = d.word()?;
+        let writable = d.byte()? == 1;
+        d.number(kind)?;
+        let current = d.number(kind)?;
+        let mut choices = vec![];
+        let mut range = None;
+        match d.byte()? {
+            0 => (),
+            1 => range = Some([d.number(kind)?, d.number(kind)?, d.number(kind)?]),
+            2 => {
+                let n = d.word()?;
+                ensure!(n <= 4096, "Too many camera settings");
+                for _ in 0..n {
+                    choices.push(d.number(kind)?);
+                }
+            }
+            _ => anyhow::bail!("Unknown property form"),
+        }
+        Ok(Self {
+            code,
+            name: name.to_string(),
+            writable,
+            current,
+            choices,
+            range,
+            kind,
+        })
+    }
+    fn encode(&self, value: i64) -> Result<Vec<u8>> {
+        ensure!(self.writable && self.code != 0x5001, "Read-only property");
+        if !self.choices.is_empty() {
+            ensure!(self.choices.contains(&value), "Unsupported setting");
+        }
+        if let Some([lo, hi, step]) = self.range {
+            ensure!(
+                (lo..=hi).contains(&value) && (step == 0 || (value - lo) % step == 0),
+                "Setting outside camera range"
+            );
+        }
+        let size = 1usize << ((self.kind - 1) / 2);
+        let data = value.to_le_bytes()[..size].to_vec();
+        ensure!(
+            Dataset(&data).number(self.kind)? == value,
+            "Setting overflows camera type"
+        );
+        Ok(data)
+    }
+}
+pub struct Camera<T> {
+    transport: T,
+    pub info: DeviceInfo,
+}
+impl<T: Transport> Camera<T> {
+    pub fn open(mut transport: T) -> Result<Self> {
+        transport.operation(0x1002, &[1], None, 0)?;
+        let info = DeviceInfo::parse(&transport.operation(0x1001, &[], None, 1024 * 1024)?)?;
+        Ok(Self { transport, info })
+    }
+    pub fn close(&mut self) -> Result<()> {
+        self.transport.operation(0x1003, &[], None, 0)?;
+        Ok(())
+    }
+    pub fn events(&mut self) -> Result<Vec<Event>> {
+        self.transport.poll()
+    }
+    fn require(&self, code: u16) -> Result<()> {
+        ensure!(
+            self.info.operations.contains(&code),
+            "Operation not advertised by camera"
+        );
+        Ok(())
+    }
+    pub fn capture(&mut self) -> Result<()> {
+        self.require(0x100e)?;
+        self.transport.operation(0x100e, &[0, 0], None, 0)?;
+        Ok(())
+    }
+    pub fn handles(&mut self) -> Result<Vec<u32>> {
+        self.require(0x1007)?;
+        let bytes = self
+            .transport
+            .operation(0x1007, &[u32::MAX, 0, 0], None, 4_000_004)?;
+        let mut d = Dataset(&bytes);
+        let n = d.dword()? as usize;
+        ensure!(n <= 1_000_000 && n * 4 == d.0.len(), "Invalid handle list");
+        (0..n).map(|_| d.dword()).collect()
+    }
+    pub fn photo(&mut self, id: u32) -> Result<Photo> {
+        self.require(0x1008)?;
+        Photo::parse(id, &self.transport.operation(0x1008, &[id], None, 8192)?)
+    }
+    pub fn thumbnail(&mut self, id: u32) -> Result<Vec<u8>> {
+        self.require(0x100a)?;
+        let bytes = self.transport.operation(0x100a, &[id], None, 2 << 20)?;
+        ensure!(
+            bytes.starts_with(&[255, 216]),
+            "Thumbnail format unavailable"
+        );
+        Ok(bytes)
+    }
+    pub fn read(&mut self, object: &Photo, offset: u32) -> Result<Vec<u8>> {
+        ensure!(offset < object.bytes, "Invalid download offset");
+        if self.info.operations.contains(&0x101b) {
+            let n = (object.bytes - offset).min(1024 * 1024);
+            let bytes =
+                self.transport
+                    .operation(0x101b, &[object.handle, offset, n], None, n as usize)?;
+            ensure!(!bytes.is_empty(), "Empty camera response");
+            Ok(bytes)
+        } else {
+            self.require(0x1009)?;
+            ensure!(
+                object.bytes <= 16 << 20 && offset == 0,
+                "Camera needs partial read support for this file"
+            );
+            let bytes =
+                self.transport
+                    .operation(0x1009, &[object.handle], None, object.bytes as usize)?;
+            ensure!(
+                bytes.len() == object.bytes as usize,
+                "Incomplete camera file"
+            );
+            Ok(bytes)
+        }
+    }
+    pub fn property(&mut self, code: u16) -> Result<Property> {
+        self.require(0x1014)?;
+        let (_, name) = PROPERTIES
+            .iter()
+            .find(|(id, _)| *id == code)
+            .context("Unknown camera property")?;
+        ensure!(self.info.properties.contains(&code), "Property unavailable");
+        let bytes = self
+            .transport
+            .operation(0x1014, &[code.into()], None, 64 << 10)?;
+        let mut p = Property::parse(&bytes, code, name)?;
+        p.writable &= self.info.operations.contains(&0x1016) && code != 0x5001;
+        Ok(p)
+    }
+    pub fn set(&mut self, code: u16, value: i64) -> Result<Property> {
+        let data = self.property(code)?.encode(value)?;
+        self.transport
+            .operation(0x1016, &[code.into()], Some(&data), 0)?;
+        let after = self.property(code)?;
+        ensure!(
+            after.current == value,
+            "Camera readback differs from requested value"
+        );
+        Ok(after)
+    }
+}
