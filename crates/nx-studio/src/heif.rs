@@ -11,6 +11,10 @@ use std::{
 };
 
 fn helper() -> Result<PathBuf> {
+    #[cfg(test)]
+    if let Some(path) = std::env::var_os("NX_HEIF_TEST") {
+        return Ok(PathBuf::from(path));
+    }
     let path =
         std::env::current_exe()?.with_file_name(format!("nxheif{}", std::env::consts::EXE_SUFFIX));
     ensure!(
