@@ -1,6 +1,22 @@
 # Z-nsh
 
-The Android camera companion and desktop imaging workstation share Rust library code and a [Native Shell](https://nsh.dev) interface. The camera and preview home screens are prototypes. **Cloud sync** works on the filesystem library you select.
+The Android camera companion and desktop imaging workstation share Rust library code and a [Native Shell](https://nsh.dev) interface. Use the same local library directory for the application and **Cloud sync**. Each device can have a different absolute path.
+
+## Workstation
+
+Open an existing folder by absolute path. **Refresh** indexes changes made outside the app. Choose **Import** for a mounted card, an optional backup volume, date or camera folders and a filename template. Originals with the same base name share one sequence number. Matching content is skipped and name collisions receive a suffix.
+
+**Multi-select** applies ratings, color labels, protection, adjustments or metadata to the selection. Same-directory RAW and JPEG pairs share one edit history. **View / Compare** shows up to four pictures. The viewer and batch exporter use the same RGB16 renderer. JPEG, TIFF, PNG, BMP and WebP support development. Other indexed formats may only have metadata. Use **Tasks** to retry an export or save a failure list.
+
+The hidden `.znsh/` directory contains the local index, preview cache, job records and import report. Sidecars, presets and albums stay outside the cache. Keep the index if you need local undo history. See [imaging and calibration](docs/imaging.md) for file conventions.
+
+## Camera companion
+
+Choose a writable folder in **Settings**. On Android the initial location is the app's Library directory. **Nearby** can list BLE cameras, read device information, request a camera Wi-Fi network or resolve PTP services. Allow the requested permissions only for the features you use. For manual connection, enable network control on the camera, join its Wi-Fi and enter its IP address and PTP port in **Cameras**. Confirm the device on the camera when required.
+
+**Remote** exposes standard controls reported by the connected camera. **Card** lists camera objects. Use **Tasks** for pause, resume and retries, then open **Library** to edit or rate downloads. A verified copy is published only after its saved chunks match their receipts. The receipt verifies local integrity and cannot attest to the original on the card. The companion does not implement a manufacturer-specific authentication exchange. Use the camera's own pairing procedure for models that require one.
+
+The PR workflow assembles the radio library with `apps/companion/android/prepare.py` before packaging. It uses JDK 17 and Android SDK platform 35 or newer. The generated AAR is excluded from version control.
 
 ## Connect a private library
 

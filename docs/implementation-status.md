@@ -6,13 +6,18 @@ The original [companion](../spec/01-app-android.md) and [workstation](../spec/02
 
 | Area | Current implementation | Remaining acceptance work |
 |---|---|---|
-| Shared edits and Desktop A5 | Typed 0–9 labels, XMP, shared JPEG/RAW edits, rating undo and redo in nx-core and nx-library | Full desktop grid selection and batch editing |
-| App C8, C10, E1, E7, H5 | Camera state, queue admission and retry policies, table-driven regression tests | Physical camera and network interruption testing |
-| Desktop C6 and W3 | Preview and numeric gate boundaries | Calibrated camera corpus, full precision reporting and release gating |
-| X1–X6 | Shared panel, HTTPS Git, S3, WebDAV, keyring, recovery key and QR image import | Verify OS keyring prompts, signed packages and live providers with disposable accounts |
-| X7–X12 | Three-way merge, explicit trash, online-only media, folder policies, retries and in-app polling | Background scheduling after app exit, large-library benchmarks and provider-specific recovery tests |
+| Desktop A1–A5, A7–A10, I1, I4–I5, J1–J2, V1 | Relative SQLite index, EXIF, search, favorites, albums, two preview sizes, grouped XMP edits and durable history. [Catalog and parser tests](https://github.com/cute-rui/Z-nsh/actions/runs/50611680262) | Large libraries and file watchers, stacks, remaining metadata fields, portable history and timing |
+| Desktop B1–B5, B8–B9, K1–K7, Q1, Q5 | Mounted volume import with paired names and verified backup. Durable export, estimates, cancellation and retry. [Import and export tests](https://github.com/cute-rui/Z-nsh/actions/runs/50611680262) | Device enumeration, all conflict policies and post-import actions, HEIF, batch throughput, other task types and process isolation |
+| Desktop C1–C3, C6, C8–C10, D0–D4, E, F, G, H | Desktop viewer, compare, before/after, grouped luminance and RGB histograms, 16-bit corrections, ICC paths and cube layers. [Image round trips](https://github.com/cute-rui/Z-nsh/actions/runs/50610226312) | RAW development, HDR, measured display accuracy, hardware-specific corrections, interactive masks, customizable shortcuts and performance |
+| Desktop W1–W4 | TIFF sampling, fitting, LUT replay, hash checks, threshold tests and [synthetic precision reports](https://github.com/cute-rui/Z-nsh/actions/runs/50609985350) | Register actual camera corpora, validate independent reference outputs and freeze release profiles |
+| App A1–A4, A6–A8, B2–B3, C2–C6, C8, C10, I6 | Android BLE scan, Device Information reads, Wi-Fi request, mDNS, standard capability queries, remote settings and capture. [PTP/IP loopback and property readback](https://github.com/cute-rui/Z-nsh/actions/runs/50612187879) | Manufacturer authentication and configuration exchange, NFC, USB, BLE control, vendor LiveView, video, focus controls and physical pairing trials |
+| App D1–D6, E3–E5, E7, F1–F2, J, K | Camera card, shared local library, queued downloads, checkpoint hashes, foreground service, space reserve. [Resume and collision tests](https://github.com/cute-rui/Z-nsh/actions/runs/50612187879) | Android device and background tests, system media providers, automatic rules, complete notifications, storage migrations and multi-camera scheduling |
+| Shared X1–X6 | Shared panel, HTTPS Git, S3, WebDAV, keyring, recovery key and QR image import | Verify OS keyring prompts, signed packages and live providers with disposable accounts |
+| Shared X7–X12 | Three-way merge, explicit trash, online-only media, folder policies, retries and in-app polling | Background scheduling after app exit, large-library benchmarks and provider-specific recovery tests |
 
-The application home screens still use simulated camera and preview fixtures. The sync panel uses the selected filesystem library. Product acceptance requires end-to-end evidence beyond the presence of a model or fixture.
+Both home screens now operate on selected libraries. Android camera actions require an explicit connection. GitHub Actions creates temporary images and a loopback camera with no physical hardware. A successful build does not establish camera compatibility or the product performance targets.
+
+Areas without implementation evidence above remain open, including printing and slideshows, external integrations, install and update workflows, device firmware, UVC monitoring and upload providers beyond the private sync service. The review groups below retain the complete scope.
 
 ## Review groups
 

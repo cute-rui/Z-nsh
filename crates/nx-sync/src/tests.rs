@@ -200,8 +200,7 @@ fn reject_unsafe_paths_endpoints_and_credentials_before_publishing() -> Result<(
 }
 
 // Run an isolated smart-HTTP Git server on loopback, backed by the runner's Git.
-#[test]
-fn git_transport_round_trips_and_rejects_stale_heads() -> Result<()> {
+fn git_fixture() -> Result<String> {
     let bare = tempfile::tempdir()?;
     assert!(Command::new("git")
         .args(["init", "--bare", "--quiet"])
@@ -269,6 +268,12 @@ fn git_transport_round_trips_and_rejects_stale_heads() -> Result<()> {
             stream.write_all(&body).unwrap();
         }
     });
+    Ok(url)
+}
+
+#[test]
+fn git_transport_round_trips_and_rejects_stale_heads() -> Result<()> {
+    let url = git_fixture()?;
     let mut a = GitStore::new(&url, "znsh-sync", "user", "token")?;
     let mut b = GitStore::new(&url, "znsh-sync", "user", "token")?;
     assert_eq!(a.pull()?, None);
@@ -474,5 +479,87 @@ fn media_outage_does_not_block_portable_documents() -> Result<()> {
     let media = Media::default();
     assert_eq!(a.sync(&mut git, Some(&media), false)?.uploaded, 1);
     assert_eq!(b.sync(&mut git, None, false)?.online, vec!["photo.NEF"]);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the isolated services started by the PR workflow"]
+fn git_and_both_media_providers() -> Result<()> {
+    let fixture = std::env::var("NX_SYNC_SERVICES").expect("missing PR provider fixture");
+    for provider in ["dav", "buckets/library"] {
+        eprintln!("Running two-device sync against {provider}");
+        let media = if provider == "dav" {
+            RemoteMedia::webdav(
+                "http://127.0.0.1:17942/",
+                "originals",
+                "fixture",
+                "fixture-secret",
+            )?
+        } else {
+            RemoteMedia::s3(
+                "http://127.0.0.1:17941",
+                "library",
+                "us-east-1",
+                true,
+                "originals",
+                "fixture",
+                "fixture-secret",
+            )?
+        };
+        let remote = git_fixture()?;
+        let mut origin = GitStore::new(&remote, "library", "user", "token")?;
+        let mut receiver = GitStore::new(&remote, "library", "user", "token")?;
+        let key = Recovery::generate();
+        let phone = tempfile::tempdir()?;
+        let desktop = tempfile::tempdir()?;
+        let mut a = LibrarySync::open(phone.path(), Recovery::import(&key.expose())?)?;
+        let mut b = LibrarySync::open(desktop.path(), key)?;
+        let photo = "Card/IMG_1203.NEF";
+        let side = "Card/IMG_1203.nxs";
+        fs::create_dir(phone.path().join("Card"))?;
+        let doc = json!({"schema":2,"editor":"Test","caption":"confidential-caption","rating":4,"label":0});
+        nx_core::write_sidecar(&phone.path().join(side), doc.to_string().as_bytes()).unwrap();
+        let bytes = b"camera bytes";
+        fs::write(phone.path().join(photo), bytes)?;
+        a.policy("Card", Policy::OnDemand)?;
+        let initial = a.sync(&mut origin, Some(&media), true)?;
+        assert_eq!(initial.uploaded, 1, "{:?}", initial.deferred);
+        let dir = Path::new(&fixture).join(provider).join("originals/znsh");
+        let files = fs::read_dir(&dir)?.collect::<std::io::Result<Vec<_>>>()?;
+        assert_eq!(files.len(), 1);
+        let object = files[0].file_name().into_string().unwrap();
+        assert_eq!(fs::read(files[0].path())?, bytes);
+        let catalog = b.sync(&mut receiver, Some(&media), false)?;
+        assert_eq!(catalog.online, vec![photo]);
+        assert!(!desktop.path().join(photo).exists());
+        assert_eq!(
+            nx_core::sidecar_value(&fs::read(desktop.path().join(side))?).unwrap(),
+            doc
+        );
+        b.download(photo, &media)?;
+        assert_eq!(fs::read(desktop.path().join(photo))?, bytes);
+        let partial = desktop.path().join(".partial");
+        fs::write(&partial, &bytes[..4])?;
+        media.get(&object, &partial, bytes.len() as u64)?;
+        assert_eq!(fs::read(&partial)?, bytes);
+        for (_, blob) in receiver.pull()?.unwrap() {
+            for marker in ["confidential-caption", "IMG_1203", "camera bytes"] {
+                assert!(!blob
+                    .windows(marker.len())
+                    .any(|slice| slice == marker.as_bytes()));
+            }
+        }
+        let mut change = doc.clone();
+        change["label"] = json!(9);
+        nx_core::write_sidecar(&desktop.path().join(side), change.to_string().as_bytes()).unwrap();
+        b.sync(&mut receiver, Some(&media), false)?;
+        a.sync(&mut origin, Some(&media), false)?;
+        assert_eq!(
+            nx_core::sidecar_value(&fs::read(phone.path().join(side))?).unwrap(),
+            change
+        );
+        media.remove(&object)?;
+        assert!(!dir.join(object).exists());
+    }
     Ok(())
 }
