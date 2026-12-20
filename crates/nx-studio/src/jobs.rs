@@ -61,7 +61,7 @@ fn verified_copy(input: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub enum Collision {
     #[default]
     Rename,
@@ -69,7 +69,7 @@ pub enum Collision {
     Replace,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Import {
     pub source: PathBuf,
@@ -80,6 +80,7 @@ pub struct Import {
     pub collision: Collision,
     pub card: String,
     pub preset: String,
+    #[serde(skip_serializing)]
     pub confirmed: bool,
 }
 #[derive(Default)]

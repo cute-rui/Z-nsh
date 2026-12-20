@@ -4,6 +4,13 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Review interrupted task":["检查中断的任务", "中断されたタスクを確認"],
+  "Interrupted library task":["中断的图库任务", "中断されたライブラリタスク"],
+  "Restore import form":["恢复导入表单", "読み込み設定を復元"],
+  "Review the restored import settings before starting.":["开始前请检查恢复的导入设置。", "開始前に復元した読み込み設定を確認してください。"],
+  "Confirm file changes":["确认文件更改", "ファイルの変更を確定"],
+  "Recovered library task":["图库任务已恢复", "ライブラリタスクを復元しました"],
+  "Recovering":["正在恢复", "復元中"],
   "Service and output plug-ins":["服务与输出插件", "サービスと出力プラグイン"],
   "Choose one photo and a trusted local plug-in. It runs with your account permissions and can access files and the network.":["请选择一张照片和可信的本机插件。插件以当前账户权限运行，能访问文件和网络。", "写真を 1 枚と信頼できるローカルプラグインを選択します。プラグインはアカウントの権限でファイルやネットワークにアクセスできます。"],
   "Plug-in manifest · .nxsvc or .nxout":["插件清单 · .nxsvc 或 .nxout", "プラグイン設定 · .nxsvc または .nxout"],

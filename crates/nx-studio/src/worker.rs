@@ -179,13 +179,7 @@ impl Worker {
             }
             "reviewNames" | "applyNames" => {
                 ensure!(session.root == request.root, "Choose the original library");
-                use crate::Placement;
-                let action = match request.placement.as_str() {
-                    "" | "Rename" => Placement::Rename,
-                    "Copy" => Placement::Copy(name),
-                    "Move" => Placement::Move(name),
-                    _ => anyhow::bail!("Choose an organization action"),
-                };
+                let action = crate::Placement::parse(&request.placement, name)?;
                 if request.action == "reviewNames" {
                     let review = session.review_files(paths, &request.pattern, action)?;
                     self.send(json!({"names":review,"token":request.token}));
@@ -392,12 +386,15 @@ impl Worker {
                 message = "Sidecars saved".into();
             }
             "reviewDraft" | "applyDraft" | "discardDraft" => {
-                let event = edit_inbox::recover(session, &request)?;
+                let event = edit_inbox::recover_reporting(session, &request, |done, total| {
+                    check("Recovering", done, total)
+                })?;
+                let form = event.get("importForm").is_some();
                 let _ = events.send(event.to_string());
-                if request.action != "applyDraft" {
+                if form || request.action != "applyDraft" {
                     return Ok(());
                 }
-                message = "Saved recovered edits".into();
+                message = "Recovered library task".into();
             }
             "acknowledgeRecovery" => session.acknowledge_recovery(name)?,
             "edit" | "reset" | "paste" | "undo" | "redo" => {

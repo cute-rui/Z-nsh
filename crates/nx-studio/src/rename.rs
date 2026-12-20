@@ -59,7 +59,15 @@ pub enum Placement<'a> {
     Move(&'a str),
     Copy(&'a str),
 }
-impl Placement<'_> {
+impl<'a> Placement<'a> {
+    pub(crate) fn parse(mode: &str, folder: &'a str) -> Result<Self> {
+        match mode {
+            "" | "Rename" => Ok(Self::Rename),
+            "Copy" => Ok(Self::Copy(folder)),
+            "Move" => Ok(Self::Move(folder)),
+            _ => anyhow::bail!("Choose an organization action"),
+        }
+    }
     fn copy(self) -> bool {
         matches!(self, Self::Copy(_))
     }

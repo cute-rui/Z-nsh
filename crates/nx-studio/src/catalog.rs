@@ -370,7 +370,12 @@ impl Catalog {
                 if !progress(count) {
                     anyhow::bail!("Indexing paused")
                 }
-                let tx = self.db.transaction()?;
+                // Every batch writes the generation even when nothing changed.
+                // Acquire the WAL writer before reading file rows. A preview
+                // commit in between would make a deferred snapshot unwritable.
+                let tx = self
+                    .db
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
                 for (path, stem, kind) in batch {
                     let choices = sides.get(stem);
                     let side = choices.and_then(|v| v.first()).cloned().unwrap_or_else(|| {
@@ -876,8 +881,21 @@ impl Catalog {
     }
 
     fn recover(&self) -> Result<()> {
-        let pending = self
+        if !self
             .db
+            .query_row("SELECT EXISTS(SELECT 1 FROM pending)", [], |row| {
+                row.get::<_, bool>(0)
+            })?
+        {
+            return Ok(());
+        }
+        // Re-read pending records while holding the same writer lease used
+        // to consume them. Two clients must never replay the same history step.
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let pending = tx
             .prepare("SELECT sidecar,expected,target,history_id,action FROM pending")?
             .query_map([], |r| {
                 Ok((
@@ -889,10 +907,6 @@ impl Catalog {
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        if pending.is_empty() {
-            return Ok(());
-        }
-        let tx = self.db.unchecked_transaction()?;
         for (side, expected, target, id, action) in pending {
             let path = relative(&self.root, &side)?;
             let current = read_doc(&path)?;

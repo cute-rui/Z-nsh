@@ -26,6 +26,49 @@ struct Edit {
     patch: Value,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Organization {
+    placement: String,
+    folder: String,
+    pattern: String,
+    digest: String,
+}
+impl Edit {
+    fn capture(request: &Request) -> Option<Self> {
+        if !request.durable {
+            return None;
+        }
+        let (paths, patch) = match request.action.as_str() {
+            "edit" | "paste" | "reset" => (request.paths.clone(), request.patch.clone()),
+            "applyNames" => (
+                request.paths.clone(),
+                json!(Organization {
+                    placement: request.placement.clone(),
+                    folder: request.name.clone(),
+                    pattern: request.pattern.clone(),
+                    digest: request.token.clone()
+                }),
+            ),
+            // The user must reconnect the source and authorize replacement again.
+            "import" if request.scope != "shared" => {
+                (Vec::new(), serde_json::to_value(&request.import).ok()?)
+            }
+            _ => return None,
+        };
+        Some(Self {
+            action: request.action.clone(),
+            paths,
+            scope: if request.action == "import" {
+                String::new()
+            } else {
+                request.scope.clone()
+            },
+            patch,
+        })
+    }
+}
+
 fn directory(root: &Path) -> Result<PathBuf> {
     subdir(&subdir(root, ".znsh")?, "edit-inbox")
 }
@@ -131,17 +174,9 @@ impl Writer {
         let _ = self.0.send(Message::Library(root.into()));
     }
     pub fn prepare(&self, request: &mut Request) -> Option<impl FnOnce() + use<>> {
-        if !request.durable || !matches!(request.action.as_str(), "edit" | "paste" | "reset") {
-            return None;
-        }
+        let edit = Edit::capture(request)?;
         let (reply, rx) = mpsc::channel();
         request.ticket = Some(Ticket(rx));
-        let edit = Edit {
-            action: request.action.clone(),
-            paths: request.paths.clone(),
-            scope: request.scope.clone(),
-            patch: request.patch.clone(),
-        };
         let msg = Message::Save(request.task, request.root.clone(), edit, reply);
         let writer = self.0.clone();
         Some(move || {
@@ -171,7 +206,11 @@ pub(super) fn oldest(root: &Path) -> Result<Value> {
     Ok(json!({"pendingDraft":oldest.unwrap_or_default(),"draftRoot":root}))
 }
 
-pub(super) fn recover(library: &Catalog, request: &Request) -> Result<Value> {
+pub(super) fn recover_reporting(
+    library: &mut Catalog,
+    request: &Request,
+    mut progress: impl FnMut(usize, usize) -> bool,
+) -> Result<Value> {
     ensure!(library.root == request.root, "Choose the original library");
     let file = Draft::open(&library.root, &request.name)?;
     // Windows range locks also block reads through another handle.
@@ -185,31 +224,50 @@ pub(super) fn recover(library: &Catalog, request: &Request) -> Result<Value> {
         file.remove()?;
         return oldest(&library.root);
     }
-    let review = || -> Result<(Edit, Vec<String>, String)> {
+    let review = || -> Result<(Edit, Vec<String>, Value, String)> {
         let edit: Edit = serde_json::from_slice(&bytes)?;
-        ensure!(
-            matches!(edit.action.as_str(), "edit" | "paste" | "reset"),
-            "Invalid edit draft"
-        );
-        let targets = library.sequence_paths(&edit.paths, &edit.scope)?;
-        ensure!(!targets.is_empty(), "Select a file");
         let mut check = Sha256::new();
         check.update(id.as_bytes());
-        for path in &targets {
-            let (side, doc) = library.asset(path)?;
-            let actual = crate::relative(&library.root, path)?;
-            let stamp = crate::catalog::stamp(&actual)?;
-            check.update(serde_json::to_vec(&(
-                path,
-                side,
-                doc,
-                stamp,
-                actual.metadata()?.len(),
-            ))?);
-        }
-        Ok((edit, targets, format!("{:x}", check.finalize())))
+        let (targets, details) = match edit.action.as_str() {
+            "import" => {
+                // Parsing a draft must never probe a path on a removable or network volume.
+                let form: crate::jobs::Import = serde_json::from_value(edit.patch.clone())?;
+                (vec![], json!({"import":form}))
+            }
+            "applyNames" => {
+                let org: Organization = serde_json::from_value(edit.patch.clone())?;
+                let action = crate::Placement::parse(&org.placement, &org.folder)?;
+                let plan = library.review_files(&edit.paths, &org.pattern, action)?;
+                ensure!(plan["digest"] == org.digest, "Review these names again");
+                check.update(serde_json::to_vec(&plan)?);
+                (
+                    edit.paths.clone(),
+                    json!({"action":org.placement,"files":plan["changes"],"albums":plan["albums"]}),
+                )
+            }
+            "edit" | "paste" | "reset" => {
+                let targets = library.sequence_paths(&edit.paths, &edit.scope)?;
+                ensure!(!targets.is_empty(), "Select a file");
+                for path in &targets {
+                    let (side, doc) = library.asset(path)?;
+                    let actual = crate::relative(&library.root, path)?;
+                    let stamp = crate::catalog::stamp(&actual)?;
+                    check.update(serde_json::to_vec(&(
+                        path,
+                        side,
+                        doc,
+                        stamp,
+                        actual.metadata()?.len(),
+                    ))?);
+                }
+                let details = json!({"action":edit.action,"files":targets,"patch":edit.patch});
+                (targets, details)
+            }
+            _ => anyhow::bail!("Invalid task draft"),
+        };
+        Ok((edit, targets, details, format!("{:x}", check.finalize())))
     };
-    let (edit, targets, token) = match review() {
+    let (edit, targets, details, token) = match review() {
         Ok(info) => info,
         Err(_) if request.action == "reviewDraft" => {
             return Ok(
@@ -220,11 +278,25 @@ pub(super) fn recover(library: &Catalog, request: &Request) -> Result<Value> {
     };
     if request.action == "applyDraft" {
         ensure!(request.token == token, "Review this edit again");
-        library.edit(&targets, &edit.patch, &edit.action)?;
+        match edit.action.as_str() {
+            "import" => {}
+            "applyNames" => {
+                let org: Organization = serde_json::from_value(edit.patch)?;
+                let mode = crate::Placement::parse(&org.placement, &org.folder)?;
+                library.apply_files(&targets, &org.pattern, mode, &org.digest, &mut progress)?;
+            }
+            action => {
+                library.edit_reporting(&targets, &edit.patch, action, &mut progress)?;
+                library.flush_edits()?;
+            }
+        }
         file.remove()?;
-        return oldest(&library.root);
+        let mut next = oldest(&library.root)?;
+        if edit.action == "import" {
+            next["importForm"] = details["import"].clone();
+        }
+        return Ok(next);
     }
-    let details = json!({"action":edit.action,"files":targets,"patch":edit.patch});
     let from = usize::try_from(request.id)?;
     let description = serde_json::to_string_pretty(&details)?;
     let mut lines = description.chars().skip(from);
@@ -232,13 +304,16 @@ pub(super) fn recover(library: &Catalog, request: &Request) -> Result<Value> {
     ensure!(!part.is_empty(), "Review this edit again");
     Ok(
         json!({"draftRoot":library.root,"draftReview":{"name":request.name,"token":token,"digest":id,
-        "text":part,"from":from,"more":lines.next().is_some(),"count":targets.len()}}),
+        "text":part,"from":from,"more":lines.next().is_some(),"count":targets.len(),"kind":edit.action}}),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn recover(library: &mut Catalog, cmd: &Request) -> Result<Value> {
+        recover_reporting(library, cmd, |_, _| true)
+    }
 
     #[test]
     fn interrupted_edit_needs_review_and_detects_changed_sidecars_and_sources() -> Result<()> {
@@ -260,7 +335,7 @@ mod tests {
         drop(held);
         drop(library);
 
-        let library = Catalog::open(tmp.path())?;
+        let mut library = Catalog::open(tmp.path())?;
         assert_eq!(oldest(&library.root)?["pendingDraft"], name);
         assert_ne!(library.asset("one.jpg")?.1["label"], 8);
         let mut cmd = Request {
@@ -269,7 +344,7 @@ mod tests {
             name,
             ..Default::default()
         };
-        let mut review = recover(&library, &cmd)?;
+        let mut review = recover(&mut library, &cmd)?;
         assert!(review["draftReview"]["text"]
             .as_str()
             .unwrap()
@@ -277,29 +352,29 @@ mod tests {
         cmd.action = "applyDraft".into();
         cmd.token = review["draftReview"]["token"].as_str().unwrap().into();
         library.edit(&paths, &json!({"rating":4}), "edit")?;
-        assert!(recover(&library, &cmd).is_err());
+        assert!(recover(&mut library, &cmd).is_err());
         cmd.action = "reviewDraft".into();
-        review = recover(&library, &cmd)?;
+        review = recover(&mut library, &cmd)?;
         cmd.action = "applyDraft".into();
         cmd.token = review["draftReview"]["token"].as_str().unwrap().into();
         image::RgbImage::new(90, 90).save(&path)?;
-        assert!(recover(&library, &cmd).is_err());
+        assert!(recover(&mut library, &cmd).is_err());
         cmd.action = "reviewDraft".into();
-        review = recover(&library, &cmd)?;
+        review = recover(&mut library, &cmd)?;
         cmd.action = "applyDraft".into();
         cmd.token = review["draftReview"]["token"].as_str().unwrap().into();
-        assert_eq!(recover(&library, &cmd)?["pendingDraft"], "");
+        assert_eq!(recover(&mut library, &cmd)?["pendingDraft"], "");
         let doc = library.asset("one.jpg")?.1;
         assert_eq!(doc["rating"], 4);
         assert_eq!(doc["label"], 8);
-        assert!(recover(&library, &cmd).is_err());
+        assert!(recover(&mut library, &cmd).is_err());
         cmd.name = "../one.jpg".into();
-        assert!(recover(&library, &cmd).is_err());
+        assert!(recover(&mut library, &cmd).is_err());
         Ok(())
     }
 
     #[test]
-    fn only_explicit_edit_payloads_are_staged_and_retirement_removes_them() -> Result<()> {
+    fn only_recoverable_payloads_are_staged_and_retirement_removes_them() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let library = Catalog::open(tmp.path())?;
         let writer = Writer::start(mpsc::sync_channel(1).0);
@@ -308,11 +383,11 @@ mod tests {
             task: 1,
             durable: true,
             root: library.root.clone(),
-            action: "applyNames".into(),
+            action: "runPlugin".into(),
             ..Default::default()
         };
         assert!(writer.prepare(&mut request).is_none());
-        for action in ["edit", "paste", "reset"] {
+        for action in ["edit", "paste", "reset", "import", "applyNames"] {
             request.action = action.into();
             writer.prepare(&mut request).unwrap()();
             request.ticket.take().unwrap().wait()?;
@@ -325,6 +400,70 @@ mod tests {
             request.root = library.root.clone();
             assert_eq!(fs::read_dir(directory(&library.root)?)?.count(), 0);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn file_plans_require_an_unchanged_group_and_import_forms_drop_permissions() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        std::fs::create_dir(tmp.path().join("Work"))?;
+        image::RgbImage::new(12, 10).save(tmp.path().join("one.jpg"))?;
+        let mut library = Catalog::open(tmp.path())?;
+        library.scan(|_| true)?;
+        let paths = vec!["one.jpg".into()];
+        let plan = library.review_files(&paths, "{stem}", crate::Placement::Copy("Work"))?;
+        let mut original = Request {
+            durable: true,
+            action: "applyNames".into(),
+            paths,
+            pattern: "{stem}".into(),
+            placement: "Copy".into(),
+            name: "Work".into(),
+            token: plan["digest"].as_str().unwrap().into(),
+            ..Default::default()
+        };
+        let save = |req: &Request| -> Result<Request> {
+            let entry = Edit::capture(req).unwrap();
+            let file = Draft::create(tmp.path(), &entry)?;
+            Ok(Request {
+                action: "reviewDraft".into(),
+                root: tmp.path().canonicalize()?,
+                name: file.path.file_name().unwrap().to_str().unwrap().into(),
+                ..Default::default()
+            })
+        };
+        let mut cmd = save(&original)?;
+        let review = recover(&mut library, &cmd)?;
+        assert!(review["draftReview"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Work/one.jpg"));
+        cmd.action = "applyDraft".into();
+        cmd.token = review["draftReview"]["token"].as_str().unwrap().into();
+        let output = tmp.path().join("Work/one.jpg");
+        std::fs::write(&output, b"existing")?;
+        assert!(recover(&mut library, &cmd).is_err());
+        assert_eq!(std::fs::read(&output)?, b"existing");
+        std::fs::remove_file(&output)?;
+        recover(&mut library, &cmd)?;
+        assert_eq!(
+            std::fs::read(&output)?,
+            std::fs::read(tmp.path().join("one.jpg"))?
+        );
+        original.action = "import".into();
+        original.import.source = tmp.path().join("disconnected");
+        original.import.confirmed = true;
+        original.import.collision = crate::jobs::Collision::Replace;
+        original.scope = "Unmount card".into();
+        let mut cmd = save(&original)?;
+        let review = recover(&mut library, &cmd)?;
+        cmd.token = review["draftReview"]["token"].as_str().unwrap().into();
+        cmd.action = "applyDraft".into();
+        let next = recover(&mut library, &cmd)?;
+        assert_eq!(next["importForm"]["collision"], "Replace");
+        assert!(next["importForm"].get("confirmed").is_none());
+        assert!(!next.to_string().contains("Unmount"));
+        assert!(!original.import.source.exists());
         Ok(())
     }
 }

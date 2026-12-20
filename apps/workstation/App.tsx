@@ -537,7 +537,14 @@ function Studio() {
       if ((event.exportRoot && event.exportRoot!==page().root) || (event.cacheRoot && event.cacheRoot!==page().root)) continue;
       if (event.revision && event.revision!==page().revision) continue;
       if(event.pendingDraft!==undefined){
-        draft.set(event);draftReview.set(null);discardDraft.set(false);
+        draft.set({pendingDraft:event.pendingDraft,draftRoot:event.draftRoot});draftReview.set(null);discardDraft.set(false);
+      }
+      if(event.importForm&&event.draftRoot===page().root){
+        const form=event.importForm;
+        fields.set({...fields(),source:form.source,folder:form.folder,rename:form.template,backup:form.backup||"",
+          defaults:JSON.stringify(form.edits||{}),cardNumber:form.card,initialPreset:form.preset});
+        postImport.set("Stay here");importReview.set("");collision.set(form.collision);
+        left.set("Import");expanded.set(false);notice.set(t("Review the restored import settings before starting."));
       }
       if(event.draftReview && event.draftRoot===page().root && event.draftReview.name===draft().pendingDraft){
         discardDraft.set(false);draftReview.set(event.draftReview);
@@ -1558,16 +1565,17 @@ function Studio() {
           {right() === "Tasks" ? <View style={{gap: 10}}>
             <Text style={title()}>{t("Library tasks")}</Text>
             {draftReady()?<View style={{backgroundColor:palette().background,gap:8,padding:10}}>
-              <Text style={title()}>{t("Interrupted edit")}</Text>
+              <Text style={title()}>{t("Interrupted library task")}</Text>
               <Text style={small()}>{t("Review these changes against the current files. They may already have been saved.")}</Text>
-              <Button text="Review interrupted edit" press={()=>draftAction("reviewDraft")}/>
+              <Button text="Review interrupted task" press={()=>draftAction("reviewDraft")}/>
               {draftReview()?<View style={{gap:7}}>
                 {draftReview()!.unavailable?<Text style={small()}>{t("Cannot read this draft or its source files. Restore missing files and refresh the library before trying again.")}</Text>:<View style={{gap:7}}>
                   <Text style={small()}>{draftReview()!.text}</Text>
                   <View style={row}>
                     {draftReview()!.from?<Button text="Previous" press={()=>draftAction("reviewDraft",draftReview()!.from-1400)}/>:null}
                     {draftReview()!.more?<Button text="Next" press={()=>draftAction("reviewDraft",draftReview()!.from+1400)}/>:
-                      <Button literal text={t("Apply recovered edits")+" · "+draftReview()!.count} press={()=>draftAction("applyDraft")}/>}
+                      draftReview()!.kind==="import"?<Button text="Restore import form" press={()=>draftAction("applyDraft")}/>:
+                      <Button literal text={(draftReview()!.kind==="applyNames"?t("Confirm file changes"):t("Apply recovered edits"))+" · "+draftReview()!.count} press={()=>draftAction("applyDraft")}/>}
                   </View>
                 </View>}
                 {discardDraft()?<View style={row}>
@@ -1616,7 +1624,7 @@ function Studio() {
       </View> : null}
     </View>
     {draftReady()&&right()!=="Tasks"?<View style={{...row,padding:8,backgroundColor:palette().surface}}>
-      <Button text="Review interrupted edit" press={()=>{expanded.set(false);right.set("Tasks");draftAction("reviewDraft");}}/>
+      <Button text="Review interrupted task" press={()=>{expanded.set(false);right.set("Tasks");draftAction("reviewDraft");}}/>
     </View>:null}
     {page().recovered ? <View style={{...row,padding:10,backgroundColor:palette().surface}}>
       <Text style={{...small(),flex:1,color:palette().danger}}>{t("External edits kept. Your draft is saved separately.")+" "+page().recovered}</Text>
