@@ -6,6 +6,10 @@ import android.content.pm.PackageManager;
 import android.os.*;
 
 public final class Transfers extends Service {
+    // The primary controller owns this flag. Parallel downloads still need
+    // their foreground progress notification and errors remain actionable.
+    static volatile boolean shooting;
+
     @Override public IBinder onBind(Intent i) { return null; }
 
     private static PendingIntent tasks(Context ctx, String retry) {
@@ -51,6 +55,7 @@ public final class Transfers extends Service {
         if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return;
         if (outcome.equals("paused")) return;
         boolean failed = outcome.equals("failed");
+        if (!failed && shooting) return;
         Notification.Builder builder = notification(ctx).setAutoCancel(true)
             .setSmallIcon(failed ? android.R.drawable.stat_notify_error : android.R.drawable.stat_sys_download_done)
             .setContentText(failed ? "Download interrupted. Review tasks." : "Download verified");

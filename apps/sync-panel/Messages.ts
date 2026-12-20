@@ -3,6 +3,9 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Three-shot exposure bracket":["三张包围曝光", "3 枚の露出ブラケット"],
+  "Confirm capture":["确认拍摄", "撮影を確定"],
+  "Camera compensation values in capture order. The middle value is restored after shooting.":["按拍摄顺序显示相机补偿值。拍摄结束后恢复中间值。", "撮影順のカメラ補正値。撮影後は中央の値に戻します。"],
   "Uploaded":["上传完成", "アップロード完了"],
   "Check the remote copy before moving this original to local trash. Synced media may download again.":["移入本机回收站前请检查远端副本。已同步的媒体可能重新下载。", "端末のごみ箱へ移動する前に、転送先のファイルを確認してください。同期によって再ダウンロードされることがあります。"],
   "Confirm move to local trash":["确认移入本机回收站", "端末のごみ箱へ移動する"],

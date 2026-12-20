@@ -126,3 +126,11 @@ Under Light, HS lifts shadows according to pixel brightness. HQ also interpolate
 Select exposures in capture order and open Tools → Pixel shift. The first developed frame provides the reference. Use auto alignment for small translations within seven pixels. For a known half-pixel sequence, select Half-pixel grid. Two shots use origin and diagonal. Four use origin, right, down and diagonal. Eight repeat that cycle. One produces an independent developed TIFF.
 
 All frames must have identical developed dimensions. Choose a new library-relative TIFF name. The output is sRGB RGB16. At native resolution, aligned samples are averaged. At double dimensions, measured subpixel samples fill the grid. Missing or inconsistent samples fall back to the reference. The 100 MP output limit permits up to 25 MP per input at double size. Check moving edges, repeating patterns and shifts that include camera rotation. This works on developed RGB values and does not unpack proprietary multi-shot RAW containers.
+
+## Bracketed stills
+
+In **Remote**, refresh camera controls and select single-frame capture on the camera. A three-shot option appears only if the camera advertises the required [PTP operations, compensation property and capture events](https://github.com/gphoto/libgphoto2/blob/master/camlibs/ptp2/ptp.h). Each row gives the three native compensation values. Tap a row again to confirm. Keep the card inserted and leave the controls untouched.
+
+The controller reads each setting back, waits for a new object and capture completion for the same transaction, and then requests the next frame. One command acknowledgement alone cannot advance the sequence. A camera that omits transaction IDs will time out after one shot. On interruption the controller attempts to restore the initial value. Check the camera manually if disconnected or if restoration fails. No vendor pixel-shift command is sent.
+
+The Android app suppresses successful transfer alerts while a shooting sequence or acknowledged movie recording is active. Foreground-service progress and transfer failure actions remain available under the user's notification settings.

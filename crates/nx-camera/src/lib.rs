@@ -1,3 +1,4 @@
+mod bracket;
 mod capture;
 mod discovery;
 mod failure;

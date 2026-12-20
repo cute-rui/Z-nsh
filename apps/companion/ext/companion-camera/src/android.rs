@@ -172,6 +172,7 @@ impl Platform for Wifi {
                         | "usbList"
                         | "externalList"
                         | "transfer"
+                        | "shooting"
                         | "finished"
                 )
             ),

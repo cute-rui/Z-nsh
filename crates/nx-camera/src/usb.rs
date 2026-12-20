@@ -117,11 +117,14 @@ impl<P: UsbPipe> Transport for Usb<P> {
         ensure!(max == 0 || data.is_some(), "Camera omitted the USB data");
         Ok(data.unwrap_or_default())
     }
+    fn last_transaction(&self) -> Option<u32> {
+        self.transaction.checked_sub(1)
+    }
     fn poll(&mut self) -> Result<Vec<Event>> {
         let Some(data) = self.pipe.interrupt()? else {
             return Ok(vec![]);
         };
-        let (len, kind, code, _) = header(&data)?;
+        let (len, kind, code, transaction) = header(&data)?;
         ensure!(
             len == data.len() && kind == EVENT && len <= 24 && len % 4 == 0,
             "Invalid USB event"
@@ -129,7 +132,11 @@ impl<P: UsbPipe> Transport for Usb<P> {
         let parameter = data
             .get(12..16)
             .map(|b| u32::from_le_bytes(b.try_into().unwrap()));
-        Ok(vec![Event::Change { code, parameter }])
+        Ok(vec![Event::Change {
+            code,
+            parameter,
+            transaction,
+        }])
     }
 }
 
@@ -174,7 +181,8 @@ mod tests {
             usb.poll()?.as_slice(),
             [Event::Change {
                 code: 0x4002,
-                parameter: Some(123)
+                parameter: Some(123),
+                transaction: u32::MAX
             }]
         ));
         for (kind, code, id, body) in [

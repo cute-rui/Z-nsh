@@ -24,8 +24,16 @@ impl fmt::Display for CameraError {
 #[derive(Debug)]
 pub enum Event {
     Alive,
-    Heartbeat { rtt_ms: u64, sent: u64, missed: u64 },
-    Change { code: u16, parameter: Option<u32> },
+    Heartbeat {
+        rtt_ms: u64,
+        sent: u64,
+        missed: u64,
+    },
+    Change {
+        code: u16,
+        parameter: Option<u32>,
+        transaction: u32,
+    },
 }
 pub trait Transport {
     fn operation(
@@ -36,6 +44,9 @@ pub trait Transport {
         max: usize,
     ) -> Result<Vec<u8>>;
     fn poll(&mut self) -> Result<Vec<Event>>;
+    fn last_transaction(&self) -> Option<u32> {
+        None
+    }
 }
 
 struct Dataset<'a>(&'a [u8]);
@@ -230,7 +241,8 @@ impl Property {
         }
         if let Some([lo, hi, step]) = self.range {
             ensure!(
-                (lo..=hi).contains(&value) && (step == 0 || (value - lo) % step == 0),
+                (lo..=hi).contains(&value)
+                    && (step == 0 || (i128::from(value) - i128::from(lo)) % i128::from(step) == 0),
                 "Setting outside camera range"
             );
         }
@@ -456,6 +468,9 @@ impl Transport for Box<dyn Transport + Send> {
     }
     fn poll(&mut self) -> Result<Vec<Event>> {
         (**self).poll()
+    }
+    fn last_transaction(&self) -> Option<u32> {
+        (**self).last_transaction()
     }
 }
 

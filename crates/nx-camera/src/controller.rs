@@ -146,6 +146,7 @@ struct Worker<P: Platform> {
     next: Instant,
     events: mpsc::SyncSender<String>,
     stop: Arc<AtomicBool>,
+    stop_shutter: Arc<AtomicBool>,
     cancelling: Arc<AtomicBool>,
     monitor: crate::monitor::Monitor,
     photos: Vec<Photo>,
@@ -197,7 +198,15 @@ impl<P: Platform> Worker<P> {
         self.send(json!({"root":self.dir.parent().unwrap()}));
         Ok(())
     }
+    fn shooting(&self, on: bool) {
+        if !self.secondary {
+            let _ = self
+                .platform
+                .radio(&json!({"operation":"shooting","active":on}));
+        }
+    }
     fn close(&mut self) {
+        self.shooting(false);
         self.external.take();
         if self.live && !self.movie_ack {
             if let Some(link) = self.link.as_mut() {
@@ -318,8 +327,13 @@ impl<P: Platform> Worker<P> {
                 }
             }
         }
+        let brackets = if link.bracket_supported() {
+            crate::bracket::steps(&controls)
+        } else {
+            vec![]
+        };
         self.settings = settings;
-        self.send(json!({"controls":controls}));
+        self.send(json!({"controls":controls,"brackets":brackets}));
         self.profiles()?;
         Ok(())
     }
@@ -386,7 +400,10 @@ impl<P: Platform> Worker<P> {
         {
             self.send(json!({"heartbeat":{"rtt":rtt_ms,"sent":sent,"missed":missed}}));
         }
-        if let Event::Change { code, parameter } = event {
+        if let Event::Change {
+            code, parameter, ..
+        } = event
+        {
             self.send(json!({"event":code,"parameter":parameter}));
             if self.queue.rule.enabled && code == 0x4002 {
                 if let Some(id) = parameter {
@@ -717,7 +734,48 @@ impl<P: Platform> Worker<P> {
                 );
                 self.link()?.movie(record)?;
                 self.movie_ack = record;
+                self.shooting(record);
                 self.send(json!({"recording":record,"status":if record{"Recording start acknowledged"}else{"Recording stop acknowledged"}}));
+            }
+            "bracket" => {
+                ensure!(
+                    !self.live
+                        && !self.movie_ack
+                        && self.timer.is_none()
+                        && self.external.is_none(),
+                    "Stop the current session before bracketing"
+                );
+                ensure!(
+                    id == self.device && self.link.is_some(),
+                    "Reopen camera controls"
+                );
+                let plan: [i64; 3] = serde_json::from_value(r["values"].clone())?;
+                let stop = self.stop.clone();
+                let shutter = self.stop_shutter.clone();
+                let tx = self.events.clone();
+                let mut deferred = vec![];
+                self.shooting(true);
+                self.send(json!({"bracketing":true,"bracketDone":0}));
+                let result = self.link()?.bracket(
+                    plan,
+                    || stop.load(Ordering::Acquire) || shutter.load(Ordering::Acquire),
+                    |event| {
+                        if deferred.len() < 4096 {
+                            deferred.push(event)
+                        }
+                    },
+                    |n| {
+                        let _ = tx.try_send(json!({"bracketDone":n}).to_string());
+                    },
+                );
+                self.shooting(false);
+                self.send(json!({"bracketing":false}));
+                for event in deferred {
+                    self.event(event);
+                }
+                result?;
+                self.settings()?;
+                self.status("Bracket confirmed. Compensation restored.");
             }
             "capture" => {
                 let count = number("count")?;
@@ -736,11 +794,14 @@ impl<P: Platform> Worker<P> {
                     interval: seconds,
                     left: count as u32,
                 });
+                self.shooting(true);
                 self.status("Shutter scheduled");
             }
             "stop" => {
+                self.stop_shutter.store(false, Ordering::Release);
                 self.timer = None;
-                self.status("Shooting stopped");
+                self.shooting(self.movie_ack);
+                self.send(json!({"remaining":0,"status":"Shooting stopped"}));
             }
             "controls" => self.settings()?,
             "set" => {
@@ -979,13 +1040,21 @@ impl<P: Platform> Worker<P> {
         for event in self.link()?.events()? {
             self.event(event);
         }
-        if self
-            .timer
-            .as_ref()
-            .is_some_and(|t| Instant::now() >= t.next)
+        if !self.stop_shutter.load(Ordering::Acquire)
+            && self
+                .timer
+                .as_ref()
+                .is_some_and(|t| Instant::now() >= t.next)
         {
             let mut timer = self.timer.take().unwrap();
-            self.link()?.capture()?;
+            let shutter = self.link()?.capture();
+            if shutter.is_err() || timer.left == 1 {
+                self.shooting(false);
+            }
+            if shutter.is_err() {
+                self.send(json!({"remaining":0}));
+            }
+            shutter?;
             timer.left -= 1;
             self.send(json!({"status":"Shutter acknowledged","remaining":timer.left}));
             if timer.left > 0 {
@@ -1201,6 +1270,7 @@ impl<P: Platform> Worker<P> {
     fn error(&mut self, error: anyhow::Error) {
         if self.link.is_some() && network_error(&error) {
             self.restore_view = self.live && !self.movie_ack;
+            self.shooting(false);
             let recording_unknown = self.movie_ack;
             self.movie_ack = false;
             self.live = false;
@@ -1236,6 +1306,7 @@ pub struct Controller {
     requests: mpsc::SyncSender<Value>,
     events: mpsc::Receiver<String>,
     stop: Arc<AtomicBool>,
+    stop_shutter: Arc<AtomicBool>,
     cancelling: Arc<AtomicBool>,
     frame: Arc<Mutex<Option<String>>>,
 }
@@ -1244,6 +1315,7 @@ impl Controller {
         let (requests, rx) = mpsc::sync_channel::<Value>(32);
         let (tx, events) = mpsc::sync_channel(128);
         let stop = Arc::new(AtomicBool::new(false));
+        let stop_shutter = Arc::new(AtomicBool::new(false));
         let cancelling = Arc::new(AtomicBool::new(false));
         let frame = Arc::new(Mutex::new(None));
         let mut worker = Worker {
@@ -1277,6 +1349,7 @@ impl Controller {
             next: Instant::now(),
             events: tx,
             stop: stop.clone(),
+            stop_shutter: stop_shutter.clone(),
             cancelling: cancelling.clone(),
             photos: vec![],
             card_revision: 0,
@@ -1330,6 +1403,7 @@ impl Controller {
             requests,
             events,
             stop,
+            stop_shutter,
             cancelling,
             frame,
         }
@@ -1356,7 +1430,14 @@ impl Controller {
                 .store(r["action"] == "cancelFile", Ordering::Release);
             self.stop.store(true, Ordering::Release);
         }
+        let stop_shutter = r["action"] == "stop";
+        if stop_shutter {
+            self.stop_shutter.store(true, Ordering::Release);
+        }
         if self.requests.try_send(r).is_err() {
+            if stop_shutter {
+                self.stop_shutter.store(false, Ordering::Release);
+            }
             if stopping {
                 self.stop.store(false, Ordering::Release);
             }

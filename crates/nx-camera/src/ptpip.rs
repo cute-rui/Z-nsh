@@ -105,10 +105,15 @@ fn event_loop(
                     "Invalid camera event"
                 );
                 let code = u16::from_le_bytes(body[..2].try_into()?);
+                let transaction = u32::from_le_bytes(body[2..6].try_into()?);
                 let parameter = body
                     .get(6..10)
                     .map(|v| u32::from_le_bytes(v.try_into().unwrap()));
-                let _ = tx.try_send(Event::Change { code, parameter });
+                let _ = tx.try_send(Event::Change {
+                    code,
+                    parameter,
+                    transaction,
+                });
             }
             _ => bail!("Unexpected camera event"),
         }
@@ -262,6 +267,9 @@ impl Transport for PtpIp {
                 _ => bail!("Unexpected transaction phase"),
             }
         }
+    }
+    fn last_transaction(&self) -> Option<u32> {
+        self.transaction.checked_sub(1)
     }
     fn poll(&mut self) -> Result<Vec<Event>> {
         let mut events = vec![];

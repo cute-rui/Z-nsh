@@ -301,7 +301,7 @@ function Companion() {
       if (event.snapshot) local("scan");
       if (event.live && tab() !== "Remote" && !event.recording) doCamera("live",{on:false});
       if (event.connected === false) {
-        state.set({...state(), protection:"",live:false,recording:false, liveControls:null, files: [], controls: [], info: null, queue: null, remaining: 0, heartbeat:null, clock:"",presets:[]});
+        state.set({...state(), protection:"",live:false,recording:false, liveControls:null, files: [], controls: [], brackets:[],bracketing:false,bracketDone:0, info: null, queue: null, remaining: 0, heartbeat:null, clock:"",presets:[]});
         remote.set({}); handles.set([]);
       }
       if (event.preview) remote.set({...remote(), [event.handle]: event.preview});
@@ -382,7 +382,7 @@ function Companion() {
   },33);
   const timer = setInterval(update, 95);
   const discovery = setInterval(() => {
-    if (platform.android && !progress()) {
+    if (platform.android && !progress() && !state().bracketing) {
       radio("updates");
       if (tab() === "Nearby") radio("status");
     }
@@ -632,10 +632,21 @@ function Companion() {
             {field("count", "Number of shots")}
             {field("interval", "Interval · seconds")}
             <View style={row}>
-              <Button text="Take photo" active press={() => doCamera("capture", {count: Number(get("count")), delay: delay(), interval: Number(get("interval"))})} />
+              {!state().bracketing?<Button text="Take photo" active press={() => doCamera("capture", {count: Number(get("count")), delay: delay(), interval: Number(get("interval"))})} />:null}
               <Button text="Stop" press={() => doCamera("stop")} />
               {state().remaining ? <Text style={note()}>{state().remaining + " remaining"}</Text> : null}
             </View>
+            {!state().live && !state().recording && !state().remaining && state().brackets?.length?<View style={{gap:6}}>
+              <Text style={title()}>{t("Three-shot exposure bracket")}</Text>
+              <Text style={note()}>{t("Camera compensation values in capture order. The middle value is restored after shooting.")}</Text>
+              {state().bracketing?<Text style={title()}>{(state().bracketDone||0)+" / 3"}</Text>:
+              state().brackets.map((values:number[])=><Button text={confirm()===JSON.stringify(values)?
+                t("Confirm capture")+" · "+values.join(" / "):values.join(" / ")} press={()=>{
+                if(confirm()===JSON.stringify(values)){
+                  confirm.set("");doCamera("bracket",{values,id:state().id});
+                }else confirm.set(JSON.stringify(values));
+              }}/>)}
+            </View>:null}
           </View> : null}
           <View style={card()}>
             <Text style={title()}>{t("Camera settings")}</Text>
