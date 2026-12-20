@@ -1,3 +1,4 @@
+import { ThemePanel, icon } from "sync-panel";
 import { cameraSession } from "./CameraImport";
 import { palette, focusRing, highContrast, toggleContrast, byteSize } from "sync-panel";
 import { Projection, soundtrack, tracks, transitions } from "./Show";
@@ -48,6 +49,7 @@ function Button(props: {literal?: boolean,  text: string, press: () => void, act
     accessibilityState={props.active===undefined?{}:{pressed:props.active}} onPress={props.press} style={{maxWidth:"100%",
     ...row, backgroundColor: props.active ? palette().active : palette().control, paddingVertical: 7, paddingHorizontal: 9, borderRadius: 6,
   }}>
+    {!props.literal&&!highContrast()&&icon(props.text)?<Image src={icon(props.text)} style={{width:18,height:18}}/>:null}
     {props.dot ? <View style={{ backgroundColor: props.dot, width: 9, height: 9, borderRadius: 5 }} /> : null}
     <Text style={{ fontSize: 13, color: props.active ? palette().onActive : palette().text }}>{props.literal ? props.text : t(props.text)}</Text>
   </View>;
@@ -770,7 +772,8 @@ function Studio() {
           {left() === "Settings" ? <View style={{gap: 9}}>
             <Text style={title()}>{t("Library preferences")}</Text>
             {page().root||reopen()?<Button text="Reopen last library at startup" active={reopen()} press={()=>{reopen.set(!reopen());saveStartup();}}/>:null}
-            <Button text="High contrast" active={highContrast()} press={toggleContrast}/>
+            <ThemePanel/>
+          <Button text="High contrast" active={highContrast()} press={toggleContrast}/>
             {page().root ? <View style={{gap:6}}>
               <Text style={small()}>{t("Sidecar saving for this library")}</Text>
               <Button text="Save each edit" active={!page().deferred} press={()=>submit("saveMode",{patch:{batch:false}})}/>
@@ -927,7 +930,12 @@ function Studio() {
           onLoad={e => duration.set(e.duration)} onProgress={e => time.set(e.currentTime)} onEnd={() => paused.set(true)}
           onError={() => failure.set("Playback failed. Check your platform media codecs.")}
           style={{flex: 1, objectFit: "contain", backgroundColor: "#000000"}} /> : viewer().length ? <View style={{flex:1,flexDirection:strip()==="Vertical strip"?"row":"column",gap:7}}>
-          {viewer().length>1?<Comparison items={viewer()} zoom={zoom()}/>:<Scroll style={{flex: 1}}>
+          {viewer().length>1||(!mark()&&!proposals()?.length)?<View style={{flex:1,gap:4}}>
+            <Comparison items={viewer()} zoom={zoom()}/>
+            {extra()&&active()?<Text style={{fontSize:13,color:"#d2e5e2"}}>
+              {[active()!.name,...infoKeys().map(exifValue)].filter(Boolean).join("  ·  ")}
+            </Text>:null}
+          </View>:<Scroll style={{flex: 1}}>
           <Scroll horizontal>
             <View style={{flexDirection: "row", gap: 8}}>
               {viewer().map(item => <View style={{gap: 8}}>

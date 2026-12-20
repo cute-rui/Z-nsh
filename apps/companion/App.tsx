@@ -1,3 +1,4 @@
+import { ThemePanel, icon } from "sync-panel";
 import { Application } from "nsh/desktop";
 import { palette, focusRing, highContrast, toggleContrast, byteSize, distance } from "sync-panel";
 import { CompareDialog, PhotoDialog, type PhotoFrame } from "./PhotoDialog";
@@ -23,6 +24,7 @@ function Button(props: {literal?: boolean, text: string, press: () => void, acti
     accessibilityLabel={props.literal?props.text:t(props.text)}
     accessibilityState={props.active===undefined?{}:{pressed:props.active}} onPress={props.press} style={{maxWidth:"100%",minHeight: 48, minWidth: 48, alignItems: "center", justifyContent: "center", borderRadius: 9, paddingVertical: 11, paddingHorizontal: 12,
       backgroundColor: props.active ? palette().active : palette().control}}>
+    {!props.literal&&!highContrast()&&icon(props.text)?<Image src={icon(props.text)} style={{width:18,height:18}}/>:null}
     <Text style={{color: props.active ? palette().onActive : palette().text, fontSize: 14}}>{props.literal ? props.text : t(props.text)}</Text>
   </View>;
 }
@@ -1038,6 +1040,7 @@ function Companion() {
           <Text style={title()}>{t("Language")}</Text>
           <View style={row}>{["English","中文","日本語"].map(name =>
             <Button text={name} active={language() === name} press={() => language.set(name)} />)}</View>
+          <ThemePanel/>
           <Button text="High contrast" active={highContrast()} press={toggleContrast}/>
           <Button text="Save settings" press={() => local("phoneSettings", {patch: phoneSettings()})} />
           {platform.android?<View style={{gap:7}}>

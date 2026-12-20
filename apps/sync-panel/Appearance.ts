@@ -1,3 +1,4 @@
+import { resources, themeMode, restoreResources } from "./Resources";
 import { colorScheme, locale, localeSettings, signal, Storage } from "nsh";
 
 const day={
@@ -16,6 +17,7 @@ const strongNight={...night,surface:"#000000",background:"#000000",text:"#ffffff
 export const highContrast=signal(false);
 let changes=0;
 export function restoreContrast(){
+  restoreResources();
   const revision=changes;
   Storage.getItem("display-contrast").then(value=>{
     if(revision===changes)highContrast.set(value==="high");
@@ -27,7 +29,16 @@ export function toggleContrast(){
   Storage.setItem("display-contrast",highContrast()?"high":"default").catch(()=>{});
 }
 export function palette(){
-  return colorScheme()==="dark"?(highContrast()?strongNight:night):(highContrast()?strongDay:day);
+  const dark=themeMode()==="Dark theme" || (themeMode()==="System theme" && colorScheme()==="dark");
+  if(highContrast())return dark?strongNight:strongDay;
+  const base=dark?night:day;
+  switch(resources()?.accent){
+    case "Indigo":return {...base,accent:dark?"#cdd3ff":"#343f93",active:dark?"#bdc6ff":"#414fa4",
+      onActive:dark?"#151d4e":"#ffffff",selection:dark?"#303b67":"#dce2ff"};
+    case "Amber":return {...base,accent:dark?"#ffd9a1":"#753c00",active:dark?"#ffce82":"#884500",
+      onActive:dark?"#442300":"#ffffff",selection:dark?"#56411f":"#ffe3ba"};
+    default:return base;
+  }
 }
 export function focusRing(){
   return {borderWidth:2,borderColor:palette().focus};

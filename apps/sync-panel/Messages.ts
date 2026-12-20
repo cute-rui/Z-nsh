@@ -1,8 +1,17 @@
+import { translated } from "./Resources";
 import { signal } from "nsh";
 
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "System theme":["跟随系统", "システム設定"],
+  "Light theme":["浅色主题", "ライトテーマ"],
+  "Dark theme":["深色主题", "ダークテーマ"],
+  "Load appearance pack":["加载外观包", "外観パックを読み込む"],
+  "Remove pack":["移除外观包", "パックを削除"],
+  "Apply pack":["应用外观包", "パックを適用"],
+  "Invalid appearance pack":["外观包无效", "無効な外観パック"],
+  "Could not save display settings":["无法保存显示设置", "表示設定を保存できませんでした"],
   "Reused from previous package":["复用旧版本数据", "前のパッケージから再利用"],
   "Import from a Wi-Fi camera":["从无线相机导入", "Wi-Fi カメラから取り込む"],
   "Enable PTP/IP on a trusted network. Selected originals go to Pictures/Z-nsh in this library.":["在受信任的网络启用 PTP/IP。所选原片保存在当前图库的 Pictures/Z-nsh。", "信頼できるネットワークで PTP/IP を有効にします。選択した原本はこのライブラリの Pictures/Z-nsh に保存されます。"],
@@ -492,6 +501,8 @@ const strings: Record<string, [string, string]> = {
 
 export function t(value: string) {
   const locale = language();
+  const custom=translated(locale,value);
+  if(custom)return custom;
   const pair = strings[value];
   return !Array.isArray(pair) || locale === "English" ? value : pair[locale === "中文" ? 0 : 1];
 }

@@ -75,6 +75,11 @@ test("dark appearance, named controls and a device-local contrast preference",as
   const start=app.viewStyle(cloud)?.backgroundColor;
   expect(start).toBe("#8ce3ccff");
   await app.press("role:button[Settings]");
+  await app.press("role:button[Light theme]");
+  expect(app.viewStyle(cloud)?.backgroundColor).toBe("#086a61ff");
+  await app.press("role:button[Dark theme]");
+  expect(app.viewStyle(cloud)?.backgroundColor).toBe(start);
+  await app.press("role:button[System theme]");
   await app.press("role:button[High contrast]");
   expect(app.viewStyle(cloud)?.backgroundColor).toBe("#ffffffff");
   await app.press("role:button[High contrast]");

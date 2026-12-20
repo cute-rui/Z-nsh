@@ -1,4 +1,5 @@
-import { cellLayout,limitShift } from "sync-panel";
+import { parsePack } from "sync-panel";
+import { cellLayout,limitShift,shiftForScale } from "sync-panel";
 import { dimensions,stroke } from "./Develop";
 import { reveal, gain } from "./Show";
 import { bindings } from "./Shortcuts";
@@ -119,6 +120,9 @@ test("image and pointer geometry use the same scale in fit and pixel views", asy
 
 
 test("two and four synchronized viewports clip at the same pixel", async()=>{
+  const zoomed=shiftForScale(24,90,2);
+  expect(zoomed).toBe(-42);
+  expect(shiftForScale(zoomed,90,0.5)).toBe(24);
   expect(cellLayout(2,{width:410,height:920}).height).toBe(460);
   expect(cellLayout(2,{width:1281,height:640}).width).toBe(640);
   const cell=cellLayout(4,{width:1281,height:769});
@@ -170,4 +174,16 @@ test("curve gestures retain ordering, reject duplicates and stop at sixteen poin
   let full=initial;
   for(let i=1;i<20;i++)full=insertKnot(full,[i/20,0.25]);
   expect(full.length).toBe(16);
+});
+
+test("packs localize navigation without changing credentials or confirmation prompts",()=>{
+  const candidate={version:1,name:"Indigo",accent:"Indigo",translations:{"中文":{Info:"信息"}}};
+  const parsed=parsePack(JSON.stringify(candidate));
+  expect(parsed.translations?.["中文"].Info).toBe("信息");
+  for(const patch of [{icons:{Import:"https://example.org/asset.png"}},{translations:{English:{Delete:"Print"}}},
+    {name:"\u202ehidden"},{accent:"custom"},{executable:"anything"}]){
+    let failed=false;
+    try{parsePack(JSON.stringify({...candidate,...patch}));}catch{failed=true;}
+    expect(failed).toBe(true);
+  }
 });

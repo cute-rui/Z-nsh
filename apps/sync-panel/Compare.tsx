@@ -13,6 +13,11 @@ export function limitShift(offset:number,extent:number,viewport:number){
   return Math.min(excess,Math.max(-excess,offset));
 }
 
+// Preserve the image coordinate below the cursor as the scale changes.
+export function shiftForScale(shift:number,anchor:number,ratio:number){
+  return anchor+(shift-anchor)*ratio;
+}
+
 // All viewports observe the same translation and magnification, including
 // during a native pinch. Use one clipping rectangle per image.
 export function Comparison(props:{items:Item[],zoom:string,touch?:boolean,plain?:boolean,reset?:number}){
@@ -35,9 +40,22 @@ export function Comparison(props:{items:Item[],zoom:string,touch?:boolean,plain?
     scale.set(factor);dx.set(shiftX);dy.set(shiftY);
   }
   effect(()=>{if((props.reset??0)>=0&&props.items.length)position(1,0,0);});
+  function magnify(delta:number,point:{x:number,y:number}){
+    if(props.touch||!Number.isFinite(delta))return;
+    const next=Math.min(8,Math.max(1,factor*Math.max(0.5,Math.min(2,1+delta))));
+    const anchorX=point.x%cell().width-width()/2;
+    const anchorY=point.y%cell().height-height()/2-(props.plain?0:28);
+    position(next,shiftForScale(shiftX,anchorX,next/factor),shiftForScale(shiftY,anchorY,next/factor));
+  }
   let lastTap=0;
   return <View style={{flex:1,overflow:"hidden",backgroundColor:"#081315"}}
     onLayout={({bounds})=>box.set(bounds.size)}
+    onPinch={props.touch?undefined:e=>magnify(e.delta,e.position)}
+    onWheel={props.touch?undefined:e=>{
+      const unit=e.deltaMode==="lines"?18:1;
+      if(e.modifiers.control)magnify(-e.delta.y*unit/200,e.position);
+      else position(factor,shiftX-e.delta.x*unit,shiftY-e.delta.y*unit);
+    }}
     pinch={props.touch?{scale}:undefined} pan={props.touch?{x:dx,y:dy}:undefined}
     onPinchEnd={async()=>position(await scale.getValue(),await dx.getValue(),await dy.getValue())}
     onPanEnd={e=>position(factor,e.value?.x||0,e.value?.y||0)}

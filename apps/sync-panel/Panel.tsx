@@ -1,6 +1,8 @@
+export { ThemePanel } from "./ThemePanel";
+export { icon, parsePack } from "./Resources";
 import { palette, focusRing, byteSize, dateTime, restoreContrast } from "./Appearance";
 export { palette, focusRing, highContrast, toggleContrast, byteSize, distance } from "./Appearance";
-export { Comparison, cellLayout, limitShift } from "./Compare";
+export { Comparison, cellLayout, limitShift, shiftForScale } from "./Compare";
 import { language, t } from "./Messages";
 export { language, t };
 export const libraryRevision = signal(0);

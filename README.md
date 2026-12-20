@@ -54,6 +54,14 @@ The **Location** section in the library requests a single reading. Review the co
 
 The PR workflow assembles the radio library with `apps/companion/android/prepare.py` before packaging. It uses JDK 17 and Android SDK platform 35 or newer. The generated AAR is excluded from version control.
 
+## Appearance and navigation
+
+In **Settings**, choose a light, dark or system theme. **High contrast** takes priority over custom accents and hides optional icons. **Load appearance pack** reads local JSON and shows the changes before applying them. Try [the Indigo sample](examples/indigo.json). Use **Remove pack** to restore the bundled text and colors.
+
+A version 1 pack can specify a name, the Sea, Indigo or Amber accent, partial translations for English, 中文 and 日本語 and local icons. Only [listed navigation and editing labels](apps/sync-panel/Resources.ts) can change. A pack cannot change permission, credential or deletion prompts. Map individual labels under `icons` to base64 PNG data without a URL prefix. Use square 8-bit RGB or RGBA icons from 16 through 128 pixels, up to 32 KiB encoded per icon and 512 KiB for the pack. The pack stays on the current device.
+
+In desktop views, use a touchpad pinch or Control plus wheel to magnify around the pointer. Two-finger scrolling pans the image. The comparison views share the same motion. Active brush and point tools reserve the pointer for placing marks.
+
 ## Protect and restore files
 
 In **Library** on Android or **Edit** on desktop, select one original and choose **Move to local trash**. Confirm its path. Protection applies to both members of a shared pair. The other original and shared sidecar remain in place. **Local trash** restores the verified file to its original path when free. A local move keeps the bytes in the library and does not send a remote deletion. Offline media policies may download another copy. Use **Cloud sync → Move to trash** to propagate a recoverable deletion across devices.
