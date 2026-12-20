@@ -1,6 +1,8 @@
 //! Filesystem-backed imaging, calibration and catalog services.
 
 pub mod calibration;
+mod background;
+pub use background::run_helper;
 mod color;
 mod chroma;
 mod local;

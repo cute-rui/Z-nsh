@@ -201,10 +201,12 @@ impl Catalog {
             CREATE TRIGGER IF NOT EXISTS trim_event_log AFTER INSERT ON event_log
             BEGIN DELETE FROM event_log WHERE id <= NEW.id-256; END;",
         )?;
-        db.execute(
-            "UPDATE task SET state='interrupted' WHERE state='running'",
-            [],
-        )?;
+        if let Ok(_lease) = crate::background::lease(&root) {
+            db.execute(
+                "UPDATE task SET state='interrupted' WHERE kind='export' AND state='running'",
+                [],
+            )?;
+        }
         let cache = subdir(&state, "Cache")?;
         let library = Self { root, db, cache };
         library.recover()?;

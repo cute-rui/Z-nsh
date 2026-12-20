@@ -93,6 +93,7 @@ function Companion() {
   const thumbnails = signal<Data>({});
   const template = signal<Data>({});
   const scores = signal<[string,number][]>([]);
+  const batch=signal<{root:string,active:boolean,summary:string}>({root:'',active:false,summary:''});
   const exports = signal<Data[]>([]);
   const quality = signal(4);
   const localMessage = signal("");
@@ -200,6 +201,12 @@ function Companion() {
       const event = JSON.parse(raw);
       if (event.scores) scores.set(event.scores);
       if (event.metadata) template.set(event.metadata);
+      if (event.exportRoot && event.exportRoot!==currentRoot()) continue;
+      if (event.exportRoot && event.exporting!=null){
+        const rate=event.elapsed?Math.round(event.done*60/event.elapsed):0;
+        batch.set({root:event.exportRoot,active:event.exporting,
+          summary:event.done+" / "+event.total+"   ·   "+event.elapsed+" s"+(rate?"   ·   "+rate+" / min":"")});
+      }
       if (event.jobs) exports.set(event.jobs);
       if (event.message) localMessage.set(event.message);
       if (event.preferences) language.set(event.preferences.language);
@@ -477,10 +484,16 @@ function Companion() {
         </View> : null}
         {tab() === "Tasks" ? <View style={card}>
           <UploadPanel bridge={cloud} root={currentRoot()} paths={paths()} />
+            {batch().root===currentRoot() ? <View style={row}>
+              <Text style={note}>{batch().summary}</Text>
+              {batch().active?<Button text="Cancel exports" press={()=>local("cancelExports")}/>:null}
+            </View>:null}
           {exports().length ? <View style={{gap:6}}>
             <Text style={title}>{t("Export")}</Text>
             {exports().map(job => <View style={{gap:5}}>
               <Text style={note}>{job.source + " · " + job.state}</Text>
+              {job.destination?<Text style={note}>{job.destination}</Text>:null}
+              {job.state==="queued"&&!batch().active?<Button text="Resume export" press={()=>local("resumeExport",{id:job.id})}/>:null}
               {job.error ? <Text style={note}>{job.error}</Text> : null}
               {["failed","interrupted","cancelled"].includes(job.state) ?
                 <Button text="Retry" press={() => local("retry",{id:job.id})} /> : null}

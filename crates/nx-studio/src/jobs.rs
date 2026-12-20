@@ -1,10 +1,5 @@
 //! Durable per-file output jobs and verified imports.
-use crate::{
-    catalog::Catalog,
-    hash,
-    imaging::{self, Output},
-    install, relative,
-};
+use crate::{catalog::Catalog, hash, imaging::Output, install, relative};
 use anyhow::{ensure, Context, Result};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -12,7 +7,6 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -355,6 +349,17 @@ impl Catalog {
         pattern: &str,
         options: &Output,
     ) -> Result<()> {
+        self.create_jobs(paths, folder, pattern, options)
+            .map(|_| ())
+    }
+    pub(crate) fn create_jobs(
+        &self,
+        paths: &[String],
+        folder: &Path,
+        pattern: &str,
+        options: &Output,
+    ) -> Result<Vec<i64>> {
+        let mut ids = vec![];
         let tx = self.db.unchecked_transaction()?;
         for (i, path) in paths.iter().enumerate() {
             let job = self.output_job(path, folder, pattern, i as u64 + 1, options)?;
@@ -362,78 +367,83 @@ impl Catalog {
                 "INSERT INTO task(kind,state,progress,request) VALUES('export','queued',0,?)",
                 [serde_json::to_string(&job)?],
             )?;
+            ids.push(tx.last_insert_rowid());
         }
         tx.commit()?;
-        Ok(())
+        Ok(ids)
     }
     pub fn jobs(&self) -> Result<Value> {
-        let mut statement=self.db.prepare("SELECT id,kind,state,progress,error_code,json_extract(request,'$.source') FROM task ORDER BY id DESC LIMIT 100")?;
-        let rows=statement.query_map([],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,
-            "progress":r.get::<_,i64>(3)?,"error":r.get::<_,Option<String>>(4)?,"source":r.get::<_,String>(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(json!(rows))
+        job_list(&self.db)
     }
     pub fn change_job(&self, id: i64, retry: bool) -> Result<()> {
         ensure!(self.db.execute("UPDATE task SET state=?,error_code=NULL WHERE id=? AND state IN ('failed','interrupted','cancelled')",
             params![if retry{"queued"}else{"skipped"},id])?==1,"Task cannot be changed");
         Ok(())
     }
-    pub fn run_queue(&self, mut progress: impl FnMut(usize, usize) -> bool) -> Result<usize> {
-        let pending = self
+    pub fn run_queue(&self, progress: impl FnMut(usize, usize) -> bool) -> Result<usize> {
+        let _lease = crate::background::lease(&self.root)?;
+        let ids = self
             .db
-            .prepare("SELECT id,request FROM task WHERE state='queued' ORDER BY id")?
-            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut done = 0;
-        for (i, (id, text)) in pending.iter().enumerate() {
-            if !progress(i, pending.len()) {
-                self.db
-                    .execute("UPDATE task SET state='cancelled' WHERE state='queued'", [])?;
-                break;
+            .prepare("SELECT id FROM task WHERE state='queued' AND kind='export' ORDER BY id")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        execute(&self.db, &self.root, &ids, progress)
+    }
+}
+pub(crate) fn job_list(db: &rusqlite::Connection) -> Result<Value> {
+    let mut statement=db.prepare("SELECT id,kind,state,progress,error_code,json_extract(request,'$.source'),json_extract(request,'$.destination')
+        FROM task WHERE kind='export' ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,id DESC LIMIT 100")?;
+    let rows=statement.query_map([],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,
+        "progress":r.get::<_,i64>(3)?,"error":r.get::<_,Option<String>>(4)?,"source":r.get::<_,String>(5)?,"destination":r.get::<_,String>(6)?})))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(json!(rows))
+}
+pub(crate) fn execute(
+    db: &rusqlite::Connection,
+    root: &Path,
+    ids: &[i64],
+    mut progress: impl FnMut(usize, usize) -> bool,
+) -> Result<usize> {
+    let mut done = 0;
+    for (i, id) in ids.iter().enumerate() {
+        if !progress(i, ids.len()) {
+            let tx = db.unchecked_transaction()?;
+            for pending in &ids[i..] {
+                tx.execute("UPDATE task SET state='cancelled',progress=0 WHERE id=? AND kind='export' AND state='queued'",[pending])?;
             }
-            self.db.execute(
-                "UPDATE task SET state='running',progress=1 WHERE id=?",
-                [id],
-            )?;
-            let result = (|| -> Result<()> {
-                let job: Export = serde_json::from_str(text)?;
-                let source = relative(&self.root, &job.source)?;
-                let dest = available(&job.destination)?;
-                let frame = imaging::render(&self.root, &source, &job.document, &job.options)?;
-                let data = frame.encode(&job.options)?;
-                if !progress(i, pending.len()) {
-                    anyhow::bail!("Cancelled")
-                }
-                fs::create_dir_all(dest.parent().unwrap())?;
-                let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().unwrap())?;
-                tmp.write_all(&data)?;
-                tmp.as_file().sync_all()?;
-                tmp.persist_noclobber(dest)?;
-                Ok(())
-            })();
-            match result {
-                Err(e) => {
-                    self.db.execute(
-                        "UPDATE task SET state=?,error_code=? WHERE id=?",
-                        params![
-                            if e.to_string() == "Cancelled" {
-                                "cancelled"
-                            } else {
-                                "failed"
-                            },
-                            e.to_string(),
-                            id
-                        ],
-                    )?;
-                }
-                Ok(()) => {
-                    done += 1;
-                    self.db.execute(
-                        "UPDATE task SET state='completed',progress=100 WHERE id=?",
-                        [id],
-                    )?;
-                }
+            tx.commit()?;
+            break;
+        }
+        if db.execute("UPDATE task SET state='running',progress=1 WHERE id=? AND kind='export' AND state='queued'",[id])?!=1{continue}
+        let result = (|| {
+            let text: String =
+                db.query_row("SELECT request FROM task WHERE id=?", [id], |r| r.get(0))?;
+            let job: Export = serde_json::from_str(&text)?;
+            let dest = available(&job.destination)?;
+            crate::background::render(root, &job, &dest, || progress(i, ids.len()))?;
+            Ok::<PathBuf, anyhow::Error>(dest)
+        })();
+        match result {
+            Err(e) => {
+                db.execute(
+                    "UPDATE task SET state=?,progress=0,error_code=? WHERE id=?",
+                    params![
+                        if e.to_string() == "Cancelled" {
+                            "cancelled"
+                        } else {
+                            "failed"
+                        },
+                        e.to_string(),
+                        id
+                    ],
+                )?;
+            }
+            Ok(path) => {
+                done += 1;
+                db.execute("UPDATE task SET state='completed',progress=100,error_code=NULL,request=json_set(request,'$.destination',?) WHERE id=?",
+                    params![path.to_str().context("Invalid output path")?,id])?;
             }
         }
-        Ok(done)
     }
+    Ok(done)
 }

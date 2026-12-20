@@ -174,3 +174,81 @@ fn studio_worker_opens_edits_previews_and_applies_an_adjustment_set() -> Result<
         .starts_with("data:image/jpeg;base64,"));
     Ok(())
 }
+
+#[test]
+fn isolated_export_uses_the_queued_snapshot_and_rejects_traversal() -> Result<()> {
+    use std::process::{Command, Stdio};
+    let root = tempfile::tempdir()?;
+    let out = tempfile::tempdir()?;
+    let source = root.path().join("sample.jpg");
+    image::RgbImage::from_pixel(50, 24, image::Rgb([8, 98, 34])).save(&source)?;
+    let before = fs::read(&source)?;
+    for (file, allowed) in [("sample.jpg", true), ("../sample.jpg", false)] {
+        let stage = out
+            .path()
+            .join(if allowed { "image.tif" } else { "invalid.tif" });
+        let job = nx_studio::jobs::Export {
+            source: file.into(),
+            destination: out.path().join("final.tif"),
+            document: json!({"schema":2,"editor":"Z/2","orientation":"Rotate90"}),
+            options: Output {
+                format: "tiff16".into(),
+                ..Default::default()
+            },
+        };
+        let mut child = Command::new(env!("CARGO_BIN_EXE_nxexport"))
+            .arg("--snapshot")
+            .arg(&stage)
+            .stdin(Stdio::piped())
+            .spawn()?;
+        serde_json::to_writer(child.stdin.take().unwrap(), &(root.path(), &job))?;
+        assert_eq!(child.wait()?.success(), allowed);
+        assert_eq!(stage.exists(), allowed);
+        assert!(!job.destination.exists());
+        if allowed {
+            assert_eq!(image::image_dimensions(stage)?, (24, 50))
+        }
+    }
+    assert_eq!(fs::read(source)?, before);
+    Ok(())
+}
+
+#[test]
+fn library_commands_and_exports_use_independent_connections() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let out = tempfile::tempdir()?;
+    image::RgbImage::from_pixel(160, 80, image::Rgb([80, 29, 77]))
+        .save(root.path().join("test.jpg"))?;
+    let worker = Studio::start();
+    receive(&worker, json!({"action":"open","root":root.path()}), "page")?;
+    let paths = ["test.jpg"];
+    for command in [
+        json!({"action":"export","target":out.path(),"paths":paths,"output":{"format":"tiff16"}}),
+        json!({"action":"edit","paths":paths,"patch":{"orientation":"Rotate90"}}),
+    ] {
+        assert_eq!(worker.command(&command.to_string()), "");
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (mut edited, mut finished) = (false, false);
+    while !(edited && finished) {
+        ensure!(Instant::now() < deadline, "Missing edit or export event");
+        let data = worker.command("poll");
+        if data.is_empty() {
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+        let event: Value = serde_json::from_str(&data)?;
+        ensure!(event["error"].is_null(), "{event}");
+        edited |= event["page"]["files"][0]["edits"]["orientation"] == "Rotate90";
+        if event["exporting"] == false {
+            assert_eq!(event["jobs"][0]["state"], "completed", "{event}");
+            assert_eq!(event["done"], 1);
+            finished = true;
+        }
+    }
+    assert_eq!(
+        image::image_dimensions(out.path().join("test.tif"))?,
+        (160, 80)
+    );
+    Ok(())
+}

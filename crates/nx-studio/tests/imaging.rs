@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use image::{ImageBuffer, Rgb};
 use nx_studio::imaging::{export, render, Output};
 use serde_json::json;
@@ -179,20 +179,28 @@ fn sampler_undo_and_channel_mixer_use_linear_working_values() -> Result<()> {
     let mut session = Catalog::open(dir.path())?;
     session.scan(|_| true)?;
     let names = ["gray.tif".to_owned()];
-    session.edit(&names, &patch, "edit")?;
+    session
+        .edit(&names, &patch, "edit")
+        .context("save sampled gains")?;
     let doc = session.page(&Filter::default())?["files"][0]["edits"].clone();
-    let image = render(dir.path(), &path, &doc, &Output::default())?;
+    let image =
+        render(dir.path(), &path, &doc, &Output::default()).context("render sampled gains")?;
     let pixel = image.pixels[(20, 18)].0;
     assert!(pixel.iter().all(|c| c.abs_diff(pixel[0]) <= 1));
-    session.edit(&names, &serde_json::Value::Null, "undo")?;
+    session
+        .edit(&names, &serde_json::Value::Null, "undo")
+        .context("restore neutral white balance")?;
     let original = session.page(&Filter::default())?["files"][0]["edits"].clone();
     assert_eq!(
-        render(dir.path(), &path, &original, &Output::default())?.pixels,
+        render(dir.path(), &path, &original, &Output::default())
+            .context("render undo")?
+            .pixels,
         source
     );
     let mut adjust =
         json!({"schema":2,"editor":"Z/2","adjust":{"monochrome":{"weights":[0,100,0],"tone":0}}});
-    let mono = render(dir.path(), &path, &adjust, &Output::default())?;
+    let mono = render(dir.path(), &path, &adjust, &Output::default())
+        .context("render monochrome mixer")?;
     assert_eq!(mono.pixels[(20, 18)].0, [31000; 3]);
     adjust["adjust"]["monochrome"]["weights"] = json!([0, 0, 0]);
     assert!(render(dir.path(), &path, &adjust, &Output::default()).is_err());

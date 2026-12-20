@@ -40,6 +40,7 @@ struct Request {
     original: bool,
 }
 struct Worker {
+    exports: crate::background::Exports,
     session: Option<Catalog>,
     reviewed_tool: Value,
     events: mpsc::SyncSender<String>,
@@ -310,15 +311,38 @@ impl Worker {
                 }
                 message = format!("First image {first} bytes · Total {sum} bytes");
             }
-            "retry" | "skip" | "export" => {
-                if request.action == "export" {
-                    ensure!(!paths.is_empty(), "Select files to export");
-                    session.enqueue(paths, &request.target, name, &request.output)?;
+            "cancelExports" => {
+                self.exports.cancel(&session.root);
+                return Ok(());
+            }
+            "retry" | "skip" | "export" | "resumeExport" => {
+                let ids = match request.action.as_str() {
+                    "export" => {
+                        ensure!(!paths.is_empty(), "Select files to export");
+                        session.create_jobs(paths, &request.target, name, &request.output)?
+                    }
+                    "resumeExport" => vec![request.id],
+                    "retry" => {
+                        session.change_job(request.id, true)?;
+                        vec![request.id]
+                    }
+                    _ => {
+                        session.change_job(request.id, false)?;
+                        vec![]
+                    }
+                };
+                let n = ids.len();
+                let message = if n > 0 {
+                    format!("{n} exports queued")
                 } else {
-                    session.change_job(request.id, request.action == "retry")?;
+                    "Export skipped".to_string()
+                };
+                let queued = json!({"jobs":session.jobs()?,"message":message});
+                let _ = events.send(queued.to_string());
+                if n > 0 {
+                    self.exports.submit(session, ids)?
                 }
-                let done = session.run_queue(|i, n| check("Exporting", i, n))?;
-                message = format!("{done} exports completed");
+                return Ok(());
             }
             "failures" => {
                 let path = session.root.join(".znsh/failures.json");
@@ -406,7 +430,9 @@ impl Studio {
         let (tx, events) = mpsc::sync_channel(16);
         let cancel = Arc::new(AtomicBool::new(false));
         let epoch = Arc::new(AtomicU64::new(0));
+        let exports = crate::background::Exports::start(tx.clone());
         let mut worker = Worker {
+            exports,
             session: None,
             reviewed_tool: Value::Null,
             events: tx,

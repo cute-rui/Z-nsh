@@ -15,7 +15,7 @@ type Page = {
   files: Asset[], total: number, offset: number, cache: number,
 };
 type Frame = { name: string, frame: { src: string, width: number, height: number, histogram: number[][] } };
-type Job = { id: number, source: string, state: string, error?: string };
+type Job = { id: number, source: string, state: string, destination?: string, error?: string };
 const ink = "#193531";
 const accent = "#096b62";
 const row = { flexDirection: "row" as const, alignItems: "center" as const, gap: 6, flexWrap: "wrap" as const };
@@ -101,6 +101,7 @@ function Studio() {
   const progress = signal("");
   const failure = signal("");
   const thumbnail = signal<Record<string, string>>({});
+  const batch=signal<{root:string,active:boolean,summary:string}>({root:'',active:false,summary:''});
   const jobs = signal<Job[]>([]);
   const filters = signal<Fields>({...baseFilter});
   const fields = signal<Fields>({shortcut: "arrowright", tableColumns: "path,format,camera,lens,shot_at,iso,aperture,rating,label", rows: "3", columns: "2", margin: "10", gutter: "4", dpi: "300", fps: "30", seconds: "4", cache: "2048", folder: "{date}/{camera}", rename: "{stem}", exportName: "{stem}-{seq}", length: "2048"});
@@ -316,6 +317,12 @@ function Studio() {
       if (event.message) notice.set(event.message);
       if (event.tool) reviewed.set(event.tool);
       if (event.viewer) {viewer.set(event.viewer); lastSlide = Date.now();}
+      if (event.exportRoot && event.exportRoot!==page().root) continue;
+      if (event.exportRoot && event.exporting!=null){
+        const rate=event.elapsed?Math.round(event.done*60/event.elapsed):0;
+        batch.set({root:event.exportRoot,active:event.exporting,
+          summary:event.done+" / "+event.total+"   ·   "+event.elapsed+" s"+(rate?"   ·   "+rate+" / min":"")});
+      }
       if (event.jobs) jobs.set(event.jobs);
       if (event.preferences) preferences(event.preferences);
       if (event.metadata) metadata.set(event.metadata);
@@ -886,11 +893,17 @@ function Studio() {
           </View> : null}
           {right() === "Tasks" ? <View style={{gap: 10}}>
           <UploadPanel bridge={cloud} root={page().root} paths={selected()} />
+            {batch().root===page().root ? <View style={row}>
+              <Text style={small}>{batch().summary}</Text>
+              {batch().active?<Button text="Cancel exports" press={()=>submit("cancelExports")}/>:null}
+            </View>:null}
             <Button text="Save failure report" press={() => submit("failures")} />
             {jobs().length === 0 ? <Text style={small}>{t("No export tasks")}</Text> : null}
             {jobs().map(j => <View style={{padding: 8, backgroundColor: "#edf4f0", gap: 5}}>
               <Text style={title}>{j.source}</Text>
               <Text style={small}>{j.state}</Text>
+              {j.destination?<Text style={small}>{j.destination}</Text>:null}
+              {j.state==="queued"&&!batch().active?<Button text="Resume export" press={()=>submit("resumeExport",{id:j.id})}/>:null}
               {j.error ? <Text style={{color: "#992b0a"}}>{j.error}</Text> : null}
               {["failed", "interrupted", "cancelled"].includes(j.state) ? <View style={row}>
                 <Button text="Retry" press={() => submit("retry", {id: j.id})} />
