@@ -15,8 +15,14 @@ for scale, font in [(1, "1"), (1, "1.5"), (2, "1")]:
         env = dict(os.environ, HOME=home, XDG_CACHE_HOME=home+"/cache", XDG_CONFIG_HOME=home+"/config",
                    XDG_DATA_HOME=home+"/data", GDK_SCALE=str(scale), GDK_DPI_SCALE=font,
                    GDK_BACKEND="x11", GSK_RENDERER="cairo", LIBGL_ALWAYS_SOFTWARE="1")
+        command = [str(binary)]
+        library = Path(home) / "Studio trial"
+        if scale == 2:
+            library.mkdir()
+            subprocess.run(["convert", "-size", "80x64", "gradient:green-blue", str(library / "Lens 1.jpg")], check=True)
+            command.extend(["--znsh-open", str(library / "Lens 1.jpg")])
         started = time.monotonic()
-        app = subprocess.Popen([str(binary)], env=env, cwd=home)
+        app = subprocess.Popen(command, env=env, cwd=home)
         try:
             seen = None
             while time.monotonic() - started < 12:
@@ -34,6 +40,8 @@ for scale, font in [(1, "1"), (1, "1.5"), (2, "1")]:
             time.sleep(1.5)
             if app.poll() is not None:
                 raise SystemExit("Package closed after showing its window")
+            if scale == 2 and not (library / ".znsh/library.db").is_file():
+                raise SystemExit("File argument did not open its containing library")
             image = out / f"scale-{scale}-font-{font}.png"
             surface = Path(home) / "display.png"
             subprocess.run(["import", "-silent", "-window", "root", str(surface)], check=True, timeout=20)

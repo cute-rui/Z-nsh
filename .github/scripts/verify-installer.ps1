@@ -15,6 +15,8 @@ if ($IntegrationOnly) {
 AppName=Workstation trial
 AppVersion=1
 PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 DefaultDirName={localappdata}\Trial
 [Files]
 Source: "$bundle\*"; DestDir: "{app}"
@@ -47,11 +49,39 @@ foreach ($key in $registrations) {
     if (Test-Path $key) { throw "Integration was enabled by default" }
 }
 if (!$IntegrationOnly) {
-foreach ($name in "Imaging workstation.exe", "nxraw.exe", "nxexport.exe", "nxcalib.exe", "nxraw-source\COPYING.LESSER") {
-    if (!(Test-Path (Join-Path $folder $name))) { throw "Missing $name" }
-}
-python .github/scripts/verify-desktop.py "$folder"
-if ($LASTEXITCODE) { throw "Packaged export failed" }
+    foreach ($name in "Imaging workstation.exe", "nxraw.exe", "nxexport.exe", "nxcalib.exe", "nxraw-source\COPYING.LESSER") {
+        if (!(Test-Path (Join-Path $folder $name))) { throw "Missing $name" }
+    }
+    python .github/scripts/verify-desktop.py "$folder"
+    if ($LASTEXITCODE) { throw "Packaged export failed" }
+    $library = Join-Path $env:RUNNER_TEMP "Trial library"
+    New-Item -ItemType Directory $library | Out-Null
+    $time = [System.Diagnostics.Stopwatch]::StartNew()
+    $ui = Start-Process "$folder\Imaging workstation.exe" -ArgumentList "--znsh-open ""$library""" -PassThru
+    try {
+        while ($ui.MainWindowHandle -eq 0 -and $time.ElapsedMilliseconds -lt 15000) {
+            if ($ui.HasExited) { throw "Workstation exited at launch" }
+            Start-Sleep -Milliseconds 50
+            $ui.Refresh()
+        }
+        if (!$ui.MainWindowHandle) { throw "No visible window" }
+        Write-Host "First Windows window in $($time.ElapsedMilliseconds) ms (target 4000 ms)"
+        while (!(Test-Path "$library\.znsh\library.db") -and $time.ElapsedMilliseconds -lt 20000) {
+            if ($ui.HasExited) { throw "Workstation closed unexpectedly" }
+            Start-Sleep -Milliseconds 100
+        }
+        if (!(Test-Path "$library\.znsh\library.db")) { throw "Requested library did not open" }
+        $forward = Start-Process "$folder\Imaging workstation.exe" -ArgumentList "--znsh-open ""$library""" -PassThru
+        if (!$forward.WaitForExit(10000) -or $forward.ExitCode -or $ui.HasExited) {
+            if (!$forward.HasExited) { $forward.Kill() }
+            throw "Expected a single running workstation"
+        }
+    } finally {
+        if (!$ui.HasExited) {
+            [void]$ui.CloseMainWindow()
+            if (!$ui.WaitForExit(5000)) { $ui.Kill(); $ui.WaitForExit() }
+        }
+    }
 }
 Set-Content (Join-Path $folder "unrelated.txt") "keep"
 $upgrade = Start-Process $setup -ArgumentList "$argsSilent /TASKS=""explorer,automation"" /DIR=""$folder""" -Wait -PassThru

@@ -7,7 +7,7 @@ import { expect, open, test } from "nsh/test";
 test("starts empty and exposes library workflows", async () => {
   const app = await open("./App.tsx", { height: 960, platform: "linux", width: 1280 });
   expect(app.windowIds()).toContain("main");
-  for (const label of ["Folders", "Grid", "Edit", "0 files   ·   0 selected", "Your photo library"]) {
+  for (const label of ["Folders", "Browse…", "Grid", "Edit", "0 files   ·   0 selected", "Your photo library"]) {
     expect(app.texts()).toContain(label);
   }
   await app.press("text:Open");
