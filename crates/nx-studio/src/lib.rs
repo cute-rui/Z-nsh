@@ -8,6 +8,7 @@ pub mod credit;
 mod chroma;
 mod local;
 mod locations;
+mod memo;
 mod develop;
 pub use develop::register_still_decoder;
 

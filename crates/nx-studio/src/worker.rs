@@ -101,6 +101,16 @@ impl Worker {
                 let count = session.scan(|n| check("Indexing", n, 0))?;
                 message = format!("Indexed {count} files");
             }
+            "saveMemo" => {
+                ensure!(
+                    session.root == request.root && paths.len() == 1,
+                    "Reopen the original photo"
+                );
+                session.save_voice(selected()?, name, &request.target)?;
+                self.send(json!({"memoSaved":request.token}));
+                session.scan(|n| check("Indexing", n, 0))?;
+                message = "Voice memo saved".into();
+            }
             "localTrash" | "restoreLocal" | "trashLocal" => {
                 ensure!(
                     session.root == request.root,

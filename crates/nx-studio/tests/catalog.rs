@@ -283,3 +283,57 @@ fn local_trash_preserves_shared_edits_and_never_overwrites_a_new_original() -> R
     assert_eq!(fs::read(root.join("Port.nxs"))?, before);
     Ok(())
 }
+
+#[test]
+fn linked_voice_notes_survive_restart_trash_and_restore() -> Result<()> {
+    let library = tempfile::tempdir()?;
+    let cache = tempfile::tempdir()?;
+    let pcm = cache.path().join("znsh-voice-15.pcm");
+    let root = library.path();
+    fs::write(root.join("Beach.jpg"), b"image")?;
+    fs::write(root.join("beach.NEF"), b"raw")?;
+    let mut catalog = Catalog::open(root)?;
+    catalog.scan(|_| true)?;
+    let stills = Filter {
+        format: "JPEG".into(),
+        ..Default::default()
+    };
+    let photo = catalog.page(&stills)?["files"][0].clone();
+    let digest = photo["exif"]["sha1_head"].as_str().unwrap();
+    fs::write(&pcm, [0; 3201])?;
+    assert!(catalog.save_voice("Beach.jpg", digest, &pcm).is_err());
+    fs::write(&pcm, [0; 3200])?;
+    assert!(catalog.save_voice("Beach.jpg", "old", &pcm).is_err());
+    catalog.save_voice("Beach.jpg", digest, &pcm)?;
+    assert!(catalog.save_voice("Beach.jpg", digest, &pcm).is_err());
+    let wav = fs::read(root.join("Beach.wav"))?;
+    assert_eq!(&wav[..4], b"RIFF");
+    assert_eq!(&wav[8..16], b"WAVEfmt ");
+    assert_eq!(wav.len(), 3244);
+    drop(catalog);
+    let mut catalog = Catalog::open(root)?;
+    catalog.scan(|_| true)?;
+    for format in ["RAW", "JPEG"] {
+        let page = catalog.page(&Filter {
+            format: format.into(),
+            ..Default::default()
+        })?;
+        assert_eq!(page["files"][0]["voice"]["path"], "Beach.wav");
+        assert!(page["files"][0]["voice"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("file:"));
+    }
+    let receipt = catalog.move_to_trash("Beach.wav")?;
+    catalog.scan(|_| true)?;
+    assert!(catalog.page(&stills)?["files"][0]["voice"].is_null());
+    catalog.restore_local(&receipt)?;
+    catalog.scan(|_| true)?;
+    assert_eq!(
+        catalog.page(&stills)?["files"][0]["voice"]["path"],
+        "Beach.wav"
+    );
+    assert_eq!(fs::read(root.join("Beach.jpg"))?, b"image");
+    assert_eq!(fs::read(root.join("Beach.wav"))?, wav);
+    Ok(())
+}

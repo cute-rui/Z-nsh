@@ -127,6 +127,8 @@ impl Platform for Wifi {
                         | "locate"
                         | "report"
                         | "pickMedia"
+                        | "recordMemo"
+                        | "releaseMemo"
                         | "releaseMedia"
                         | "usbAccess"
                         | "usbList"

@@ -5,7 +5,7 @@ import { language, t } from "./Messages";
 export { language, t };
 export const libraryRevision = signal(0);
 import process from "process";
-import { cleanup, Image, network, Picker, Scroll, signal, Storage, Text, View, type JSX } from "nsh";
+import { AudioPlayer, effect, cleanup, Image, network, Picker, Scroll, signal, Storage, Text, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
 
 type Bridge = { command(request: string): string };
@@ -239,6 +239,7 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
         <View style={{padding:14,gap:14,maxWidth:760,width:"100%",alignSelf:"center"}}>
           <View style={card()}>
             <Text style={heading()}>{t("Data and privacy · v1")}</Text>
+            {props.saveReport?<Text style={note()}>{t("Record up to one minute. A local WAV belongs to photos of the same name. Cloud sync excludes WAV files.")}</Text>:null}
             <Text style={note()}>{t("Only work with files and storage accounts you have permission to use. Keep an independent backup of originals and recovery keys.")}</Text>
             <Text style={note()}>{t("Edits and albums stay beside your library until you delete them. Clear previews in the app. Forget a camera to remove its saved connection and queue.")}</Text>
             <Text style={note()}>{t("Cloud storage is optional. Git receives encrypted settings and edits. Enabled folders send unencrypted media, including GPS, to your selected endpoint. Disconnect storage to remove local credentials.")}</Text>
@@ -660,5 +661,51 @@ export function Watermark(props:{
       <Action text="Preview watermark" press={props.request}/>
       {props.preview?<Image src={props.preview} style={{width:"100%",height:188,objectFit:"contain"}}/>:null}
     </View>:null}
+  </View>;
+}
+
+export function VoiceMemo(props:{
+  value:{url:string,path:string},root:string,protected:boolean,
+  send:(action:string,options:Record<string,unknown>)=>void
+}){
+  const playing=signal("");
+  const confirm=signal("");
+  const failure=signal(false);
+  const current=()=>props.root+"/"+props.value.path;
+  let player:AudioPlayer|undefined;
+  function stop(){
+    const previous=player;
+    player=undefined;
+    playing.set("");
+    previous?.dispose();
+  }
+  function play(){
+    if(player){stop();return;}
+    failure.set(false);
+    try{
+      const audio=new AudioPlayer(props.value.url);
+      player=audio;
+      playing.set(current());
+      audio.on("end",()=>{if(player===audio)stop();});
+      const failed=()=>{if(player===audio){stop();failure.set(true);}};
+      audio.on("error",failed);
+      audio.play().catch(failed);
+    }catch{stop();failure.set(true);}
+  }
+  effect(()=>{if(playing()&&playing()!==current())stop();});
+  cleanup(stop);
+  return <View style={{gap:6}}>
+    <Text style={note()}>{t("Voice memo")+"  ·  "+props.value.path}</Text>
+    <View style={row}>
+      <Action text={playing()?"Stop memo":"Play memo"} active={!!playing()} press={play}/>
+      {!props.protected?<Action text={confirm()===current()?"Confirm move to trash":"Remove memo"} danger press={()=>{
+        stop();
+        if(confirm()!==current()){confirm.set(current());return;}
+        confirm.set("");
+        props.send("trashLocal",{root:props.root,name:props.value.path,paths:[props.value.path]});
+      }}/>:null}
+      {confirm()===current()?<Action text="Cancel" press={()=>confirm.set("")}/>:null}
+    </View>
+    {failure()?<Text style={{color:palette().danger}}>{t("Could not play memo")}</Text>:null}
   </View>;
 }

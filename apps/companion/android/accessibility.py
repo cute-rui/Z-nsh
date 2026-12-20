@@ -1,4 +1,5 @@
 """Inspect Android system and app accessibility bounds on a disposable emulator."""
+import os
 import re
 import subprocess
 import time
@@ -87,9 +88,12 @@ wait_for("Choose photos")
 tap("Cameras")
 wait_for("Saved cameras")
 
-# A larger system type size moves navigation into the scrollable body.
-# Relaunch to exercise a cold start with the changed configuration.
-pkg = "com.example.cameracompanion"
+manifest=ET.parse(os.path.join(os.environ["RUNNER_TEMP"],"manifest.xml")).getroot()
+pkg=manifest.get("package")
+android="{http://schemas.android.com/apk/res/android}"
+entry=next(a.get(android+"name") for a in manifest.findall("application/activity")
+           if a.get(android+"exported")=="true")
+component=pkg+"/"+entry
 # Share a screenshot from this same disposable runner. Give the app a single
 # content URI, then use the review action to put a copy into its own library.
 source="/sdcard/Pictures/znsh-fixture.png"
@@ -108,7 +112,7 @@ else:
     raise AssertionError("Emulator MediaStore failed to index the fixture")
 uri="content://media/external/images/media/"+match.group(1)
 subprocess.run(["adb","shell","am","start","-W","-a","android.intent.action.SEND","--grant-read-uri-permission",
-                "-t","image/png","-d",uri,"--eu","android.intent.extra.STREAM",uri,"-p",pkg],check=True)
+                "-t","image/png","-d",uri,"--eu","android.intent.extra.STREAM",uri,"-n",component],check=True)
 wait_for("Shared files in Library")
 wait_for("znsh-fixture.png")
 for attempt in range(4):
@@ -124,12 +128,14 @@ tap("Library")
 wait_for("Local library  ·  1")
 tap("Cameras")
 wait_for("Saved cameras")
+# Relaunch with a larger system type size and scrollable navigation.
 try:
     subprocess.run(["adb","shell","settings","put","system","font_scale","2.0"],check=True)
     subprocess.run(["adb","shell","cmd","uimode","night","yes"],check=True)
     subprocess.run(["adb","shell","am","force-stop",pkg],check=True)
+    time.sleep(1)
     subprocess.run(["adb","shell","am","start","-W","-a","android.intent.action.MAIN",
-                    "-c","android.intent.category.LAUNCHER","-p",pkg],check=True)
+                    "-c","android.intent.category.LAUNCHER","-n",component],check=True)
     wait_for("Cloud sync")
     for name in ["Cloud sync", "Privacy", "Cameras"]:
         left, top, right, bottom = button(name)

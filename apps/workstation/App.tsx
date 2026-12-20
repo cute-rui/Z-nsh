@@ -2,7 +2,7 @@ import { palette, focusRing, highContrast, toggleContrast, byteSize } from "sync
 import { Places, degrees, type PlacesPage } from "./Places";
 import { DevelopCanvas, automatic, temperatures } from "./Develop";
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
-import { Comparison, Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
+import { VoiceMemo, Comparison, Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CloudSync, Workstation } from "workstation-render";
 import { cleanup, Image, mount, openUrl, Scroll, signal, Storage, Text, Video, View, type VideoRef } from "nsh";
 import { Input } from "nsh/base";
@@ -11,7 +11,7 @@ import { Window, displays } from "nsh/desktop";
 const cloud = new CloudSync();
 const backend = new Workstation();
 type Fields = Record<string, any>;
-type Asset = { path: string, name: string, bytes: number, format: string, location?:{gps?:string,heading?:number}, problem?: string, linked: boolean, sequence?: number, cover?: boolean, edits: Fields, exif: Fields };
+type Asset = { path: string, name: string, bytes: number, format: string, location?:{gps?:string,heading?:number}, voice?:{path:string,url:string}, problem?: string, linked: boolean, sequence?: number, cover?: boolean, edits: Fields, exif: Fields };
 type Page = {
   root: string, revision?: number, raw?: boolean, folders: {path: string, favorite: boolean}[], albums: string[],
   files: Asset[], total: number, offset: number, cache: number,
@@ -952,6 +952,8 @@ function Studio() {
             </View> : selected().length ? <Text style={small()}>{t("The selection contains a format without a development decoder. You can still edit metadata.")}</Text> : null}
           </View> : null}
           {right() === "Info" ? <View style={{gap: 10}}>
+            {selected().length===1&&active()?.voice?<VoiceMemo value={active()!.voice!}
+              root={page().root} protected={!!edits().protect} send={submit}/>:null}
             <Text style={title()}>{t("Location")}</Text>
             <Text style={small()}>{active()?.location?.gps?degrees(active()!.location!.gps!):t("No coordinates")}</Text>
             {active()?.location?.heading!=null?<Text style={small()}>{t("Heading")+"  "+active()!.location!.heading!.toFixed(1)+"°"}</Text>:null}

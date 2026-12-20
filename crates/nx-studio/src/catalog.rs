@@ -614,7 +614,8 @@ impl Catalog {
             })?;
         let offset = filter.offset.min(total.saturating_sub(1) / 48 * 48);
         let sql=format!("SELECT f.path,f.name,f.size,f.format,f.document,f.exif,f.problem,EXISTS(SELECT 1 FROM relation WHERE kind='raw-jpeg' AND (a_id=f.id OR b_id=f.id)),
-            (SELECT members FROM stack WHERE sidecar=f.sidecar),EXISTS(SELECT 1 FROM stack WHERE sidecar=f.sidecar AND cover=f.sidecar)
+            (SELECT members FROM stack WHERE sidecar=f.sidecar),EXISTS(SELECT 1 FROM stack WHERE sidecar=f.sidecar AND cover=f.sidecar),
+            (SELECT m.path FROM file m WHERE m.folder_id=f.folder_id AND m.stem=f.stem AND m.format='Audio' AND f.format NOT IN ('Video','Audio') ORDER BY m.path LIMIT 1)
             {conditions} ORDER BY {order} LIMIT 48 OFFSET {offset}");
         let mut statement = self.db.prepare(&sql)?;
         let mut cursor = statement.query(args)?;
@@ -624,11 +625,17 @@ impl Catalog {
             let exif=serde_json::from_str::<Value>(&row.get::<_,String>(5)?)?;
             let problem=row.get::<_,Option<String>>(6)?;
             let location=problem.is_none().then(||crate::locations::location(&doc,&exif));
+            let voice=row.get::<_,Option<String>>(10)?.and_then(|path|{
+                let file=relative(&self.root,&path).ok()?;
+                if !file.is_file(){return None}
+                let url=url::Url::from_file_path(file).ok()?;
+                Some(json!({"path":path,"url":url.to_string()}))
+            });
             files.push(json!({
                 "path":row.get::<_,String>(0)?,"name":row.get::<_,String>(1)?,"bytes":row.get::<_,u64>(2)?,
                 "format":row.get::<_,String>(3)?,"edits":doc,"location":location,
                 "exif":exif,"problem":problem,"linked":row.get::<_,bool>(7)?,
-                "sequence":row.get::<_,Option<usize>>(8)?, "cover":row.get::<_,bool>(9)?
+                "sequence":row.get::<_,Option<usize>>(8)?, "cover":row.get::<_,bool>(9)?,"voice":voice
             }));
         }
         let folders = self

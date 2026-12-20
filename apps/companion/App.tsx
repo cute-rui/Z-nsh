@@ -2,7 +2,7 @@ import { Application } from "nsh/desktop";
 import { palette, focusRing, highContrast, toggleContrast, byteSize, distance } from "sync-panel";
 import { CompareDialog, PhotoDialog, type PhotoFrame } from "./PhotoDialog";
 import process from "process";
-import { Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
+import { VoiceMemo, Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CameraLink, CloudSync, Gallery } from "companion-camera";
 import { fontScale, Picker, cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, type ScrollRef, signal, Storage, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -124,6 +124,20 @@ function Companion() {
   const album = signal("");
   const password = signal("");
   const progress = signal("");
+  const memo=signal<Data>({});
+  let releasedMemo="";
+  function recordMemo(){
+    const file=original();
+    if(!file || !file.exif.sha1_head || file.voice || memo().id)return;
+    const id=String(Date.now());
+    memo.set({id,path:file.path,identity:file.exif.sha1_head,root:page().root});
+    radio("recordMemo",{id,title:t("Recording voice memo"),stop:t("Stop memo"),cancel:t("Cancel")});
+  }
+  function releaseMemo(id:string){
+    releasedMemo=id;
+    radio("releaseMemo",{id});
+    if(id===memo().id)memo.set({});
+  }
   const phoneReview=signal<Data|null>(null);
   const shared=signal<string[]>([]);
   const acceptedShare=signal<string[]>([]);
@@ -174,6 +188,7 @@ function Companion() {
       album: album(), query: get("query"), sort: "Modified", descending: true}, ...options}));
     error.set(problem);
     if(problem && action==="import")ingestId.set("");
+    if(problem && action==="saveMemo")memo.set({...memo(),saving:false});
   }
   function openLibrary() {
     if (!root().trim()) {error.set("Enter a library folder"); return;}
@@ -202,6 +217,15 @@ function Companion() {
         if (event.reserve || event.rule.enabled) set("reserve", String(event.reserve));
       }
       if(event.updates) picked.set(event.updates.importBatch||{});
+      const clip=event.updates?.voice;
+      if(clip&&clip.id!==releasedMemo){
+        if(clip.id!==memo().id||clip.state!=="ready"){
+          releaseMemo(clip.id);
+          if(clip.state==="denied")error.set(t("Allow microphone access to record a memo"));
+          if(clip.state==="failed")error.set(t("Could not record memo"));
+        }else if(!memo().pcm){memo.set({...memo(),pcm:clip.path});if(tab()==="Library")body?.scrollTo({y:0,animated:false});}
+      }
+      if(event.updates)delete event.updates.voice;
       const location=event.location||event.updates?.location;
       if(location && location.id===fixId && tab()==="Library" && fixSelection===locationSelection()){
         fix.set(location);
@@ -280,6 +304,8 @@ function Companion() {
       }
       if (event.jobs) exports.set(event.jobs);
       if (event.message) localMessage.set(event.message);
+      if(event.memoSaved)releaseMemo(event.memoSaved);
+      if(event.error&&memo().saving)memo.set({...memo(),saving:false});
       if(event.phoneReview)phoneReview.set(event.phoneReview);
       if(event.phoneExport)radio("report",{settings:true,report:event.phoneExport});
       if (event.preferences){
@@ -664,6 +690,16 @@ function Companion() {
         {tab() === "Library" ? <View style={{gap: 10}}>
           <View style={card()}>
             <Text style={title()}>{"Local library  ·  " + page().total}</Text>
+            {memo().id?<View style={{gap:7}}>
+              <Text style={title()}>{t("Voice memo")}</Text>
+              <Text style={note()}>{memo().path}</Text>
+              {memo().pcm&&!memo().saving&&memo().root===page().root?<Button text="Save voice memo" active press={()=>{
+                const clip=memo();
+                memo.set({...clip,saving:true});
+                local("saveMemo",{paths:[clip.path],name:clip.identity,root:clip.root,target:clip.pcm,token:clip.id});
+              }}/>:null}
+              {!memo().saving?<Button text="Discard recording" press={()=>releaseMemo(memo().id)}/>:null}
+            </View>:null}
             {shared().length?<View style={{gap:6}}>
               <Text style={title()}>{t("Shared files in Library")}</Text>
               {shared().map(path=><Text style={note()}>{path.split("/").pop()}</Text>)}
@@ -738,6 +774,13 @@ function Companion() {
             <Text style={note()}>{t("Color label")}</Text>
             <View style={row}>{[0,1,2,3,4,5,6,7,8,9].map(n => <Button text={String(n)} active={original()?.edits.label === n} press={() => local("edit", {patch: {label: n}})} />)}</View>
             <Button text={original()?.edits.protect ? "Unprotect" : "Protect"} press={() => local("edit", {patch: {protect: !original()?.edits.protect}})} />
+            {paths().length===1&&original()?.voice?<VoiceMemo value={original().voice} protected={!!original().edits.protect}
+              root={page().root} send={local}/>:null}
+            {platform.android&&paths().length===1&&original()&&!original().voice&&!memo().id&&
+              !["Video","Audio"].includes(original().format)?<View style={{gap:6}}>
+                <Text style={note()}>{t("Record up to one minute. A local WAV belongs to photos of the same name. Cloud sync excludes WAV files.")}</Text>
+                <Button text="Record voice memo" press={recordMemo}/>
+              </View>:null}
             <Text style={title()}>{t("Location")}</Text>
             <Text style={note()}>{t("Read one phone location. Confirm to save it to the selected sidecars. Linked files share coordinates.")}</Text>
             {original()?.location?.gps?<Text style={note()}>{original().location.gps+" µ°"}</Text>:null}

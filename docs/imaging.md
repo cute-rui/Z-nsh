@@ -76,3 +76,9 @@ The Android worker samples [battery capacity](https://developer.android.com/refe
 Tasks shows the current hold reason and lets you clear or export the last 256 attempts for a connected camera. CSV includes UTC epoch seconds, object handle, object size, completed offset, elapsed milliseconds, retry index, result and any PTP error code. The completed offset includes resumed data. The log is stored locally with the device queue and removed when forgetting that camera.
 
 Slow preview reads reduce thumbnail quality and cap live display copies at a 720-pixel long edge. The display reports read and processing times separately. This only reduces internal processing and display traffic. The camera still chooses the wire JPEG format. Validate end-to-end latency and thermal response on physical hardware.
+
+## Voice memos
+
+Select one photo and choose Record voice memo in the Android library. The private recorder requests microphone access on demand, captures mono PCM at 16 kHz for at most 60 seconds and discards an interrupted recording. Stop and confirm the destination to create a WAV in the photo directory. Moving a memo into local trash makes room for a new recording. Restore from Local trash when the destination is free.
+
+Both clients find WAV files by folder and case-insensitive ASCII stem, including a camera's own WAV. Linked RAW and JPEG photos show the same memo. The WAV is a separate local file and is excluded from automatic media sync. When moving a photo to another directory or computer, move its WAV as well.

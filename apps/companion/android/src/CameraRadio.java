@@ -150,6 +150,8 @@ public final class CameraRadio {
                     int thermal = Build.VERSION.SDK_INT >= 29 && heat != null ? heat.getCurrentThermalStatus() : 0;
                     return new JSONObject().put("battery",level).put("thermal",thermal).toString();
                 }
+                case "recordMemo": MemoCapture.launch(context,data);return "{}";
+                case "releaseMemo": MemoCapture.release(data.getString("id"));return "{}";
                 case "pickMedia": ImportMedia.open(context,data.optBoolean("photos"));return "{}";
                 case "releaseMedia": ImportMedia.release(data.getString("id"));return "{}";
                 case "decodeStill":
@@ -197,6 +199,7 @@ public final class CameraRadio {
                         .put("rssi",ready && rssi>=-127 && rssi<0 ? rssi : 0).put("location",PhoneContext.take())
                         .put("network", ready ? Long.toString(route.getNetworkHandle()) : "")
                         .put("importBatch",ImportMedia.status())
+                        .put("voice",MemoCapture.status())
                         .put("task", transferAction.getAndSet("")).toString();
                 case "status": break;
                 default: return "{\"error\":\"Unknown Android action\"}";
