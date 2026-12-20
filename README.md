@@ -14,6 +14,8 @@ Open an existing folder by absolute path. **Refresh** indexes changes made outsi
 
 **Settings** controls the interface language, spacing and shortcut assignments. The language options are English, Chinese and Japanese. Some technical controls and error messages remain in English. Save settings to share preferences through the library. Avoid absolute paths in portable files. Choose **Info** for reusable metadata templates and CSV or TXT exports.
 
+**Tools** lets you choose installed desktop programs by absolute path. Review the exact executable and file arguments before launch. **Original files** passes the original paths directly, so the other program may change those files. **TIFF copy** develops a new file before launch. Program paths are stored only when you select **Remember on this device**. Transfer and tethering launches enable folder monitoring.
+
 The hidden `.znsh/` directory contains the local index, preview cache, job records and import report. Sidecars, presets and albums stay outside the cache. Keep the index if you need local undo history. See [imaging and calibration](docs/imaging.md) for file conventions.
 
 ## Camera companion
@@ -37,6 +39,12 @@ The PR workflow assembles the radio library with `apps/companion/android/prepare
 5. Choose **On demand** or **Always offline** for each folder that should upload originals. Leaving the folder blank applies the choice to the whole library. New devices receive catalog entries first and can download individual files. Android starts media transfers on Wi-Fi.
 
 **Privacy** — Git receives age-encrypted records. Originals and videos retain their original bytes, including location metadata. Restrict access to media storage. Do not put passwords, local filesystem paths or access tokens in portable settings. A lost key cannot be reconstructed from Git.
+
+## Data and diagnostics
+
+Open **Privacy** to review the versioned notice. Local diagnostics start disabled. **Errors** records failures and **Activity** includes successful operations. The report holds up to 256 events in memory. It includes OS, architecture, operation categories, timestamps, elapsed time and completion status. A Rust worker panic can leave a timestamp for the next launch. Operating-system crashes and forced termination may leave no timestamp. **Clear report** or **Off** removes the diagnostic history. Acknowledgement can be withdrawn independently of the cloud connection.
+
+Select **Refresh** to inspect a report before saving. Choose a new JSON path on desktop or use the document picker on Android. The app does not automatically upload reports. Library files, the catalog and saved camera settings remain separate from diagnostics.
 
 ## Recovery and verification
 

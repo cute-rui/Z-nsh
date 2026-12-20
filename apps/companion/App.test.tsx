@@ -40,3 +40,14 @@ test("switches the app and the private library together", async () => {
   await app.press("text:English");
   expect(app.texts()).toContain("Settings");
 });
+
+test("inspect and clear a private diagnostic snapshot without connecting", async () => {
+  const app=await open("./App.tsx",{height:960,width:960,platform:"android"});
+  await app.press("text:Privacy");
+  expect(app.texts()).toContain("Data and privacy · v1");
+  expect(app.texts()).toContain("Local diagnostics");
+  await app.press("text:Clear report");
+  expect(app.texts()).toContain("Save report");
+  await app.press("text:Back");
+  expect(app.texts()).toContain("Settings");
+});

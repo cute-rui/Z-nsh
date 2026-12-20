@@ -7,6 +7,7 @@ use crate::{
 };
 use anyhow::{bail, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use nx_core::diagnostics::{Area, Operation};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -600,6 +601,7 @@ impl<P: Platform> Worker<P> {
         let mut notification = Instant::now();
         let foreground =
             cfg!(target_os = "android") && platform.radio(&json!({"operation":"transfer"})).is_ok();
+        let transfer = Operation::start(Area::Transfer, "download");
         let result = receive_events(
             link,
             &photo,
@@ -626,6 +628,7 @@ impl<P: Platform> Worker<P> {
                 }
             },
         );
+        transfer.finish(result.is_ok());
         for event in deferred {
             self.event(event);
         }
@@ -755,7 +758,18 @@ impl Controller {
                         worker.stop.store(false, Ordering::Release);
                         worker.cancelling.store(false, Ordering::Release);
                     }
-                    if let Err(error) = worker.execute(&r) {
+                    let operation = (!matches!(
+                        r["operation"].as_str(),
+                        Some("status" | "updates")
+                    ))
+                    .then(|| {
+                        Operation::start(Area::Camera, r["action"].as_str().unwrap_or_default())
+                    });
+                    let result = worker.execute(&r);
+                    if let Some(op) = operation {
+                        op.finish(result.is_ok());
+                    }
+                    if let Err(error) = result {
                         worker.error(error);
                     }
                     worker.send(json!({"idle":true}));

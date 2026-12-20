@@ -10,7 +10,7 @@ test("starts empty and exposes library workflows", async () => {
   await app.press("text:Open");
   expect(app.texts()).toContain("Enter an absolute folder path");
   for (const [tab, label] of [["Search", "Minimum rating"], ["Import", "Start import"],
-    ["Cache", "Clear folder previews"], ["Export", "Export selection"], ["Tasks", "No export tasks"],
+    ["Tools","Review launch"], ["Cache", "Clear folder previews"], ["Export", "Export selection"], ["Tasks", "No export tasks"],
     ["Print", "Print layout"], ["Video", "Video tools"], ["Show", "Slideshow"]]) {
     await app.press("text:" + tab);
     expect(app.texts()).toContain(label);
@@ -57,5 +57,16 @@ test("switches the app and the private library together", async () => {
   expect(app.texts()).toContain("フォルダの同期設定");
   await app.press("text:ライブラリに戻る");
   await app.press("text:English");
+  expect(app.texts()).toContain("Settings");
+});
+
+test("inspect and clear a private diagnostic snapshot without connecting", async () => {
+  const app=await open("./App.tsx",{height:960,width:960,platform:"linux"});
+  await app.press("text:Privacy");
+  expect(app.texts()).toContain("Data and privacy · v1");
+  expect(app.texts()).toContain("Local diagnostics");
+  await app.press("text:Clear report");
+  expect(app.texts()).toContain("Save report");
+  await app.press("text:Back");
   expect(app.texts()).toContain("Settings");
 });

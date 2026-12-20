@@ -97,3 +97,41 @@ fn extract_frame_and_copy_clip_from_a_local_video() -> Result<()> {
     assert_eq!(fs::read(input)?, before);
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn external_tools_require_review_and_treat_names_as_single_arguments() -> Result<()> {
+    use nx_studio::external::Tool;
+    let root = tempfile::tempdir()?;
+    let name = "image & one $x (1).png".to_owned();
+    let paths = vec![name.clone()];
+    image::RgbImage::new(8, 8).save(root.path().join(&name))?;
+    let mut catalog = Catalog::open(root.path())?;
+    catalog.scan(|_| true)?;
+    let mut tool = Tool {
+        program: "/usr/bin/true".into(),
+        mode: "Original files".into(),
+        ..Default::default()
+    };
+    let review = tool.inspect(&catalog, &paths)?;
+    assert_eq!(
+        review["arguments"],
+        serde_json::json!([root.path().join(&name)])
+    );
+    assert!(tool.launch(&catalog, &paths, &review).is_err());
+    tool.digest = review["digest"].as_str().unwrap().to_owned();
+    tool.launch(&catalog, &paths, &review)?;
+    tool.mode = "TIFF copy".into();
+    tool.copy = root.path().join("converted.tif");
+    assert!(tool.launch(&catalog, &paths, &review).is_err());
+    assert!(!tool.copy.exists());
+    tool.launch(&catalog, &paths, &tool.inspect(&catalog, &paths)?)?;
+    assert_eq!(image::image_dimensions(&tool.copy)?, (8, 8));
+    assert!(tool.inspect(&catalog, &paths).is_err());
+    tool.mode = "Launch only".into();
+    for invalid in ["relative".into(), root.path().join(&name)] {
+        tool.program = invalid;
+        assert!(tool.inspect(&catalog, &paths).is_err());
+    }
+    Ok(())
+}

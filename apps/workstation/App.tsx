@@ -1,7 +1,7 @@
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
 import { SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CloudSync, Workstation } from "workstation-render";
-import { cleanup, Image, mount, openUrl, Scroll, signal, Text, Video, View, type VideoRef } from "nsh";
+import { cleanup, Image, mount, openUrl, Scroll, signal, Storage, Text, Video, View, type VideoRef } from "nsh";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 
@@ -85,6 +85,17 @@ function Studio() {
   const root = signal("");
   const left = signal("Folders");
   const right = signal("Edit");
+  const tool = signal("Photo editor");
+  const toolMode = signal("TIFF copy");
+  const programs=signal<Record<string,string>>({});
+  const reviewed = signal<Fields | null>(null);
+  const toolOptions=() => ({mode:toolMode(),program:programs()[tool()]||"",copy:lookup("converted"),digest:reviewed()?.digest || ""});
+  async function loadPrograms() {
+    try {
+      const json=await Storage.getItem("local-programs-v1");
+      if (json) programs.set(JSON.parse(json));
+    } catch {failure.set("Could not load local programs");}
+  }
   const notice = signal("Open a folder to begin");
   const progress = signal("");
   const failure = signal("");
@@ -94,6 +105,7 @@ function Studio() {
   const fields = signal<Fields>({shortcut: "arrowright", tableColumns: "path,format,camera,lens,shot_at,iso,aperture,rating,label", rows: "3", columns: "2", margin: "10", gutter: "4", dpi: "300", fps: "30", seconds: "4", cache: "2048", folder: "{date}/{camera}", rename: "{stem}", exportName: "{stem}-{seq}", length: "2048"});
   const lookup = (name: string) => fields()[name] || "";
   const change = (name: string, v: string) => fields.set({...fields(), [name]: v});
+  loadPrograms();
   const field = (name: string, label: string) => <Field value={lookup(name)} label={label} change={v => change(name, v)} />;
   const history = signal<string[]>([""]);
   const position = signal(0);
@@ -203,7 +215,7 @@ function Studio() {
     bind("Sort by " + s,"ctrl+alt+" + i,() => filter({sort:s})));
   [...editable, "RAW","HEIF","Video","Audio"].forEach((s,i) =>
     bind("Show " + s,"ctrl+shift+" + i,() => filter({format:s})));
-  ["Folders","Search","Import","Cache","Settings"].forEach((s,i) =>
+  ["Folders","Search","Import","Cache","Settings","Tools"].forEach((s,i) =>
     bind("Open " + s,"alt+f" + (i+6),() => {expanded.set(false);left.set(s);}));
   ["Edit","Info","Export","Tasks","Print","Video","Show"].forEach((s,i) =>
     bind("Panel " + s,"ctrl+f" + (i+1),() => {expanded.set(false);right.set(s);}));
@@ -259,6 +271,7 @@ function Studio() {
       if (event.idle) { progress.set(""); pending.set(Math.max(0, pending() - 1)); }
       if (event.progress) progress.set(event.progress + "  " + event.done + (event.total ? " / " + event.total : ""));
       if (event.message) notice.set(event.message);
+      if (event.tool) reviewed.set(event.tool);
       if (event.viewer) {viewer.set(event.viewer); lastSlide = Date.now();}
       if (event.jobs) jobs.set(event.jobs);
       if (event.preferences) preferences(event.preferences);
@@ -289,7 +302,7 @@ function Studio() {
   cleanup(() => clearInterval(timer));
   function open() {
     if (!root().trim()) { failure.set("Enter an absolute folder path"); return; }
-    watch.set(false); scope.set("Selection");
+    watch.set(false); scope.set("Selection"); reviewed.set(null);
     filters.set({...baseFilter}); history.set([""]); position.set(0);
     selected.set([]); stopViewing(); thumbnail.set({});
     submit("open", {root: root().trim()});
@@ -368,7 +381,7 @@ function Studio() {
             <Button text="Open" active press={open} />
             <Button text="Refresh" press={() => submit("scan")} />
           </View>
-          <Choices values={["Folders", "Search", "Import", "Cache", "Settings"]} value={left()} choose={v => left.set(v)} />
+          <Choices values={["Folders", "Search", "Import", "Cache", "Settings", "Tools"]} value={left()} choose={v => left.set(v)} />
           {left() === "Folders" ? <View style={{gap: 8}}>
             <View style={row}>
               <Button text="Back" press={() => { if (position() > 0) navigate(history()[position() - 1], position() - 1); }} />
@@ -451,6 +464,39 @@ function Studio() {
               <Button text={c.action + "   " + (custom()[c.action] || c.key)} active={binding() === c.action} press={() => {
                 binding.set(c.action);change("shortcut",custom()[c.action] || c.key);
               }} />)}
+          </View> : null}
+          {left() === "Tools" ? <View style={{gap:9}}>
+            <Text style={title}>{t("External programs")}</Text>
+            <Choices values={["Photo editor","Video editor","Print tool","Transfer","Tethering","Camera setup","Picture Control"]}
+              value={tool()} choose={role => {
+                tool.set(role); reviewed.set(null);
+                toolMode.set(role==="Photo editor" || role==="Print tool" ? "TIFF copy" : role==="Video editor" ? "Original files" : "Launch only");
+              }} />
+            <Field label="Program · absolute path" value={programs()[tool()]||""}
+              change={program => {programs.set({...programs(),[tool()]:program});reviewed.set(null);}} />
+            <Text style={small}>{t("Only choose trusted installed programs. Program paths stay on this device.")}</Text>
+            <Choices values={["Launch only","Library folder","Original files","TIFF copy"]} value={toolMode()}
+              choose={mode => {toolMode.set(mode);reviewed.set(null);}} />
+            {toolMode()==="TIFF copy" ? field("converted","New TIFF · absolute path") : null}
+            {toolMode()==="Original files" ? <Text style={small}>{t("The external program can change original files. Choose TIFF copy to keep them separate.")}</Text> : null}
+            <Button text="Review launch" press={() => {reviewed.set(null); submit("inspectTool",{tool:toolOptions()});}} />
+            {reviewed() ? <View style={{gap:6}}>
+              <Text style={small}>{reviewed()!.program}</Text>
+              {reviewed()!.arguments.map((name:string) => <Text style={small}>{name}</Text>)}
+              <Text style={small}>{"SHA-256  " + reviewed()!.digest}</Text>
+              <Button text="Launch program" active press={() => {
+                if (tool()==="Tethering" || tool()==="Transfer") {watch.set(true);lastCheck=Date.now();}
+                submit("launchTool",{tool:toolOptions()});reviewed.set(null);
+              }} />
+              <Button text="Remember on this device" press={() => {
+                Storage.setItem("local-programs-v1",JSON.stringify(programs())).then(() => notice.set("Program paths saved"))
+                  .catch(() => failure.set("Could not save program paths"));
+              }} />
+            </View> : null}
+            <Button text="Forget programs" press={() => {
+              Storage.removeItem("local-programs-v1").then(() => {programs.set({});reviewed.set(null);})
+                .catch(() => failure.set("Could not remove program paths"));
+            }} />
           </View> : null}
           {left() === "Cache" ? <View style={{gap: 10}}>
             <Text style={title}>{(page().cache / 1048576).toFixed(1) + " MiB in use"}</Text>

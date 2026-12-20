@@ -195,6 +195,12 @@ impl Catalog {
             tx.execute_batch(include_str!("catalog-v2.sql"))?;
             tx.commit()?;
         }
+        db.execute_batch(
+            "UPDATE event_log SET path=NULL WHERE path IS NOT NULL;
+            DELETE FROM event_log WHERE id <= (SELECT coalesce(max(id),0)-256 FROM event_log);
+            CREATE TRIGGER IF NOT EXISTS trim_event_log AFTER INSERT ON event_log
+            BEGIN DELETE FROM event_log WHERE id <= NEW.id-256; END;",
+        )?;
         db.execute(
             "UPDATE task SET state='interrupted' WHERE state='running'",
             [],
@@ -355,8 +361,8 @@ impl Catalog {
                     if let Some(v) = &old {
                         if v.4 != doc.to_string() {
                             tx.execute(
-                                "INSERT INTO event_log(kind,path) VALUES('sidecar-changed',?)",
-                                [path],
+                                "INSERT INTO event_log(kind) VALUES('sidecar-changed')",
+                                [],
                             )?;
                         }
                     }
@@ -714,10 +720,7 @@ impl Catalog {
                 .any(|k| document.get(*k).is_some());
             tx.execute("UPDATE file SET document=?1,sidecar_mtime=?2,rating=json_extract(?1,'$.rating'),label=json_extract(?1,'$.label'),protected=coalesce(json_extract(?1,'$.protect'),0),iptc=?3 WHERE sidecar=?4",params![target,stamp(&path)?,iptc,side])?;
             tx.execute("DELETE FROM pending WHERE sidecar=?", [&side])?;
-            tx.execute(
-                "INSERT INTO event_log(kind,path) VALUES(?,?)",
-                params![action, side],
-            )?;
+            tx.execute("INSERT INTO event_log(kind) VALUES(?)", [action])?;
         }
         tx.commit()?;
         Ok(())

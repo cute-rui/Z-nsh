@@ -2,7 +2,7 @@ import { language, t } from "./Messages";
 export { language, t };
 export const libraryRevision = signal(0);
 import process from "process";
-import { cleanup, Image, network, Picker, Scroll, signal, Text, View, type JSX } from "nsh";
+import { cleanup, Image, network, Picker, Scroll, signal, Storage, Text, View, type JSX } from "nsh";
 import { Input } from "nsh/base";
 
 type Bridge = { command(request: string): string };
@@ -13,6 +13,7 @@ type Report = {
 type Status = {
   state: string, report?: Report, root?: string, media?: string,
   folders?: Record<string, string>, time?: number, key?: string, qr?: string,
+  diagnostics?: Diagnostics, saved?:boolean,
 };
 
 const messages: Record<string, string> = {
@@ -64,7 +65,17 @@ function Field(props: { label: string, value: string, set: (value: string) => vo
   );
 }
 
-export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
+type Diagnostics = {schema:number, level:string, architecture:string, platform:string, lastWorkerPanic:number|null,
+  events:{at:number, area:string, operation:string, outcome:string, ms:number}[]};
+export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveReport?:(report:string) => string }) {
+  const privacy = signal(false);
+  const snapshot = signal<Diagnostics | null>(null);
+  const saved = signal("");
+  const output = signal("");
+  const noticeVersion = "1";
+  const accepted = signal(false);
+  const loaded = signal(false);
+  const readNotice = signal(false);
   const opened = signal(false);
   const setup = signal(false);
   const removing = signal(false);
@@ -92,6 +103,44 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
   const previous = signal<Status>({ state: "Idle" });
   const command = (action: string, args: Record<string, unknown> = {}): Status =>
     JSON.parse(props.bridge.command(JSON.stringify({ action, wifi: network().kind === "wifi", ...args })));
+  function inspect(action = "reviewReport", level = "") {
+    const result=command(action,{path:process.dataDir || "", text:level});
+    saved.set("");
+    if (result.diagnostics) snapshot.set(result.diagnostics);
+    else saved.set(messages[result.state] || result.state);
+  }
+  async function preference(level: string) {
+    try {
+      await Storage.setItem("diagnostic-level",level);
+      inspect("diagnosticLevel",level);
+    } catch { saved.set("Could not save the diagnostic setting"); }
+  }
+  async function acknowledge() {
+    try {
+      const revoke=accepted();
+      if (revoke) {
+        await Storage.removeItem("privacy-version");
+        await preference("Off");
+      } else await Storage.setItem("privacy-version",noticeVersion);
+      accepted.set(!revoke); readNotice.set(true);
+    } catch { saved.set("Could not save the privacy setting"); }
+  }
+  async function restorePreferences() {
+    try {
+      accepted.set(await Storage.getItem("privacy-version")===noticeVersion);
+      if (accepted()) inspect("diagnosticLevel",await Storage.getItem("diagnostic-level") || "Off");
+    } finally { loaded.set(true); }
+  }
+  restorePreferences().catch(() => saved.set("Could not read privacy settings"));
+  function exportReport() {
+    if (!snapshot()) return;
+    if (props.saveReport) {
+      saved.set(props.saveReport(JSON.stringify(snapshot(),null,2)));
+    } else {
+      const result=command("exportReport",{path:output()});
+      saved.set(result.saved ? "Report saved" : "Choose a new JSON file");
+    }
+  }
   function send(action: string, args: Record<string, unknown> = {}) {
     const status = command(action, args);
     current.set(status);
@@ -150,14 +199,54 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
     <View style={{ flex: 1, backgroundColor: "#edf4f0" }}>
       <View style={{ ...row, paddingHorizontal: 14, paddingVertical: 9, justifyContent: "space-between" }}>
         <Action text={opened() ? "Back to library" : "Cloud sync"} active press={() => {
+          privacy.set(false);
           if (opened() && previous().root) libraryRevision.set(libraryRevision() + 1);
           clearSecrets(); removing.set(false); setup.set(false); opened.set(!opened());
+        }} />
+        <Action text={privacy() ? "Back" : "Privacy"} active={privacy()} press={() => {
+          clearSecrets(); setup.set(false); removing.set(false); privacy.set(!privacy());
+          if (privacy()) { inspect(); readNotice.set(true); }
         }} />
         {opened() || previous().root || !["Idle", "Keyring"].includes(current().state) ?
           <Text style={{ ...note, flexShrink: 1 }}>{t(messages[current().state] || current().state)}</Text> : null}
       </View>
-      <View style={{flex:1, display: opened() ? "none" : "flex"}}>{props.children}</View>
-      {opened() ? (
+      {!props.saveReport && loaded() && !readNotice() && !accepted() ?
+        <View style={{...row,paddingHorizontal:14,paddingBottom:8}}>
+          <Text style={{...note, flex:1}}>{t("Your photos and edits stay on this device until you choose to sync. Review storage and privacy before connecting.")}</Text>
+          <Action text="Review" press={() => {inspect(); privacy.set(true); readNotice.set(true);}} />
+        </View> : null}
+      <View style={{flex:1, display: opened() || privacy() ? "none" : "flex"}}>{props.children}</View>
+      {privacy() ? <Scroll style={{flex:1}}>
+        <View style={{padding:14,gap:14,maxWidth:760,width:"100%",alignSelf:"center"}}>
+          <View style={card}>
+            <Text style={heading}>{t("Data and privacy · v1")}</Text>
+            <Text style={note}>{t("Only work with files and storage accounts you have permission to use. Keep an independent backup of originals and recovery keys.")}</Text>
+            <Text style={note}>{t("Edits and albums stay beside your library until you delete them. Clear previews in the app. Forget a camera to remove its saved connection and queue.")}</Text>
+            <Text style={note}>{t("Cloud storage is optional. Git receives encrypted settings and edits. Enabled folders send unencrypted media, including GPS, to your selected endpoint. Disconnect storage to remove local credentials.")}</Text>
+            <Action text={accepted() ? "Withdraw acknowledgement" : "Acknowledge notice"} press={acknowledge} />
+          </View>
+          <View style={card}>
+            <Text style={heading}>{t("Local diagnostics")}</Text>
+            <Text style={note}>{t("Up to 256 events stay in memory. A worker interruption time can persist until cleared. Reports exclude filenames and credentials. Nothing is sent automatically.")}</Text>
+            <View style={row}>
+              {(accepted() ? ["Off","Errors","Activity"] : ["Off"]).map(mode =>
+                <Action text={mode} active={(snapshot()?.level || "Off")===mode} press={() => preference(mode)} />)}
+              <Action text="Refresh" press={() => inspect()} />
+              <Action text="Clear report" press={() => inspect("clearReport")} />
+            </View>
+            {snapshot() ? <View style={{gap:8}}>
+              <Text style={note}>{snapshot()!.platform + " · " + snapshot()!.architecture + " · " + snapshot()!.events.length}</Text>
+              {snapshot()!.lastWorkerPanic ? <Text style={note}>{t("Worker interruption") + " · " + new Date(snapshot()!.lastWorkerPanic!*1000).toISOString()}</Text> : null}
+              {snapshot()!.events.map(event => <Text style={note}>{new Date(event.at*1000).toISOString() + " · " +
+                event.area + " · " + event.operation + " · " + event.outcome + " · " + event.ms + " ms"}</Text>)}
+              {!props.saveReport ? <Field label="New JSON report · absolute path" value={output()} set={output.set} /> : null}
+              <Action text="Save report" press={exportReport} />
+            </View> : null}
+            {saved() ? <Text style={note}>{t(saved())}</Text> : null}
+          </View>
+        </View>
+      </Scroll> : null}
+      {opened() && !privacy() ? (
         <Scroll style={{ flex: 1 }}>
           <View style={{ padding: 14, gap: 14, maxWidth: 760, width: "100%", alignSelf: "center" }}>
             <View style={card}>

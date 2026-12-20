@@ -17,6 +17,8 @@
     <application>
         <activity android:name="org.znsh.radio.RequestAccess" android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+        <activity android:name="org.znsh.radio.SaveReport" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
         <activity android:name="org.znsh.radio.OpenTransfers" android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
         <service android:name="org.znsh.radio.Transfers" android:exported="false" android:foregroundServiceType="dataSync"/>

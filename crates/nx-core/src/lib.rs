@@ -1,3 +1,4 @@
+pub mod diagnostics;
 mod xmp;
 pub use xmp::{sidecar_bytes, sidecar_value};
 mod reserve;

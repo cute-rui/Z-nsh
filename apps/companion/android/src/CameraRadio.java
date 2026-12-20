@@ -147,6 +147,12 @@ public final class CameraRadio {
                     context.startActivity(new Intent(context, RequestAccess.class)
                         .putExtra("purpose", data.getString("purpose")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     break;
+                case "report":
+                    String report = data.getString("report");
+                    if (report.length() > 128000) throw new IllegalArgumentException();
+                    context.startActivity(new Intent(context, SaveReport.class).putExtra("report", report)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return "{}";
                 case "join": join(cm, data.getString("ssid"), data.optString("password")); break;
                 case "release": release(cm); break;
                 case "discover": discover(context.getSystemService(NsdManager.class)); break;

@@ -518,7 +518,7 @@ function App() {
   return <View style={{flex: 1, backgroundColor: "#edf4f0", paddingTop: insets().top,
       paddingBottom: keyboardFrame().height > 0 ? 0 : insets().bottom,
       paddingLeft: insets().left, paddingRight: insets().right}}>
-    <SyncPanel bridge={cloud}><Companion /></SyncPanel>
+    <SyncPanel bridge={cloud} saveReport={report => camera.command(JSON.stringify({action:"radio", operation:"report",report}))}><Companion /></SyncPanel>
   </View>;
 }
 mount(App);

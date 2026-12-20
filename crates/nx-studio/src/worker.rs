@@ -7,6 +7,7 @@ use crate::{
     relative,
 };
 use anyhow::{ensure, Context, Result};
+use nx_core::diagnostics::{Area, Operation};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -31,6 +32,7 @@ struct Request {
     output: Output,
     sheet: crate::presentation::Sheet,
     video: crate::presentation::VideoExport,
+    tool: crate::external::Tool,
     target: PathBuf,
     import: Import,
     id: i64,
@@ -39,6 +41,7 @@ struct Request {
 }
 struct Worker {
     session: Option<Catalog>,
+    reviewed_tool: Value,
     events: mpsc::SyncSender<String>,
     cancel: Arc<AtomicBool>,
     epoch: Arc<AtomicU64>,
@@ -72,6 +75,7 @@ impl Worker {
                 Ok(settings)=>self.send(json!({"preferences":settings})),
                 Err(_)=>self.send(json!({"error":"Unsupported library preferences. The settings file was preserved."})),
             }
+            self.reviewed_tool = Value::Null;
             self.session = Some(catalog);
         }
         let cancel = self.cancel.clone();
@@ -232,6 +236,20 @@ impl Worker {
                 self.send(json!({"sheet":result}));
                 return Ok(());
             }
+            "inspectTool" => {
+                self.reviewed_tool = Value::Null;
+                let preview = request.tool.inspect(session, paths)?;
+                self.reviewed_tool = preview.clone();
+                self.send(json!({"tool":preview}));
+                return Ok(());
+            }
+            "launchTool" => {
+                request
+                    .tool
+                    .launch(session, paths, &self.reviewed_tool.take())?;
+                self.send(json!({"message":"Program launched"}));
+                return Ok(());
+            }
             "play" => {
                 let url = crate::presentation::playable(session, selected()?)?;
                 self.send(json!({"video":url}));
@@ -358,12 +376,13 @@ pub struct Studio {
 }
 impl Studio {
     pub fn start() -> Self {
-        let (requests, rx) = mpsc::sync_channel(32);
+        let (requests, rx) = mpsc::sync_channel::<(Request, u64)>(32);
         let (tx, events) = mpsc::sync_channel(16);
         let cancel = Arc::new(AtomicBool::new(false));
         let epoch = Arc::new(AtomicU64::new(0));
         let mut worker = Worker {
             session: None,
+            reviewed_tool: Value::Null,
             events: tx,
             cancel: cancel.clone(),
             epoch: epoch.clone(),
@@ -371,7 +390,10 @@ impl Studio {
         std::thread::spawn(move || {
             while let Ok((request, epoch)) = rx.recv() {
                 worker.cancel.store(false, Ordering::Release);
-                if let Err(error) = worker.execute(request, epoch) {
+                let op = Operation::start(Area::Library, &request.action);
+                let result = worker.execute(request, epoch);
+                op.finish(result.is_ok());
+                if let Err(error) = result {
                     worker.send(json!({"error":error.to_string()}));
                 }
                 worker.send(json!({"idle":true}));

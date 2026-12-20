@@ -4,6 +4,7 @@ use crate::{
     RemoteMedia, Result,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
+use nx_core::diagnostics::{Area, Operation};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -236,6 +237,7 @@ pub struct SyncService {
     status: Status,
     next: Instant,
     local_check: Instant,
+    reviewed: Option<Value>,
 }
 impl SyncService {
     pub fn new(app: &'static str) -> Self {
@@ -268,8 +270,10 @@ impl SyncService {
                     request.action = "sync".into();
                 }
                 *shared.lock().unwrap() = json!({"state":"Connecting"});
-                let result = run(app, request, &shared, &mut cache)
-                    .unwrap_or_else(|e| json!({"state":e.to_string()}));
+                let op = Operation::start(Area::Sync, &request.action);
+                let response = run(app, request, &shared, &mut cache);
+                op.finish(response.is_ok() || matches!(&response, Err(Error::Paused)));
+                let result = response.unwrap_or_else(|e| json!({"state":e.to_string()}));
                 revision = result["root"]
                     .as_str()
                     .and_then(|r| crate::engine::local_revision(std::path::Path::new(r)).ok());
@@ -282,6 +286,7 @@ impl SyncService {
             status,
             next: Instant::now(),
             local_check: Instant::now(),
+            reviewed: None,
         }
     }
     pub fn command(&mut self, input: String) -> String {
@@ -293,6 +298,30 @@ impl SyncService {
     fn call(&mut self, input: &str) -> Result<Value> {
         let mut request: Request = serde_json::from_str(input)?;
         match request.action.as_str() {
+            "diagnosticLevel" | "clearReport" | "reviewReport" => {
+                use nx_core::diagnostics::{self, Level};
+                if request.action == "clearReport" {
+                    diagnostics::clear()?;
+                }
+                if request.action == "diagnosticLevel" {
+                    let level = match request.text.as_str() {
+                        "Activity" => Level::Activity,
+                        "Errors" => Level::Errors,
+                        "Off" => Level::Off,
+                        _ => return Err(Error::InvalidConfig),
+                    };
+                    diagnostics::configure(level, std::path::Path::new(&request.path))?;
+                }
+                self.reviewed = Some(diagnostics::report());
+                return Ok(json!({"diagnostics":self.reviewed}));
+            }
+            "exportReport" => {
+                nx_core::diagnostics::export(
+                    std::path::Path::new(&request.path),
+                    self.reviewed.as_ref().ok_or(Error::InvalidDocument)?,
+                )?;
+                return Ok(json!({"saved":true}));
+            }
             "generate" => return generate(Recovery::generate()),
             "readQR" => return decode_image(&request.text),
             "status" => return Ok(self.status.lock().unwrap().clone()),

@@ -294,7 +294,9 @@ impl VideoExport {
             .suffix(&format!(".{suffix}"))
             .tempfile_in(dest.parent().context("Choose an output folder")?)?
             .into_temp_path();
-        let mut command = Command::new(&self.program);
+        let trusted = crate::external::executable(&library.root, &self.program)?;
+        let mut command = Command::new(&trusted);
+        command.current_dir(trusted.parent().context("Invalid executable path")?);
         command
             .args([
                 "-nostdin",
