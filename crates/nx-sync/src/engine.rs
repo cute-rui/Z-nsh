@@ -743,3 +743,26 @@ fn matches_disk(path: &Path, item: Option<&Record>) -> Result<bool> {
     }
     Ok(false)
 }
+
+impl LibrarySync {
+    pub fn policies(&self) -> &BTreeMap<String, Policy> {
+        &self.state.folders
+    }
+    pub(crate) fn edit_target(&self, path: &str) -> Result<PathBuf> {
+        if kind(path) != Some(Kind::Media) {
+            return Err(Error::InvalidPath);
+        }
+        let file = self.path(path)?;
+        if !file.is_file()
+            && !self
+                .state
+                .base
+                .get(path)
+                .is_some_and(|r| r.media.is_some() && r.deleted.is_none())
+        {
+            return Err(Error::NotFound);
+        }
+        fs::create_dir_all(file.parent().ok_or(Error::InvalidPath)?)?;
+        Ok(file)
+    }
+}

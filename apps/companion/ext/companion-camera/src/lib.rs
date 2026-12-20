@@ -578,8 +578,28 @@ impl ManualAlbum {
     }
 }
 
+/// Encrypted library sync on a dedicated worker.
+#[class]
+pub struct CloudSync {
+    service: nx_sync::SyncService,
+}
+
+#[class]
+impl CloudSync {
+    /// Start an idle worker. It connects only to a configured library.
+    pub fn new() -> Self {
+        Self { service: nx_sync::SyncService::new("companion") }
+    }
+
+    /// Enqueue an operation or read the most recent public status.
+    pub fn command(&mut self, request:String) -> String {
+        self.service.command(request)
+    }
+}
+
 #[native_module("companion-camera")]
 fn native(registry: &mut Registry) {
+    registry.class::<CloudSync>();
     registry.class::<MockCamera>();
     registry.class::<ScannedRating>();
     registry.class::<ManualAlbum>();

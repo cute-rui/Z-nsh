@@ -4,6 +4,8 @@ mod crypto;
 mod engine;
 mod git;
 mod media;
+mod service;
+pub use service::SyncService;
 
 pub use crypto::Recovery;
 pub use engine::*;
