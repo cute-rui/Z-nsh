@@ -70,6 +70,10 @@ fn extract_frame_and_copy_clip_from_a_local_video() -> Result<()> {
             "testsrc2=s=160x90:r=12",
             "-t",
             "2",
+            "-vf",
+            "select='not(eq(n,2)+eq(n,3))'",
+            "-fps_mode",
+            "vfr",
             "-c:v",
             "mpeg4"
         ])
@@ -81,20 +85,43 @@ fn extract_frame_and_copy_clip_from_a_local_video() -> Result<()> {
     library.scan(|_| true)?;
     let source = "summer #1.mp4";
     assert!(playable(&library, source)?.ends_with("summer%20%231.mp4"));
+    let probe = std::path::Path::new(&tool).with_file_name("ffprobe");
+    let times = nx_studio::frame_times::FrameTimes::build(&library, source, &probe, || true)?;
+    assert_eq!(times.count(), 22);
+    let second = times.position(&library, source, 0., 1)?;
+    let third = times.position(&library, source, second.1, 1)?;
+    assert_eq!(third.0, 2);
+    assert!((third.1 - 4. / 12.).abs() < 0.000001);
+    assert_eq!(times.position(&library, source, third.1, -1)?, second);
+    assert_eq!(times.position(&library, source, 99., 1)?.0, 21);
+    let reference = root.path().join("third.png");
+    assert!(Command::new(&tool)
+        .args(["-loglevel", "error", "-i"])
+        .arg(&input)
+        .args(["-vf", "select='eq(n,2)'", "-frames:v", "1", "-update", "1"])
+        .arg(&reference)
+        .status()?
+        .success());
     let mut export = VideoExport {
         program: tool.into(),
-        start: 0.25,
+        start: third.1 - 0.000001,
         end: 1.25,
         frame: true,
     };
     let png = root.path().join("still.png");
     export.run(&library, source, &png, || true)?;
-    assert_eq!(image::image_dimensions(png)?, (160, 90));
+    assert_eq!(image::image_dimensions(&png)?, (160, 90));
+    assert_eq!(
+        image::open(&png)?.into_rgb8(),
+        image::open(reference)?.into_rgb8()
+    );
     export.frame = false;
     let clip = root.path().join("clip.mp4");
     export.run(&library, source, &clip, || true)?;
     assert!(fs::metadata(clip)?.len() > 0);
-    assert_eq!(fs::read(input)?, before);
+    assert_eq!(fs::read(&input)?, before);
+    fs::write(&input, b"replaced")?;
+    assert!(times.position(&library, source, third.1, 0).is_err());
     Ok(())
 }
 

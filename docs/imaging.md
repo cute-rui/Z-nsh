@@ -190,3 +190,10 @@ The five N-Log and eight Log3G10 options are original Z-nsh display transforms. 
 
 Each 33³ table is generated on first use and cached in memory. The renderer converts to linear sRGB primaries, applies exposure, contrast and a highlight shoulder around 18% gray, limits chroma and encodes for an sRGB preview. Both sets include Natural, Soft, Contrast and ±1 EV alternatives. The RED set also includes Vivid, Muted and Monochrome. The look is visible in an explicitly saved preview copy. It has no effect on the camera, imported assets, sidecars or subsequent exports.
 
+
+## Video frames
+
+Open a movie with **View / Compare**. The timeline shows elapsed time to the millisecond. Click to seek and pause. Without an index the single-frame buttons use the entered rate. For variable frame rates choose a trusted absolute FFprobe path outside the library and select **Index video frames**. The application reads [FFprobe frame records](https://ffmpeg.org/ffprobe.html#Main-options) from the first video stream and normalizes them to the start of the container. Stepping then uses display order and shows a one-based frame number. The system decoder may approximate the displayed position.
+
+Supply a trusted FFmpeg path to save a frame to a new PNG or copy a clip into a new MP4. Indexed frame export uses the original presentation time. Stream copy can start at an earlier keyframe. Indexing runs on the library worker, can be stopped and is limited to two million frames and 30 minutes. It rejects missing or non-increasing timestamps. Rebuild the index after a change in file size or modification time. The index stays in memory until another media file or library opens or the application closes.
+

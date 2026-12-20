@@ -1,3 +1,4 @@
+import { timecode, scrub } from "./VideoTime";
 import { parsePack } from "sync-panel";
 import { fitsGpu,cellLayout,limitShift,shiftForScale } from "sync-panel";
 import { dimensions,stroke } from "./Develop";
@@ -18,6 +19,7 @@ test("starts empty and exposes library workflows", async () => {
     ["Print", "Print layout"], ["Video", "Video tools"], ["Show", "Slideshow"]]) {
     await app.press("text:" + tab);
     expect(app.texts()).toContain(label);
+    if(tab==="Video") expect(app.texts()).toContain("Installed FFprobe · absolute path");
     if(tab==="Import"){
       await app.press("text:Import from a Wi-Fi camera");
       expect(app.texts()).toContain("Find on Wi-Fi");
@@ -190,4 +192,11 @@ test("packs localize navigation without changing credentials or confirmation pro
     try{parsePack(JSON.stringify({...candidate,...patch}));}catch{failed=true;}
     expect(failed).toBe(true);
   }
+});
+
+test("the video timeline rounds across hours and clamps both ends", () => {
+  expect(timecode(3599.9999)).toBe("01:00:00.000");
+  expect(timecode(scrub(12,48,1))).toBe("00:00:00.250");
+  expect(scrub(-1,40,5)).toBe(0);
+  expect(scrub(100,40,5)).toBe(5);
 });

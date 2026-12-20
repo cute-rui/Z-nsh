@@ -45,6 +45,7 @@ impl Activity {
             "undo" => "Undo",
             "redo" => "Redo",
             "estimate" => "Estimate export",
+            "frameIndex" => "Index video frames",
             _ => return 0,
         };
         self.with(|board| {

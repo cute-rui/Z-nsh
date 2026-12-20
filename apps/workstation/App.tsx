@@ -1,3 +1,4 @@
+import { timecode, scrub } from "./VideoTime";
 import { ThemePanel, icon } from "sync-panel";
 import { cameraSession } from "./CameraImport";
 import { palette, focusRing, highContrast, toggleContrast, byteSize } from "sync-panel";
@@ -336,6 +337,11 @@ function Studio() {
   const isHeif=()=>String(output().format).startsWith("heif-");
   const output = signal<Fields>({space: "Source", format: "jpeg", quality: 4, size: "original", keep_icc: true});
   const media = signal("");
+  const mediaSource=signal("");
+  const indexed=signal(false);
+  const frameLabel=signal("");
+  const seekWidth=signal(0);
+  let mediaToken=0;
   let player!: VideoRef;
   const paused = signal(false);
   const time = signal(0);
@@ -384,13 +390,29 @@ function Studio() {
     submit(action, {target: lookup("pdf"), sheet: {...sheet(), simulation:simulation(),credit:credit(),profile: lookup("printer") || "sRGB", rows: Number(lookup("rows")),
       columns: Number(lookup("columns")), margin: Number(lookup("margin")), gutter: Number(lookup("gutter")), dpi: Number(lookup("dpi"))}});
   }
+  function seek(seconds:number) {
+    ++mediaToken;
+    frameLabel.set("");
+    time.set(seconds);
+    player.seek(seconds);
+  }
+  function positionVideo(n:number, build=false, seconds=time()) {
+    paused.set(true);
+    if (build) indexed.set(false);
+    if (indexed() || build) {
+      submit(build ? "frameIndex" : "frameStep", {paths:[mediaSource()], id:n, token:String(++mediaToken),
+        video:{start:seconds, program:lookup("ffprobe")}});
+    } else seek(Math.max(0, Math.min(duration(), seconds+n/Math.max(1,Number(lookup("fps"))||30))));
+  }
   function videoExport(frame: boolean) {
-    submit("clip", {target: lookup("videoOutput"), video: {frame, program: lookup("ffmpeg"),
+    if (!media()) {failure.set("Choose a video");return;}
+    paused.set(true);
+    submit("clip", {paths:[mediaSource()], scope:frame && indexed()?"indexed":"", target: lookup("videoOutput"), video: {frame, program: lookup("ffmpeg"),
       start: frame ? time() : Number(lookup("in")), end: Number(lookup("out"))}});
   }
   function stopViewing() {
     mark.set("");
-    viewId++;projecting.set(false);paired.set(false);endShow(); media.set(""); viewer.set([]);
+    viewId++;projecting.set(false);paired.set(false);endShow(); ++mediaToken; media.set(""); viewer.set([]);
   }
   function slide() {
     const photos = page().files.filter(a => editable.includes(a.format) || a.format==="HEIF"&&page().heif || a.format === "RAW" && page().raw);
@@ -516,7 +538,14 @@ function Studio() {
       if (event.preparing!=null) preparation.set({active:event.preparing,
         summary:event.total!=null?event.done+" / "+event.total+"  ·  "+t("Skipped")+" "+event.skipped:""});
       if (event.error) {failure.set(event.error); endShow(); watch.set(false);}
-      if (event.video) {viewer.set([]); paused.set(false); media.set(event.video); right.set("Video");}
+      if (event.video && event.token===String(mediaToken)) {
+        viewer.set([]); paused.set(false); time.set(0); duration.set(0); indexed.set(false); frameLabel.set("");
+        mediaSource.set(event.source); media.set(event.video); right.set("Video");
+      }
+      if (event.videoPosition && event.token===String(mediaToken) && media()) {
+        const frame=event.videoPosition;
+        indexed.set(true); paused.set(true); seek(frame.time); frameLabel.set((frame.index+1)+" / "+frame.count);
+      }
       if (event.sheet) {
         proofPage.set(event.sheet);
         if (event.sheet.url) notice.set("Saved " + event.sheet.pages + " PDF pages");
@@ -648,9 +677,9 @@ function Studio() {
   }
   function view() {
     if (selected().length === 1 && ["Video","Audio"].includes(active()?.format || "")) {
-      endShow(); submit("play"); return;
+      endShow(); submit("play",{token:String(++mediaToken)}); return;
     }
-    media.set("");
+    ++mediaToken; media.set("");
     if (!selected().length || selected().length > 4) { failure.set("Select one to four images"); return; }
     if(selected().length>2)paired.set(false);
     const printer=proof()==="Printer profile";
@@ -966,14 +995,12 @@ function Studio() {
           <Button text={expanded() ? "Show panels" : "Focus"} press={() => expanded.set(!expanded())} />
         </View>
         {media() ? <View style={row}>
-          <Button text={paused() ? "Play" : "Pause"} press={() => paused.set(!paused())} />
-          <Button text="Restart" press={() => player.seek(0)} />
-          {[-1,1].map(n => <Button text={n < 0 ? "−1 frame" : "+1 frame"} press={() => {
-            paused.set(true);
-            const next = Math.max(0, Math.min(duration(), time() + n / Math.max(1, Number(lookup("fps")) || 30)));
-            player.seek(next); time.set(next);
-          }} />)}
-          <Text style={{color: "white"}}>{time().toFixed(3) + " / " + duration().toFixed(3) + " s"}</Text>
+          <Button text={paused() ? "Play" : "Pause"} press={() => {
+            ++mediaToken; frameLabel.set(""); paused.set(!paused());
+          }} />
+          <Button text="Restart" press={() => seek(0)} />
+          {[-1,1].map(n => <Button text={n < 0 ? "−1 frame" : "+1 frame"} press={() => positionVideo(n)} />)}
+          <Text style={{color:"white"}}>{timecode(time())+" / "+timecode(duration())+"  "+frameLabel()}</Text>
         </View> : !viewer().length ? <View style={row}>
           <Button text="Multi-select" active={multi()} press={() => multi.set(!multi())} />
           <Button text="Select page" press={() => selected.set(page().files.map(a => a.path))} />
@@ -995,10 +1022,19 @@ function Studio() {
             {accelerated()?<Button text="Display clipping" active={warn()} press={()=>warn.set(!warn())}/>:null}
           </View>:null}
         </View>
-        {media() ? <Video ref={player} src={media()} paused={paused()} controls progressUpdateInterval={100}
-          onLoad={e => duration.set(e.duration)} onProgress={e => time.set(e.currentTime)} onEnd={() => paused.set(true)}
+        {media() ? <View style={{flex:1}}>
+          <View style={{height:24,justifyContent:"center"}} onLayout={({bounds})=>seekWidth.set(bounds.size.width)}
+            onStartShouldSetResponder={()=>true} onResponderGrant={()=>true}
+            onResponderRelease={e=>positionVideo(0,false,scrub(e.locationX,seekWidth(),duration()))}>
+            <View style={{height:6,backgroundColor:"#526069"}}>
+              <View style={{height:6,width:scrub(time(),duration(),seekWidth()),backgroundColor:"#85decf"}}/>
+            </View>
+          </View>
+          <Video ref={player} src={media()} paused={paused()} progressUpdateInterval={100}
+          onLoad={e => duration.set(e.duration)} onProgress={e => {if(!paused()) time.set(e.currentTime);}}
+          onEnd={() => {time.set(duration());paused.set(true);}}
           onError={() => failure.set("Playback failed. Check your platform media codecs.")}
-          style={{flex: 1, objectFit: "contain", backgroundColor: "#000000"}} /> : viewer().length ? <View style={{flex:1,flexDirection:strip()==="Vertical strip"?"row":"column",gap:7}}>
+          style={{flex: 1, objectFit: "contain", backgroundColor: "#000000"}} /></View> : viewer().length ? <View style={{flex:1,flexDirection:strip()==="Vertical strip"?"row":"column",gap:7}}>
           {viewer().length>1||(!mark()&&!proposals()?.length)?<View style={{flex:1,gap:4}}>
             {accelerated()&&warn()?<Text style={{color:"#d2e5e2",fontSize:13}}>{t("Display preview · red highlights · blue shadows")}</Text>:null}
             <Comparison items={viewer()} gpu={accelerated()} warn={accelerated()&&warn()} zoom={zoom()}/>
@@ -1439,7 +1475,9 @@ function Studio() {
           </View> : null}
           {right() === "Video" ? <View style={{gap: 9}}>
             <Text style={title()}>{t("Video tools")}</Text>
-            <Text style={small()}>{t("Select a video and choose View / Compare. Use its source frame rate for stepping. Seeking accuracy depends on the system decoder.")}</Text>
+            <Text style={small()}>{t("Open a video with View / Compare. Index variable frame rates with FFprobe, or enter a fixed rate below. Preview accuracy depends on the system decoder.")}</Text>
+            {field("ffprobe","Installed FFprobe · absolute path")}
+            {media()?<Button text="Index video frames" active={indexed()} press={()=>positionVideo(0,true)}/>:null}
             {field("fps", "Frames per second")}
             {field("ffmpeg", "Installed FFmpeg · absolute path")}
             {field("videoOutput", "New .png frame or .mp4 clip path")}

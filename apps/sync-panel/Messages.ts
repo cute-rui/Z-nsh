@@ -4,6 +4,10 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Open a video with View / Compare. Index variable frame rates with FFprobe, or enter a fixed rate below. Preview accuracy depends on the system decoder.":["通过“查看 / 比较”打开视频。可用 FFprobe 索引可变帧率视频，或在下方输入固定帧率。预览精度取决于系统解码器。", "「表示 / 比較」で動画を開き、可変フレームレートの場合は FFprobe で索引を作成するか、固定値を入力します。プレビューの精度はシステムのデコーダーに依存します。"],
+  "Installed FFprobe · absolute path":["已安装的 FFprobe 绝对路径", "インストール済み FFprobe の絶対パス"],
+  "Index video frames":["建立视频帧索引", "動画フレームの索引を作成"],
+  "Choose a video":["选择视频", "動画を選択"],
   "Library tasks":["图库任务", "ライブラリのタスク"],
   "No library tasks":["暂无图库任务", "ライブラリのタスクはありません"],
   "Clear finished tasks":["清除已结束的任务", "終了したタスクを消去"],

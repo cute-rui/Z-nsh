@@ -50,6 +50,7 @@ struct Request {
     original: bool,
 }
 struct Worker {
+    timeline: Option<crate::frame_times::FrameTimes>,
     activity: Activity,
     previews: crate::previews::Previews,
     exports: crate::background::Exports,
@@ -107,6 +108,7 @@ impl Worker {
                 Err(_)=>self.send(json!({"error":"Unsupported library preferences. The settings file was preserved."})),
             }
             self.reviewed_tool = Value::Null;
+            self.timeline = None;
             self.session = Some(catalog);
         }
         let activity = self.activity.clone();
@@ -584,15 +586,39 @@ impl Worker {
             }
             "play" => {
                 let url = crate::presentation::playable(session, selected()?)?;
-                self.send(json!({"video":url}));
+                self.timeline = None;
+                self.send(json!({"video":url,"source":selected()?,"token":request.token}));
+                return Ok(());
+            }
+            "frameIndex" | "frameStep" => {
+                let source = selected()?;
+                if request.action == "frameIndex" {
+                    self.timeline = None;
+                    self.timeline = Some(crate::frame_times::FrameTimes::build(
+                        session,
+                        source,
+                        &request.video.program,
+                        || !cancel.load(Ordering::Acquire),
+                    )?);
+                }
+                let times = self.timeline.as_ref().context("Index video frames first")?;
+                let (index, time) =
+                    times.position(session, source, request.video.start, request.id)?;
+                self.send(json!({"videoPosition":{"index":index,"time":time,"count":times.count()},"token":request.token}));
                 return Ok(());
             }
             "clip" => {
-                request
-                    .video
-                    .run(session, selected()?, &request.target, || {
-                        !cancel.load(Ordering::Acquire)
-                    })?;
+                let mut video = request.video;
+                if video.frame && request.scope == "indexed" {
+                    let times = self.timeline.as_ref().context("Index video frames first")?;
+                    let (_, pts) = times.position(session, selected()?, video.start, 0)?;
+                    // FFprobe prints six decimals. Seek just before the sample
+                    // to avoid dropping it if its timestamp rounded upward.
+                    video.start = (pts - 0.000001).max(0.);
+                }
+                video.run(session, selected()?, &request.target, || {
+                    !cancel.load(Ordering::Acquire)
+                })?;
                 message = "Video export saved".into();
             }
             "creditPreview" => {
@@ -849,6 +875,7 @@ impl Studio {
         let exports = crate::background::Exports::start(tx.clone());
         let activity = Activity::default();
         let mut worker = Worker {
+            timeline: None,
             activity: activity.clone(),
             exports,
             session: None,

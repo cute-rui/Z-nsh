@@ -83,5 +83,6 @@ pub use rename::Placement;
 mod soundtrack;
 pub use worker::Studio;
 
+pub mod frame_times;
 pub mod preferences;
 pub mod presentation;
