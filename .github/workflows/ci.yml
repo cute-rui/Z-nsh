@@ -6,6 +6,12 @@ on:
     branches: [main]
 
 jobs:
+  localization:
+    name: Review application labels
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 .github/scripts/review-ui.py
   workspace:
     name: cargo test workspace
     runs-on: ubuntu-latest

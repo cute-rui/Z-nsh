@@ -67,7 +67,7 @@ function Field(props: { label: string, value: string, set: (value: string) => vo
       <Text style={note()}>{t(props.label)}</Text>
       <Input accessibilityLabel={t(props.label)} value={props.value} masked={!!props.secret} autoCorrect={false} autoCapitalize="none"
         onChange={({ value }) => props.set(value)}
-        style={{ color: palette().text, backgroundColor: palette().inset, borderRadius: 7, padding: 10, fontSize: 15 }} />
+        style={{ color: palette().text, backgroundColor: palette().inset, borderRadius: 7, minHeight:48, padding: 10, fontSize: 15 }} />
     </View>
   );
 }
@@ -799,7 +799,7 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
     {(status().jobs||[]).map(job=><View style={{gap:6,padding:8,backgroundColor:palette().surface,borderRadius:6}}>
       <Text style={heading()}>{job.path}</Text>
       <Text style={note()}>{job.host}</Text>
-      {job.state==="Done"&&job.completed?<Text style={note()}>{t("Uploaded")+" · "+new Date(job.completed*1000).toISOString()}</Text>:null}
+      {job.state==="Done"&&job.completed?<Text style={note()}>{t("Uploaded")+" · "+dateTime(job.completed)}</Text>:null}
       {eligible(job)?cleanupId()===job.id?<View style={{gap:6}}>
         <Text style={{...note(),color:palette().danger}}>{t("Check the remote copy before moving this original to local trash. Synced media may download again.")}</Text>
         <Action danger text="Confirm move to local trash" press={()=>moveUploaded(job)}/>

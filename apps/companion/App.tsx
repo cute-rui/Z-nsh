@@ -32,7 +32,7 @@ function Field(props: {name: string, value: string, change: (v: string) => void,
   return <View style={{gap: 4}}>
     <Text style={note()}>{t(props.name)}</Text>
     <Input accessibilityLabel={t(props.name)} value={props.value} masked={!!props.secret} onChange={({value}) => props.change(value)} autoCorrect={false} autoCapitalize="none"
-      style={{color: palette().text, fontSize: 16, padding: 10, backgroundColor: palette().inset, borderRadius: 9}} />
+      style={{color: palette().text, minHeight:48, fontSize: 16, padding: 10, backgroundColor: palette().inset, borderRadius: 9}} />
   </View>;
 }
 function setting(code: number, value: number) {
@@ -376,7 +376,7 @@ function Companion() {
           error.set(event.ingest.errors[0]||t("Import stopped"));
         }else if(ingestId()===picked().id)discardPicker();
       }
-      if (event.progress?.startsWith("Organizing"))arranging.set(event.progress+"   "+event.done+" / "+event.total);
+      if (event.progress?.startsWith("Organizing"))arranging.set(t(event.progress)+"   "+event.done+" / "+event.total);
       if (event.idle)arranging.set("");
       if (event.scores) scores.set(event.scores);
       if (event.metadata) template.set(event.metadata);
@@ -501,7 +501,7 @@ function Companion() {
     </View>
     {arranging()?<View style={row}><Text style={note()}>{arranging()}</Text><Button text="Cancel" press={()=>gallery.command("cancel")}/></View>:null}
     {shared().length&&tab()!=="Library"?<Text style={note()}>{t("Shared files in Library")+" · "+shared().length}</Text>:null}
-    {error() ? <Text style={{fontSize: 14, color: palette().danger}}>{error()}</Text> : null}
+    {error() ? <Text style={{fontSize: 14, color: palette().danger}}>{t(error())}</Text> : null}
     </View>;
   }
   return <View style={{flex: 1, paddingHorizontal: 12, gap: 9}}>
@@ -539,8 +539,8 @@ function Companion() {
               </View>
             </View>)}
             {state().connected ? <View style={{gap: 8}}>
-              <Text style={note()}>{state().info.make + "  ·  Firmware " + state().info.firmware + "  ·  " + state().info.serial}</Text>
-              <Text style={note()}>{(state().usb ? "USB PTP  ·  " : "PTP/IP  ·  ") + state().address + "  ·  Connected in " + state().connect_ms + " ms"}</Text>
+              <Text style={note()}>{state().info.make + "  ·  "+t("Firmware")+" " + state().info.firmware + "  ·  " + state().info.serial}</Text>
+              <Text style={note()}>{(state().usb ? "USB PTP  ·  " : "PTP/IP  ·  ") + state().address + "  ·  "+t("Connected in")+" " + state().connect_ms + " ms"}</Text>
               {!state().usb && state().heartbeat?<Text style={note()}>{"RTT "+state().heartbeat.rtt+" ms   ·   "+t("Missed heartbeats")+" "+state().heartbeat.missed+"/"+state().heartbeat.sent}</Text>:null}
               {!state().usb && state().updates?.rssi?<Text style={note()}>{"Wi-Fi   "+state().updates.rssi+" dBm"}</Text>:null}
               <Button text="Export connection metrics" press={()=>radio("report",{report:JSON.stringify({
@@ -576,7 +576,7 @@ function Companion() {
               }}/>
               <Button text="Cancel" press={()=>scanned.set(null)}/>
             </View>:null}
-            <Text style={note()}>{state().radio?.wifi || "Select a camera access point"}</Text>
+            <Text style={note()}>{state().radio?.wifi || t("Select a camera access point")}</Text>
             <Text style={note()}>{t("Older Android versions require location to discover devices. Choose Only this time if offered. Discovery never tags photos.")}</Text>
             <Text style={note()}>{t("Bluetooth identifies nearby cameras. You can connect by Wi-Fi address without Bluetooth.")}</Text>
             <View style={row}>
@@ -586,11 +586,11 @@ function Companion() {
             </View>
             <Text style={note()}>{state().radio?.ble?.status || ""}</Text>
             {(state().radio?.ble?.devices || []).map((d: Data) => <View style={{gap: 4}}>
-              <Button text={d.name + "  ·  " + d.rssi + " dBm"} press={() => radio("identify", {address: d.address})} />
+              <Button literal text={d.name + "  ·  " + d.rssi + " dBm"} press={() => radio("identify", {address: d.address})} />
               <Text style={note()}>{[d.make, d.model, d.serial, d.firmware].filter(Boolean).join("  ·  ")}</Text>
             </View>)}
             <Text style={note()}>{state().radio?.discovery || ""}</Text>
-            {(state().radio?.services || []).map((service: Data) => <Button text={service.name + "  ·  " + service.host} press={() => {
+            {(state().radio?.services || []).map((service: Data) => <Button literal text={service.name + "  ·  " + service.host} press={() => {
               set("alias", service.name); set("host", service.host); set("port", String(service.port)); switchTab("Cameras");
             }} />)}
           </View>
@@ -730,7 +730,7 @@ function Companion() {
             <View style={row}>
               {!state().remaining&&!state().bracketing?<Button text="Take photo" active press={() => doCamera("capture", {background:backgroundShots()&&Number(get("count"))>1,language:language(),count: Number(get("count")), delay: delay(), interval: Number(get("interval"))})} />:null}
               <Button text="Stop" press={() => doCamera("stop")} />
-              {state().remaining ? <Text style={note()}>{state().remaining + " remaining"}</Text> : null}
+              {state().remaining ? <Text style={note()}>{t("Remaining")+" · "+state().remaining}</Text> : null}
             </View>
             {(news().bracket!==false||state().bracketing) && !state().live && !state().recording && !state().remaining && state().brackets?.length?<View style={{gap:6}}>
               <Text style={title()}>{t("Three-shot exposure bracket")}</Text>
@@ -758,12 +758,12 @@ function Companion() {
               state().controls.some((p:Data)=>group.includes(p.code))?<View style={{gap:8}}>
               <Text style={title()}>{t(String(group[0]))}</Text>
               {state().controls.filter((p:Data)=>group.includes(p.code)).map((p: Data) => <View style={{gap: 7}}>
-              <Text style={title()}>{p.name + "   " + setting(p.code, p.current)}</Text>
+              <Text style={title()}>{t(p.name) + "   " + setting(p.code, p.current)}</Text>
               {p.writable && p.choices.length ? <View style={row}>
                 {p.choices.map((v: number) => <Button text={setting(p.code, v)} active={p.current === v} press={() => doCamera("set", {code: p.code, value: v})} />)}
               </View> : p.writable ? <View style={{gap: 6}}>
                 {field("prop" + p.code, p.range ? "Raw value · min / max / step " + p.range.join(" / ") : "Raw camera value")}
-                <Button text={"Set " + p.name} press={() => doCamera("set", {code: p.code, value: Number(get("prop" + p.code))})} />
+                <Button literal text={t("Set")+" · "+t(p.name)} press={() => doCamera("set", {code: p.code, value: Number(get("prop" + p.code))})} />
               </View> : null}
             </View>)}
             </View>:null)}
@@ -776,7 +776,7 @@ function Companion() {
               if(state().presets.includes(name)&&confirm()!=="preset:"+name){confirm.set("preset:"+name);return;}
               confirm.set("");doCamera("savePreset",{name});
             }}/>
-            {state().presets.map((name: string) => <Button text={"Apply " + name} press={() => doCamera("loadPreset", {name})} />)}
+            {state().presets.map((name: string) => <Button literal text={t("Apply")+" · "+name} press={() => doCamera("loadPreset", {name})} />)}
           </View>
         </View> : null}
         {tab() === "Card" && state().connected ? <View style={card()}>
@@ -785,7 +785,7 @@ function Companion() {
             <Button text="Refresh card" press={() => browse(0)} />
             <Button text="Select page" press={() => handles.set(state().files.map((f: Data) => f.handle))} />
             <Button text="JPEG only" press={() => handles.set(state().files.filter((f: Data) => /\.jpe?g$/i.test(f.name)).map((f: Data) => f.handle))} />
-            <Button text={"Download " + handles().length} active press={() => {
+            <Button literal text={t("Download")+" "+handles().length} active press={() => {
               doCamera("download", {ids: handles(), reserve: Number(get("reserve"))}); switchTab("Tasks");
             }} />
           </View>
@@ -806,7 +806,7 @@ function Companion() {
               padding: 7, gap: 5, width: 146, borderRadius: 8, backgroundColor: handles().includes(f.handle) ? palette().selection : palette().inset}}>
               {remote()[f.handle] ? <Image src={remote()[f.handle]} style={{width: 132, height: 105, objectFit: "contain"}} /> : null}
               <Text style={note()}>{f.name}</Text>
-              <Text style={note()}>{byteSize(f.bytes) + (f.protected ? " · Protected" : "")}</Text>
+              <Text style={note()}>{byteSize(f.bytes) + (f.protected ? " · "+t("Protected") : "")}</Text>
             </View>)}
           </View>
           <View style={row}>
@@ -823,7 +823,7 @@ function Companion() {
           {exports().length ? <View style={{gap:6}}>
             <Text style={title()}>{t("Export")}</Text>
             {exports().map(job => <View style={{gap:5}}>
-              <Text style={note()}>{job.source + " · " + job.state}</Text>
+              <Text style={note()}>{job.source + " · " + t(job.state)}</Text>
               {job.destination?<Text style={note()}>{job.destination}</Text>:null}
               {job.state==="queued"&&!batch().active?<Button text="Resume export" press={()=>local("resumeExport",{id:job.id})}/>:null}
               {job.error ? <Text style={note()}>{job.error}</Text> : null}
@@ -874,12 +874,12 @@ function Companion() {
               }}/>
             </View>
           </View>:null}
-          <Text style={note()}>{(state().queue?.pending?.length || 0) + " pending  ·  " + (state().queue?.failed?.length || 0) + " failed"}</Text>
+          <Text style={note()}>{(state().queue?.pending?.length || 0) + " "+t("Pending")+"  ·  " + (state().queue?.failed?.length || 0) + " "+t("Failed")}</Text>
           <View style={row}>
             <Button text={state().queue?.paused ? "Resume" : "Pause"} press={() => doCamera(state().queue?.paused ? "resume" : "pause")} />
             <Button text="Retry failed" press={() => doCamera("retry")} />
           </View>
-          {state().downloaded ? <Text style={note()}>{"Last verified   " + state().downloaded.name + "  ·  " + byteSize(state().downloaded.bytes)}</Text> : null}
+          {state().downloaded ? <Text style={note()}>{t("Last verified")+"   " + state().downloaded.name + "  ·  " + byteSize(state().downloaded.bytes)}</Text> : null}
           {state().queue?.remaining ? <Text style={note()}>{t("Checking camera files") + "  " + state().queue.remaining}</Text> : null}
           {(state().queue?.pending || []).map((file: Data) => <View style={{gap:5}}>
             <Text style={note()}>{file.name}</Text>
@@ -966,7 +966,7 @@ function Companion() {
             </View>
           </View>
           {paths().length ? <View style={card()}>
-            <Text style={title()}>{paths().length + " selected"}</Text>
+            <Text style={title()}>{paths().length + " "+t("Selected")}</Text>
             <View style={row}>
               <Button text="View / Compare" active press={() => view(false)} />
               <Button text="Deselect" press={() => {paths.set([]); dismissViewer();}} />

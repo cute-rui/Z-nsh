@@ -4,6 +4,22 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Firmware":["固件", "ファームウェア"],
+  "Connected in":["连接耗时", "接続時間"],
+  "Select a camera access point":["选择相机热点", "カメラのアクセスポイントを選択"],
+  "Set":["设置", "設定"],
+  "Apply":["应用", "適用"],
+  "Protected":["已保护", "保護中"],
+  "Remaining":["剩余", "残り"],
+  "Last verified":["上次校验通过", "前回の確認済みファイル"],
+  "Pending":["等待中", "待機中"],
+  "Selected":["已选", "選択中"],
+  "queued":["等待中", "待機中"],
+  "working":["处理中", "処理中"],
+  "done":["已完成", "完了"],
+  "failed":["失败", "失敗"],
+  "cancelled":["已取消", "キャンセル済み"],
+  "Organizing":["整理中", "整理中"],
   "Keep shooting in background":["切到后台后继续拍摄", "バックグラウンド撮影を続ける"],
   "The connected camera can keep shooting with the screen off. This uses battery. Stop from the camera notification or here. Closing the task ends the sequence.":["屏幕关闭后已连接相机仍可继续拍摄，这会消耗电量。可通过相机通知或此处停止。划掉应用任务会结束序列。", "画面を消した後も接続したカメラで撮影を続けるため、電力を消費します。カメラ通知またはここで停止できます。アプリのタスクを閉じると撮影を終了します。"],
   "Battery optimization settings":["电池优化设置", "バッテリー最適化設定"],
