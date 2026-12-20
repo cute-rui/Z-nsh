@@ -64,6 +64,8 @@ A pair needs a unique RAW and JPEG of the same stem on the same storage in the s
 
 [Bluetooth discovery](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions) requests Nearby devices on Android 12 and later. [Nearby Wi-Fi](https://developer.android.com/develop/connectivity/wifi/wifi-permissions) uses its dedicated permission from Android 13. Earlier versions may require location for discovery. Choose **Only this time** when Android offers it. Neither discovery API derives the user's location. Android can filter some BLE beacons with this declaration. The separate phone location action reads a single fix and requires confirmation before writing sidecars. Denying discovery leaves address entry and local library browsing available.
 
+The built-in app language also applies to QR and NFC instructions, transfer progress, retry buttons, camera disconnection alerts and update notices. Notification channels keep the same identifiers as you switch languages, preserving system choices about alerts. Android supplies the language for system dialogs and permission prompts.
+
 ## Android camera state
 
 The [Room database](https://developer.android.com/training/data-storage/room) lives in the app's private database directory with Android backup disabled. It stores registered cameras, legacy shooting presets, remote assets, transfer order and state, bounded transfer events and the queue checkpoint. The library location scopes the registry. A library and camera pair scope each queue. Credentials stay outside these tables. The shared native catalog still owns local file metadata, edits and exports. Uploads keep their own resumable journal.

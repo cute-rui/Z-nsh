@@ -121,6 +121,43 @@ public final class SeedGallery extends Instrumentation {
         throw new IOException("Process records not removed");
     }
 
+    private void checkNotificationLanguages() throws Exception {
+        Context app = getTargetContext();
+        java.lang.reflect.Method command = app.getClassLoader().loadClass("org.znsh.radio.CameraRadio")
+            .getMethod("command",Context.class,String.class);
+        android.app.NotificationManager manager = app.getSystemService(android.app.NotificationManager.class);
+        String[][] locales = {
+            {"中文","相机伴侣","重试","传输"},
+            {"日本語","カメラコンパニオン","再試行","転送"},
+            {"English","Camera companion","Retry","Transfers"}
+        };
+        for (String[] row : locales) {
+            String device = "fixture-" + row[0];
+            try {
+                JSONObject request = new JSONObject().put("operation","finished").put("outcome","failed")
+                    .put("language",row[0]).put("device",device);
+                String result = (String)command.invoke(null,app,request.toString());
+                if (new JSONObject(result).has("error")) throw new IOException("Cannot post transfer failure");
+                boolean found = false;
+                for (int attempt=0; attempt<40 && !found; attempt++) {
+                    for (android.service.notification.StatusBarNotification item : manager.getActiveNotifications()) {
+                        if (item.getId()!=49 || !device.equals(item.getTag())) continue;
+                        android.app.Notification note = item.getNotification();
+                        if (!row[1].contentEquals(note.extras.getCharSequence(android.app.Notification.EXTRA_TITLE))
+                            || !row[2].contentEquals(note.actions[0].title)
+                            || !row[3].contentEquals(manager.getNotificationChannel("transfer").getName()))
+                            throw new IOException("Incorrect transfer notification language");
+                        found = true;
+                    }
+                    if (!found) Thread.sleep(100);
+                }
+                if (!found) throw new IOException("Missing transfer notification");
+            } finally {
+                manager.cancel(device,49);
+            }
+        }
+    }
+
     private void checkStopAction() throws Exception {
         Context app=getTargetContext();
         java.lang.reflect.Method command=app.getClassLoader().loadClass("org.znsh.radio.CameraRadio")
@@ -258,6 +295,7 @@ public final class SeedGallery extends Instrumentation {
             verifyLargeStill(result);
             verifyBayerChart(result);
             verifyCameraStore();
+            checkNotificationLanguages();
             checkStopAction();
             File root = find(getTargetContext().getFilesDir(), 4);
             if (root == null) throw new IOException("No indexed library");

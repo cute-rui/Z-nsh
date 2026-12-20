@@ -6,6 +6,7 @@ export { palette, focusRing, highContrast, toggleContrast, byteSize, distance } 
 export { Comparison, fitsGpu, cellLayout, limitShift, shiftForScale } from "./Compare";
 import { language, t } from "./Messages";
 export { language, t };
+export { libraryMessage } from "./Messages";
 export const libraryRevision = signal(0);
 // The gallery can request one known original. Keep connection credentials,
 // document contents and account controls inside the private sync panel.

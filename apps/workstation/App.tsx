@@ -8,7 +8,7 @@ import { Places, type PlacesPage } from "./Places";
 import { CurveEditor } from "./CurveEditor";
 import { DevelopCanvas, automatic, temperatures } from "./Develop";
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
-import { VoiceMemo, Comparison, Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, ReleaseGate, SyncPanel, language, t, libraryRevision } from "sync-panel";
+import { VoiceMemo, Comparison, Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, ReleaseGate, SyncPanel, language, t, libraryMessage, libraryRevision } from "sync-panel";
 import { CloudSync, Workstation } from "workstation-render";
 import { cleanup, Image, shadersAvailable, mount, openUrl, Scroll, signal, Storage, Text, Video, View, type VideoRef } from "nsh";
 import { Input } from "nsh/base";
@@ -573,7 +573,7 @@ function Studio() {
         if (event.sheet.url) notice.set("Saved " + event.sheet.pages + " PDF pages");
       }
       if (event.idle) { progress.set(""); pending.set(Math.max(0, pending() - 1)); }
-      if (event.progress) progress.set(event.progress + "  " + event.done + (event.total ? " / " + event.total : ""));
+      if (event.progress) progress.set(t(event.progress) + "  " + event.done + (event.total ? " / " + event.total : ""));
       if (event.message) notice.set(event.message);
       if(event.plugin){
         if(event.library===page().root&&event.token===pluginKey())plugin.set({...event.plugin,key:event.token});
@@ -1644,7 +1644,7 @@ function Studio() {
       <Button text="Dismiss" press={()=>submit("acknowledgeRecovery",{name:page().recovered})}/>
     </View> : null}
     <View style={{...row, padding: 10, backgroundColor: palette().surface}}>
-      <Text style={{...small(), flex: 1, color: failure() ? palette().danger : palette().text}}>{failure() || progress() || notice()}</Text>
+      <Text style={{...small(), flex: 1, color: failure() ? palette().danger : palette().text}}>{libraryMessage(failure()) || progress() || libraryMessage(notice())}</Text>
       {pending() > 0 ? <Button text="Cancel" press={() => backend.command("cancel")} /> : null}
     </View>
   </View>;

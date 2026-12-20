@@ -4,6 +4,50 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Indexed {n} files":["已索引 {n} 个文件", "ファイル {n} 件を登録しました"],
+  "Organized {n} files":["已整理 {n} 个文件", "ファイル {n} 件を整理しました"],
+  "Adjusted {n} photos":["已调整 {n} 张照片", "写真 {n} 枚を調整しました"],
+  "Saved {n} sidecars":["已保存 {n} 个边车文件", "サイドカーファイルを {n} 件保存しました"],
+  "Staged {n} sidecars":["已暂存 {n} 个边车文件", "サイドカーファイルを {n} 件一時保存しました"],
+  "Saved {n} local versions":["已保存 {n} 个本地版本", "ローカル版を {n} 件保存しました"],
+  "Saved {n} PDF pages":["已保存 {n} 页 PDF", "PDF を {n} ページ保存しました"],
+  "Voice memo saved":["语音备忘已保存", "音声メモを保存しました"],
+  "Moved to local trash":["已移到本机回收站", "端末のごみ箱に移動しました"],
+  "Restored original":["原片已恢复", "オリジナルを復元しました"],
+  "Watched folder updated":["监视文件夹已更新", "監視フォルダーを更新しました"],
+  "Preview location updated":["预览存储位置已更新", "プレビューの保存先を更新しました"],
+  "White balance sampled":["已完成白平衡取样", "ホワイトバランスを取得しました"],
+  "LUT added to edits":["LUT 已添加到调整中", "調整に LUT を追加しました"],
+  "Sidecars saved":["边车文件已保存", "サイドカーを保存しました"],
+  "Video export saved":["导出的视频已保存", "書き出した動画を保存しました"],
+  "Saved export recipe":["导出配方已保存", "書き出しレシピを保存しました"],
+  "Saved .znsh/failures.json":["已保存 .znsh/failures.json", ".znsh/failures.json を保存しました"],
+  "Aligning exposures":["正在对齐曝光图像", "画像の位置合わせ中"],
+  "Analyzing photos":["正在分析照片", "写真を解析中"],
+  "Estimating":["正在估算", "見積もり中"],
+  "Importing":["正在导入", "読み込み中"],
+  "Indexing":["正在编制索引", "インデックス作成中"],
+  "Preparing pages":["正在准备页面", "ページを準備中"],
+  "Save a version for each selected photo first":["请先为每张选中的照片保存版本", "先に選択した写真ごとにバージョンを保存してください"],
+  "The original photo group changed":["原始照片组已变更", "元の写真グループが変更されました"],
+  "An original changed. Refresh the library.":["原片发生了变化，请刷新图库。", "オリジナルが変更されました。ライブラリを更新してください。"],
+  "At most 64 masks per photo":["每张照片最多添加 64 个蒙版", "マスクは写真ごとに 64 個までです"],
+  "Check RGB values, channel weights and tint":["请检查 RGB 值、通道权重和色调", "RGB 値、チャンネルの重みと色かぶり補正を確認してください"],
+  "Choose one or two files for before and after":["请选择一至两个文件对比调整前后效果", "調整前後を比較するファイルを 1 つか 2 つ選んでください"],
+  "Could not load local programs":["无法加载本地程序", "ローカルプログラムを読み込めません"],
+  "Could not read startup preferences":["无法读取启动偏好", "起動設定を読み込めません"],
+  "Could not remove program paths":["无法移除程序路径", "プログラムのパスを削除できません"],
+  "Could not save program paths":["无法保存程序路径", "プログラムのパスを保存できません"],
+  "Could not save startup preferences":["无法保存启动偏好", "起動設定を保存できません"],
+  "Could not save the library location":["无法保存图库位置", "ライブラリの場所を保存できません"],
+  "Could not save the preview location":["无法保存预览位置", "プレビューの場所を保存できません"],
+  "Enter an absolute folder path":["请输入文件夹绝对路径", "フォルダーの絶対パスを入力してください"],
+  "Enter a number":["请输入数字", "数値を入力してください"],
+  "Open the saved PDF in your print application":["请在打印应用中打开已保存的 PDF", "印刷アプリで保存した PDF を開いてください"],
+  "Playback failed. Check your platform media codecs.":["播放失败，请检查系统编解码器。", "再生できません。システムのメディアコーデックを確認してください。"],
+  "Select a .cube file":["请选择 .cube 文件", ".cube ファイルを選んでください"],
+  "Select one photo to sample or paint":["请选择一张照片进行取样或绘制", "サンプリングまたは描画する写真を 1 枚選んでください"],
+  "Use a JSON object for the changed fields":["请使用 JSON 对象填写变更字段", "変更した項目は JSON オブジェクトで入力してください"],
   "Different sensor values can become the same sRGB color. A fitted profile cannot recover lost detail or guarantee a pixel match. See the release notes for measured camera errors and separate synthetic results.":["不同的传感器数值可能编码成相同的 sRGB 颜色。拟合档案无法恢复丢失的细节，也无法保证逐像素一致。发布说明会分别列出相机实测误差和合成测试结果。", "異なるセンサー値が同じ sRGB 色になることがあります。作成したプロファイルでは失われた細部を復元できず、画素単位の一致も保証できません。実機の測定誤差と合成テストの結果はリリースノートに分けて掲載します。"],
   "Profile targets at 65³ are neutral error ≤ 5 LSB, dominant RMSE ≤ 1.5%, median error ≤ 1% and PSNR ≥ 37 dB.":["65³ 档案目标为中性轴误差 ≤ 5 LSB、主导区 RMSE ≤ 1.5%、中位误差 ≤ 1%、PSNR ≥ 37 dB。", "65³ プロファイルの目標値は無彩色の誤差 ≤ 5 LSB、主要領域の RMSE ≤ 1.5%、誤差の中央値 ≤ 1%、PSNR ≥ 37 dB です。"],
   "Merge changes":["合并更改", "変更を統合"],
@@ -792,4 +836,24 @@ export function t(value: string) {
   if(custom)return custom;
   const pair = strings[value];
   return !Array.isArray(pair) || locale === "English" ? value : pair[locale === "中文" ? 0 : 1];
+}
+
+// Only substitute counts in known worker messages. Leave arbitrary paths,
+// model names and provider error text intact.
+const counted: [RegExp,string][] = [
+  [/^Indexed (\d+) files$/, "Indexed {n} files"],
+  [/^Organized (\d+) files$/, "Organized {n} files"],
+  [/^Adjusted (\d+) photos$/, "Adjusted {n} photos"],
+  [/^Saved (\d+) sidecars$/, "Saved {n} sidecars"],
+  [/^Staged (\d+) sidecars$/, "Staged {n} sidecars"],
+  [/^Saved (\d+) local versions$/, "Saved {n} local versions"],
+  [/^Saved (\d+) PDF pages$/, "Saved {n} PDF pages"]
+];
+export function libraryMessage(value:string) {
+  if(!value)return "";
+  for(const [pattern,template] of counted){
+    const match=pattern.exec(value);
+    if(match)return t(template).replace("{n}",match[1]);
+  }
+  return t(value);
 }

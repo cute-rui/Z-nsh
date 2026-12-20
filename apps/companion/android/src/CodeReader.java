@@ -81,8 +81,8 @@ public final class CodeReader extends Activity implements SurfaceHolder.Callback
         message.setTextSize(18);
         message.setGravity(Gravity.CENTER);
         message.setPadding(12,24,12,24);
-        message.setText(mode.equals("nfc")?"Hold a Z-nsh camera tag near the phone":
-            mode.equals("recovery")?"Scan your recovery key":"Scan a Z-nsh camera code");
+        message.setText(mode.equals("nfc")?AppText.text("Hold a Z-nsh camera tag near the phone", "请将 Z-nsh 相机标签靠近手机", "Z-nsh カメラタグをスマートフォンに近づけてください"):
+            mode.equals("recovery")?AppText.text("Scan your recovery key", "扫描恢复密钥", "復旧キーをスキャン"):AppText.text("Scan a Z-nsh camera code", "扫描 Z-nsh 相机二维码", "Z-nsh カメラコードをスキャン"));
         page.addView(message);
         if (mode.equals("nfc")) {
             adapter=NfcAdapter.getDefaultAdapter(this);
@@ -126,7 +126,7 @@ public final class CodeReader extends Activity implements SurfaceHolder.Callback
                 }
             }
         } catch (RuntimeException ignored) {}
-        fail("Unsupported tag. Use a Z-nsh camera tag.");
+        fail(AppText.text("Unsupported tag. Use a Z-nsh camera tag.", "不支持此标签，请使用 Z-nsh 相机标签。", "このタグは使えません。Z-nsh カメラタグを使用してください。"));
     }
     @Override protected void onResume(){
         super.onResume();
@@ -134,10 +134,10 @@ public final class CodeReader extends Activity implements SurfaceHolder.Callback
         if(mode==null || isFinishing())return;
         if(mode.equals("nfc")){
             try {
-                if(adapter==null || !adapter.isEnabled()){ fail("Enable NFC to read a tag.");return; }
+                if(adapter==null || !adapter.isEnabled()){ fail(AppText.text("Enable NFC to read a tag.", "请开启 NFC 以读取标签。", "タグを読むには NFC をオンにしてください。"));return; }
                 adapter.enableReaderMode(this,this::tag,NfcAdapter.FLAG_READER_NFC_A|NfcAdapter.FLAG_READER_NFC_B|
                     NfcAdapter.FLAG_READER_NFC_F|NfcAdapter.FLAG_READER_NFC_V,null);
-            } catch (RuntimeException e){ fail("NFC unavailable"); }
+            } catch (RuntimeException e){ fail(AppText.text("NFC unavailable", "NFC 不可用", "NFC を使用できません")); }
         } else if (checkSelfPermission("android.permission.CAMERA")!=PackageManager.PERMISSION_GRANTED){
             if(!permissionPending){
                 permissionPending=true;
@@ -191,19 +191,19 @@ public final class CodeReader extends Activity implements SurfaceHolder.Callback
                                 @Override public void onConfigured(CameraCaptureSession session){
                                     if(stopped){session.close();return;}
                                     try { session.setRepeatingRequest(request.build(),null,camera); }
-                                    catch(Exception e){ fail("Camera preview unavailable"); }
+                                    catch(Exception e){ fail(AppText.text("Camera preview unavailable", "无法预览相机画面", "カメラのプレビューを表示できません")); }
                                 }
-                                @Override public void onConfigureFailed(CameraCaptureSession session){fail("Camera preview unavailable");}
+                                @Override public void onConfigureFailed(CameraCaptureSession session){fail(AppText.text("Camera preview unavailable", "无法预览相机画面", "カメラのプレビューを表示できません"));}
                             },camera);
-                        }catch(Exception e){fail("Camera unavailable");}
+                        }catch(Exception e){fail(AppText.text("Camera unavailable", "无法使用相机", "カメラを使用できません"));}
                     }
-                    @Override public void onDisconnected(CameraDevice d){d.close();fail("Camera disconnected");}
-                    @Override public void onError(CameraDevice d,int code){d.close();fail("Camera unavailable");}
+                    @Override public void onDisconnected(CameraDevice d){d.close();fail(AppText.text("Camera disconnected", "相机已断开", "カメラとの接続が切れました"));}
+                    @Override public void onError(CameraDevice d,int code){d.close();fail(AppText.text("Camera unavailable", "无法使用相机", "カメラを使用できません"));}
                 },camera);
                 return;
             }
         } catch(Exception ignored){}
-        fail("Rear camera unavailable");
+        fail(AppText.text("Rear camera unavailable", "后置相机不可用", "背面カメラを使用できません"));
     }
     private void frame(ImageReader reader){
         try(Image image=reader.acquireLatestImage()){
@@ -221,7 +221,7 @@ public final class CodeReader extends Activity implements SurfaceHolder.Callback
                 buf.get(data,y*w,w);
             }
             accept(CameraRadio.readSymbol(w,h,data,mode.equals("recovery")));
-        } catch(RuntimeException e){fail("Camera preview unavailable");}
+        } catch(RuntimeException e){fail(AppText.text("Camera preview unavailable", "无法预览相机画面", "カメラのプレビューを表示できません"));}
     }
     @Override protected void onPause(){
         resumed=false;

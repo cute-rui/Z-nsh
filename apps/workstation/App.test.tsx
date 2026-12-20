@@ -1,5 +1,5 @@
 import { timecode, scrub } from "./VideoTime";
-import { mergePack, parsePack } from "sync-panel";
+import { language, libraryMessage, mergePack, parsePack } from "sync-panel";
 import { fitsGpu,cellLayout,limitShift,shiftForScale } from "sync-panel";
 import { dimensions,stroke } from "./Develop";
 import { reveal, gain } from "./Show";
@@ -212,4 +212,15 @@ test("the video timeline rounds across hours and clamps both ends", () => {
   expect(timecode(scrub(12,48,1))).toBe("00:00:00.250");
   expect(scrub(-1,40,5)).toBe(0);
   expect(scrub(100,40,5)).toBe(5);
+});
+
+test("localized library messages preserve counts and leave file names alone",()=>{
+  const previous=language();
+  try {
+    for(const [locale,expected] of [["中文","已保存 12 个本地版本"],["日本語","ローカル版を 12 件保存しました"]]){
+      language.set(locale);
+      expect(libraryMessage("Saved 12 local versions")).toBe(expected);
+      expect(libraryMessage("Photos/Saved 12 local versions.jpg")).toBe("Photos/Saved 12 local versions.jpg");
+    }
+  }finally{language.set(previous);}
 });

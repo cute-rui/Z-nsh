@@ -142,6 +142,7 @@ public final class CameraRadio {
     public static String command(Context context, String input) {
         try {
             JSONObject data = new JSONObject(input);
+            if (data.has("language")) AppText.select(data.optString("language"));
             if (data.getString("operation").startsWith("usb")) return UsbHost.command(context, data);
             ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
             switch (data.getString("operation")) {

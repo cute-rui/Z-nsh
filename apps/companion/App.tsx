@@ -4,7 +4,7 @@ import { Application } from "nsh/desktop";
 import { palette, focusRing, highContrast, toggleContrast, byteSize, distance } from "sync-panel";
 import { CompareDialog, PhotoDialog, type PhotoFrame } from "./PhotoDialog";
 import process from "process";
-import { VoiceMemo, Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, ReleaseGate, SyncPanel, language, t, libraryRevision } from "sync-panel";
+import { VoiceMemo, Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, ReleaseGate, SyncPanel, language, t, libraryMessage, libraryRevision } from "sync-panel";
 import { CameraLink, CloudSync, Gallery } from "companion-camera";
 import { fontScale, Picker, cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, type ScrollRef, signal, Storage, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -317,7 +317,11 @@ function Companion() {
     doCamera("init", {root: root().trim()});
   }
   function radio(operation: string, options: Data = {}) {
-    doCamera("radio", {operation, ...options});
+    doCamera("radio", {operation, language:language(), ...options});
+  }
+  function chooseLanguage(name:string) {
+    language.set(name);
+    if (platform.android) radio("updates");
   }
   function browse(offset: number,indexed=false) {
     handles.set([]); remote.set({}); doCamera("browse", {offset,indexed});
@@ -443,7 +447,7 @@ function Companion() {
       if(event.phoneReview)phoneReview.set(event.phoneReview);
       if(event.phoneExport)radio("report",{settings:true,report:event.phoneExport});
       if (event.preferences){
-        language.set(event.preferences.language);
+        chooseLanguage(event.preferences.language);
         const phone=event.preferences.companion;
         if(phone){
           quality.set(phone.quality);grid.set(phone.grid);
@@ -1203,7 +1207,7 @@ function Companion() {
               local("export",{target:get("destination"), name:get("filename"), output:{format:"jpeg",size:exportEdge()?"long":"original",length:exportEdge(),credit:credit(),quality:quality(),space:"sRGB",keep_icc:true}});
               switchTab("Tasks");
             }} />
-            <Text style={note()}>{localMessage()}</Text>
+            <Text style={note()}>{libraryMessage(localMessage())}</Text>
             <Text style={title()}>{t("EXIF")}</Text>
             {Object.keys(exifGroups).map(name=>exifGroups[name].some(k=>!!exifField(original(),k))?
               <View style={{gap:5}}>
@@ -1216,7 +1220,7 @@ function Companion() {
         {tab() === "Settings" ? <View style={card()}>
           <Text style={title()}>{t("Language")}</Text>
           <View style={row}>{["English","中文","日本語"].map(name =>
-            <Button text={name} active={language() === name} press={() => language.set(name)} />)}</View>
+            <Button text={name} active={language() === name} press={() => chooseLanguage(name)} />)}</View>
           <ThemePanel/>
           <Button text="High contrast" active={highContrast()} press={toggleContrast}/>
           <Button text="Save settings" press={() => local("phoneSettings", {patch: phoneSettings()})} />
@@ -1234,7 +1238,7 @@ function Companion() {
                 <Button text="Cancel" press={()=>phoneReview.set(null)}/>
               </View>
             </View>:null}
-            {localMessage()?<Text style={note()}>{t(localMessage())}</Text>:null}
+            {localMessage()?<Text style={note()}>{libraryMessage(localMessage())}</Text>:null}
           </View>:null}
           <Text style={title()}>{t("Storage and transfers")}</Text>
           <Field name="Library directory" value={root()} change={v => root.set(v)} />
