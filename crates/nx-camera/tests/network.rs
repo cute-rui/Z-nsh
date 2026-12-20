@@ -263,6 +263,13 @@ fn camera_card_mutations_reject_wildcards_reuse_and_protection() -> Result<()> {
 
 #[test]
 fn two_camera_queues_read_in_parallel_and_cannot_claim_each_other() -> Result<()> {
+    transfer_sessions(false)
+}
+#[test]
+fn desktop_import_uses_a_private_registry_and_never_mutates_the_card() -> Result<()> {
+    transfer_sessions(true)
+}
+fn transfer_sessions(desktop: bool) -> Result<()> {
     use nx_camera::controller::Controller;
     use serde_json::{json, Value};
     use sha2::{Digest, Sha256};
@@ -291,12 +298,19 @@ fn two_camera_queues_read_in_parallel_and_cannot_claim_each_other() -> Result<()
     }
 
     let root = tempfile::tempdir()?;
-    let dir = root.path().join(".znsh-camera");
+    let dir = root.path().join(if desktop {
+        ".znsh-camera-desktop"
+    } else {
+        ".znsh-camera"
+    });
     fs::create_dir(&dir)?;
     let mut registry = json!({"guid":[8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8],"cameras":{},"presets":{}});
     let (arrived, reads) = mpsc::channel();
     let mut peers = vec![];
-    for serial in ["1234", "4321"] {
+    for serial in ["1234", "4321"]
+        .into_iter()
+        .take(if desktop { 1 } else { 2 })
+    {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let id = format!(
             "{:x}",
@@ -352,7 +366,16 @@ fn two_camera_queues_read_in_parallel_and_cannot_claim_each_other() -> Result<()
                 }
             }
         });
-        peers.push((Controller::start(Direct), id, resume, server));
+        peers.push((
+            if desktop {
+                Controller::desktop_import()
+            } else {
+                Controller::start(Direct)
+            },
+            id,
+            resume,
+            server,
+        ));
     }
     fs::write(dir.join("devices.json"), serde_json::to_vec(&registry)?)?;
     for (i, (controller, id, _, _)) in peers.iter().enumerate() {
@@ -361,6 +384,14 @@ fn two_camera_queues_read_in_parallel_and_cannot_claim_each_other() -> Result<()
             json!({"action":"init","root":root.path(),"transferOnly":i==1}),
         );
         wait(controller, "root");
+        if desktop {
+            request(controller, json!({"action":"deleteFile","handle":13}));
+            assert!(wait(controller, "error")["error"]
+                .as_str()
+                .unwrap()
+                .contains("Only camera import"));
+            assert!(!root.path().join(".znsh-camera").exists());
+        }
         if i == 1 {
             request(controller, json!({"action":"connect","id":peers[0].1}));
             assert!(wait(controller, "error")["error"]
@@ -381,8 +412,10 @@ fn two_camera_queues_read_in_parallel_and_cannot_claim_each_other() -> Result<()
     }
     // Neither server releases the first chunk until both reads are in flight.
     let a = reads.recv_timeout(Duration::from_secs(4))?;
-    let b = reads.recv_timeout(Duration::from_secs(4))?;
-    assert_ne!(a, b);
+    if !desktop {
+        let b = reads.recv_timeout(Duration::from_secs(4))?;
+        assert_ne!(a, b);
+    }
     for (_, _, resume, _) in &peers {
         resume.send(())?;
     }

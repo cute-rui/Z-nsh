@@ -1,4 +1,5 @@
 use nsh_core::prelude::*;
+mod discovery;
 
 /// A library worker with bounded request and event queues.
 #[class]
@@ -45,8 +46,34 @@ impl CloudSync {
     }
 }
 
+/// Explicitly selected PTP/IP import. No remote control or card mutation.
+#[class]
+pub struct CameraImport {
+    worker: nx_camera::controller::Controller,
+    discovery: discovery::Discovery,
+}
+#[class]
+impl CameraImport {
+    /// Create a disconnected importer.
+    pub fn new() -> Self {
+        Self {
+            worker: nx_camera::controller::Controller::desktop_import(),
+            discovery: Default::default(),
+        }
+    }
+    /// Browse services and transfer selected media on separate workers.
+    pub fn command(&mut self, request: String) -> String {
+        match request.as_str() {
+            "discover" => self.discovery.start(),
+            "discovery" => self.discovery.take(),
+            _ => self.worker.command(&request),
+        }
+    }
+}
+
 #[native_module("workstation-render")]
 fn native(registry: &mut Registry) {
+    registry.class::<CameraImport>();
     registry.class::<CloudSync>();
     registry.class::<Workstation>();
 }

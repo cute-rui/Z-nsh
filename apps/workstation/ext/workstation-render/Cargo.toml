@@ -13,3 +13,6 @@ keywords = ["nshm"]
 nsh-core = "=0.8.1"
 nx-studio = { path = "../../../../crates/nx-studio" }
 nx-sync = { path = "../../../../crates/nx-sync" }
+nx-camera = { path = "../../../../crates/nx-camera" }
+mdns-sd = { version = "0.23", default-features = false }
+serde_json = "1"

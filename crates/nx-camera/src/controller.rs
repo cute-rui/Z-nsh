@@ -117,6 +117,7 @@ fn camera_lease(dir: &Path, id: &str) -> Result<fs::File> {
     Ok(lock)
 }
 struct Worker<P: Platform> {
+    import_only: bool,
     secondary: bool,
     lease: Option<fs::File>,
     platform: P,
@@ -181,7 +182,11 @@ impl<P: Platform> Worker<P> {
         let path = Path::new(root);
         ensure!(path.is_absolute(), "Enter an absolute library path");
         fs::create_dir_all(path)?;
-        let dir = path.canonicalize()?.join(".znsh-camera");
+        let dir = path.canonicalize()?.join(if self.import_only {
+            ".znsh-camera-desktop"
+        } else {
+            ".znsh-camera"
+        });
         ensure!(!dir.is_symlink(), "Unexpected device directory");
         fs::create_dir_all(&dir)?;
         let mut registry = load::<Registry>(&dir.join("devices.json"))?;
@@ -281,6 +286,11 @@ impl<P: Platform> Worker<P> {
         self.photos.clear();
         self.queue = load(&self.dir.join(format!("{id}.queue")))?;
         self.queue.rule.validate()?;
+        if self.import_only {
+            self.queue.rule.enabled = false;
+            // An explicit connection can resume interrupted desktop transfers.
+            // Never pick up mobile automatic-download policies or jobs.
+        }
         self.device = id.clone();
         if target.address.is_some()
             || !self
@@ -297,6 +307,9 @@ impl<P: Platform> Worker<P> {
         self.retry = 0;
         self.target = Some(target);
         self.link = Some(link);
+        if self.import_only {
+            return Ok(());
+        }
         self.settings()?;
         if self.restore_view {
             self.restore_view = false;
@@ -572,6 +585,25 @@ impl<P: Platform> Worker<P> {
                         | "prioritize"
                 ),
                 "Use the main connection for camera control"
+            );
+        }
+        if self.import_only {
+            ensure!(
+                matches!(
+                    text("action"),
+                    "init"
+                        | "disconnect"
+                        | "connect"
+                        | "forget"
+                        | "browse"
+                        | "download"
+                        | "pause"
+                        | "resume"
+                        | "retry"
+                        | "prioritize"
+                        | "cancelFile"
+                ),
+                "Only camera import is available"
             );
         }
         match text("action") {
@@ -1318,6 +1350,14 @@ pub struct Controller {
 }
 impl Controller {
     pub fn start(platform: impl Platform) -> Self {
+        Self::spawn(platform, false)
+    }
+    /// Desktop sessions share the transfer engine but use a separate local
+    /// device registry. They never run mobile import rules or issue settings queries.
+    pub fn desktop_import() -> Self {
+        Self::spawn(Direct, true)
+    }
+    fn spawn(platform: impl Platform, import_only: bool) -> Self {
         let (requests, rx) = mpsc::sync_channel::<Value>(32);
         let (tx, events) = mpsc::sync_channel(128);
         let stop = Arc::new(AtomicBool::new(false));
@@ -1325,6 +1365,7 @@ impl Controller {
         let cancelling = Arc::new(AtomicBool::new(false));
         let frame = Arc::new(Mutex::new(None));
         let mut worker = Worker {
+            import_only,
             platform,
             dir: PathBuf::new(),
             registry: Registry::default(),

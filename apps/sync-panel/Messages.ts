@@ -3,6 +3,14 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Import from a Wi-Fi camera":["从无线相机导入", "Wi-Fi カメラから取り込む"],
+  "Enable PTP/IP on a trusted network. Selected originals go to Pictures/Z-nsh in this library.":["在受信任的网络启用 PTP/IP。所选原片保存在当前图库的 Pictures/Z-nsh。", "信頼できるネットワークで PTP/IP を有効にします。選択した原本はこのライブラリの Pictures/Z-nsh に保存されます。"],
+  "Camera name":["相机名称", "カメラ名"],
+  "On card":["卡上项目", "カード内"],
+  "Download selection":["下载所选文件", "選択をダウンロード"],
+  "Searching…":["正在搜索…", "検索中…"],
+  "No cameras found. Enter an address.":["未发现相机，请输入地址。", "カメラが見つかりません。アドレスを入力してください。"],
+  "Local discovery unavailable. Enter an address.":["局域网发现不可用，请输入地址。", "ローカル検索が利用できません。アドレスを入力してください。"],
   "Scan recovery key":["扫描恢复密钥", "復旧キーをスキャン"],
   "Scanner unavailable":["扫描器不可用", "スキャナーを利用できません"],
   "Camera QR code":["相机二维码", "カメラの QR コード"],

@@ -17,6 +17,12 @@ test("starts empty and exposes library workflows", async () => {
     ["Print", "Print layout"], ["Video", "Video tools"], ["Show", "Slideshow"]]) {
     await app.press("text:" + tab);
     expect(app.texts()).toContain(label);
+    if(tab==="Import"){
+      await app.press("text:Import from a Wi-Fi camera");
+      expect(app.texts()).toContain("Find on Wi-Fi");
+      await app.press("text:Connect camera");
+      expect(app.texts()).toContain("Open a library first");
+    }
   }
   for (const label of ["Standard","Dissolve","Wipe","Random","Soundtrack","Tide","Morning","Custom"]){
     expect(app.texts()).toContain(label);

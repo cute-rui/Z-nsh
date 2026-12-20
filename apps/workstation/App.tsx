@@ -1,3 +1,4 @@
+import { cameraSession } from "./CameraImport";
 import { palette, focusRing, highContrast, toggleContrast, byteSize } from "sync-panel";
 import { Projection, soundtrack, tracks, transitions } from "./Show";
 import { Places, degrees, type PlacesPage } from "./Places";
@@ -443,7 +444,10 @@ function Studio() {
     if (error) failure.set(error);
     else pending.set(pending() + 1);
   }
+  const camera=cameraSession(()=>page().root,()=>submit("scan"));
+  cleanup(camera.release);
   function poll() {
+    camera.poll();
     for (let i = 0; i < 8; i++) {
       const raw = backend.command("poll");
       if (!raw) break;
@@ -451,6 +455,7 @@ function Studio() {
       if ((event.exportRoot && event.exportRoot!==page().root) || (event.cacheRoot && event.cacheRoot!==page().root)) continue;
       if (event.revision && event.revision!==page().revision) continue;
       if (event.recoveryChanged) submit("list");
+      if(event.openedLibrary && event.openedLibrary!==page().root)camera.release();
       if(event.openedLibrary && reopen())Storage.setItem("startup-library",event.openedLibrary).catch(()=>failure.set("Could not save the library location"));
       if(event.cacheBase!==undefined)rememberCache(event.cacheBase);
       if(event.cacheBytes!=null){
@@ -739,6 +744,7 @@ function Studio() {
             }} />
           </View> : null}
           {left() === "Import" ? <View style={{gap: 9}}>
+            {camera.pane()}
             <Button text="Find mounted cards" press={()=>submit("volumes")}/>
             {volumes()?.length===0?<Text style={small()}>{t("No mounted cards found. Enter a folder path.")}</Text>:null}
             {(volumes()||[]).map(path=><Button literal text={path} active={lookup("source")===path} press={()=>change("source",path)}/>)}
