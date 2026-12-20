@@ -145,10 +145,37 @@ fn originals_are_opt_in_plaintext_verified_and_recoverable() -> Result<()> {
     assert_eq!(b.sync(&mut remote, Some(&media), false)?.online, vec![name]);
     let target = two.path().join(name);
     assert!(!target.exists());
-    b.download(name, &media)?;
+    struct ConcurrentCreate<'a>(&'a Media, &'a Path);
+    impl MediaStore for ConcurrentCreate<'_> {
+        fn get(&self, object: &str, part: &Path, size: u64) -> Result<()> {
+            self.0.get(object, part, size)?;
+            fs::create_dir_all(self.1.parent().unwrap())?;
+            fs::write(self.1, b"another photo")?;
+            Ok(())
+        }
+        fn put(&self, _: &str, _: &Path, _: &Path) -> Result<()> {
+            unreachable!()
+        }
+        fn remove(&self, _: &str) -> Result<()> {
+            unreachable!()
+        }
+    }
+    assert_eq!(
+        b.download(name, &ConcurrentCreate(&media, &target)),
+        Err(Error::Conflict)
+    );
+    assert_eq!(fs::read(&target)?, b"another photo");
+    fs::remove_file(&target)?;
+    // No network source is available. The fully verified part is enough.
+    b.download(name, &Media::default())?;
     assert_eq!(fs::read(&target)?, data);
     b.evict(name, &media)?;
     assert!(!target.exists());
+    let checkpoint = two
+        .path()
+        .join(".znsh")
+        .join(format!("{}.part", media.0.borrow().keys().next().unwrap()));
+    fs::write(&checkpoint, vec![0; data.len()])?;
     b.policy("Trips", Policy::Offline)?;
     assert_eq!(b.sync(&mut remote, Some(&media), false)?.downloaded, 1);
     assert_eq!(b.evict(name, &media), Err(Error::Conflict));
@@ -367,6 +394,7 @@ fn signed_s3_and_staged_dav_keep_original_bytes_and_resume_ranges() -> Result<()
             vec![("PUT /bucket/photos/znsh/", 200, "", "")]
         };
         steps.extend([
+            ("GET ", 206, "Content-Range: bytes 2-4/6\r\n", "bad"),
             ("GET ", 206, "Content-Range: bytes 2-4/5\r\n", "dia"),
             ("DELETE ", 204, "", ""),
         ]);
@@ -391,6 +419,8 @@ fn signed_s3_and_staged_dav_keep_original_bytes_and_resume_ranges() -> Result<()
         remote.put(&object, &src, &tmp.path().join("resume"))?;
         let part = tmp.path().join("partial");
         fs::write(&part, b"me")?;
+        assert_eq!(remote.get(&object, &part, 5), Err(Error::Integrity));
+        assert_eq!(fs::read(&part)?, b"me");
         remote.get(&object, &part, 5)?;
         assert_eq!(fs::read(&part)?, b"media");
         remote.remove(&object)?;
@@ -518,6 +548,7 @@ fn git_and_both_media_providers() -> Result<()> {
         let phone = tempfile::tempdir()?;
         let desktop = tempfile::tempdir()?;
         let mut a = LibrarySync::open(phone.path(), Recovery::import(&key.expose())?)?;
+        let reopen = Recovery::import(&key.expose())?;
         let mut b = LibrarySync::open(desktop.path(), key)?;
         let photo = "Card/IMG_1203.NEF";
         let side = "Card/IMG_1203.nxs";
@@ -563,6 +594,64 @@ fn git_and_both_media_providers() -> Result<()> {
             nx_core::sidecar_value(&fs::read(phone.path().join(side))?).unwrap(),
             change
         );
+        // Stream across two multipart boundaries with a non-aligned tail.
+        // Seed a partial download between sessions, then repeat with the
+        // whole part present and the original server object unavailable.
+        use sha2::{Digest, Sha256};
+        let movie = "Card/Clip.mp4";
+        let src = phone.path().join(movie);
+        let dst = desktop.path().join(movie);
+        let size = (33u64 << 20) + 123;
+        {
+            let mut file = fs::File::create(&src)?;
+            for n in 0..33 * 16 {
+                file.write_all(&[n as u8; 65536])?;
+            }
+            file.write_all(&[51; 123])?;
+        }
+        let hash = |p: &Path| -> Result<_> {
+            let mut digest = Sha256::new();
+            assert_eq!(std::io::copy(&mut fs::File::open(p)?, &mut digest)?, size);
+            Ok(digest.finalize())
+        };
+        let expected = hash(&src)?;
+        let start = std::time::Instant::now();
+        let sent = a.sync(&mut origin, Some(&media), false)?;
+        assert_eq!(sent.uploaded, 1, "{:?}", sent.deferred);
+        let movie_path = fs::read_dir(&dir)?
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .find(|p| p.metadata().is_ok_and(|m| m.len() == size))
+            .expect("missing remote movie");
+        assert_eq!(hash(&movie_path)?, expected);
+        let name = movie_path.file_name().unwrap().to_str().unwrap();
+        assert_eq!(
+            b.sync(&mut receiver, Some(&media), false)?.online,
+            vec![movie]
+        );
+        assert!(!dst.exists());
+        b.policy("Card", Policy::Offline)?;
+        drop(b);
+        let part = desktop.path().join(".znsh").join(format!("{name}.part"));
+        let offset = (7u64 << 20) + 13;
+        std::io::copy(
+            &mut fs::File::open(&src)?.take(offset),
+            &mut fs::File::create(&part)?,
+        )?;
+        let mut b = LibrarySync::open(desktop.path(), reopen)?;
+        let received = b.sync(&mut receiver, Some(&media), false)?;
+        assert_eq!(received.downloaded, 1, "{:?}", received.deferred);
+        assert_eq!(hash(&dst)?, expected);
+        assert!(!part.exists());
+        b.policy("Card", Policy::OnDemand)?;
+        b.evict(movie, &media)?;
+        fs::copy(&src, &part)?;
+        media.remove(name)?;
+        b.download(movie, &media)?;
+        assert!(!part.exists());
+        assert_eq!(hash(&dst)?, expected);
+        eprintln!("{provider} {size} bytes, range recovery after reopen and verified offline install in {:?}", start.elapsed());
+
         if provider == "buckets/library" {
             assert!(a.create_share(&media, photo, 0).is_err());
             assert!(a.create_share(&media, side, 900).is_err());

@@ -862,15 +862,48 @@ impl LibrarySync {
         }
         let part = self.work.join(format!("{}.part", asset.object));
         guard_link(&part)?;
-        media.get(&asset.object, &part, asset.size)?;
-        if part.metadata()?.len() != asset.size || digest(&part)? != asset.sha {
-            fs::remove_file(part)?;
-            return Err(Error::Integrity);
+        // A complete part can survive a lost response, a process exit or a
+        // local naming conflict. Reuse it only against the authenticated record.
+        let ready = if part.try_exists()? {
+            let info = part.metadata()?;
+            if !info.is_file() {
+                return Err(Error::InvalidPath);
+            }
+            if info.len() >= asset.size {
+                if info.len() == asset.size && digest(&part)? == asset.sha {
+                    true
+                } else {
+                    fs::remove_file(&part)?;
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !ready {
+            media.get(&asset.object, &part, asset.size)?;
+            guard_link(&part)?;
+            if part.metadata()?.len() != asset.size || digest(&part)? != asset.sha {
+                fs::remove_file(part)?;
+                return Err(Error::Integrity);
+            }
         }
-        fs::create_dir_all(p.parent().ok_or(Error::InvalidPath)?)?;
-        // Refuse to replace an original created during the download.
-        fs::hard_link(&part, &p)?;
-        fs::remove_file(part)?;
+        // Check ancestors again after the network call. Use a no-replace
+        // rename where supported, including volumes without hard links.
+        let target = self.path(path)?;
+        fs::create_dir_all(target.parent().ok_or(Error::InvalidPath)?)?;
+        fs::OpenOptions::new().write(true).open(&part)?.sync_all()?;
+        let mut staged = tempfile::TempPath::try_from_path(part)?;
+        staged.disable_cleanup(true);
+        staged.persist_noclobber(target).map_err(|e| {
+            if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+                Error::Conflict
+            } else {
+                Error::LocalIo
+            }
+        })?;
         Ok(())
     }
     pub fn evict(&self, path: &str, media: &dyn MediaStore) -> Result<()> {

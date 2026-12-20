@@ -269,12 +269,19 @@ impl MediaStore for RemoteMedia {
         }
         let response = success(request.call()?)?;
         let append = response.status() == 206;
-        if append
-            && !response
-                .header("Content-Range")
-                .is_some_and(|h| h.starts_with(&format!("bytes {offset}-")))
-        {
-            return Err(Error::Integrity);
+        if append {
+            // Validate the endpoint and total as well as the starting byte
+            // before modifying an existing checkpoint.
+            if offset == 0
+                || offset >= size
+                || !response
+                    .header("Content-Range")
+                    .is_some_and(|h| h == format!("bytes {offset}-{}/{size}", size - 1))
+            {
+                return Err(Error::Integrity);
+            }
+        } else if response.status() != 200 {
+            return Err(Error::Network);
         }
         let mut out = OpenOptions::new()
             .create(true)
