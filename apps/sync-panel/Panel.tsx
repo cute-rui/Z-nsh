@@ -766,7 +766,7 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
   </View>;
 }
 
-type Release = {state:string,reused?:number,required?:boolean,expires?:number,error?:string,product?:string,model?:string,version?:string,notes?:string,
+type Release = {state:string,previous?:number,prepared?:boolean,scheduled?:boolean,reused?:number,required?:boolean,expires?:number,error?:string,product?:string,model?:string,version?:string,notes?:string,
   path?:string,install?:boolean,message?:string,received?:number,size?:number};
 // Keep the library and camera controls unmounted while an authenticated
 // minimum-build policy is in force. An unconfigured build opens immediately.
@@ -839,6 +839,13 @@ export function Updates(props:{bridge:Bridge,model?:string,firmware?:string}) {
         {result().state==="Verified"?<View style={{gap:7}}>
           {result().reused?<Text style={note()}>{t("Reused from previous package")+"  "+byteSize(result().reused||0)}</Text>:null}
           <Text style={note()}>{t("Verified file")+"  "+result().path}</Text>
+          {result().previous&&!result().scheduled?<View style={{gap:6}}>
+            <Text style={note()}>{t("Keep the current installer for rollback")+"  "+byteSize(result().previous||0)}</Text>
+            {result().prepared?<View style={{gap:6}}>
+              <Text style={note()}>{t("The update runs after you quit. If setup fails, it will try to reinstall this version.")}</Text>
+              <Action text="Install on exit" active press={()=>request("install")}/>
+            </View>:<Action text="Download rollback package" press={()=>request("prepare")}/>}
+          </View>:null}
           {result().install?<Action text="Install" active press={()=>request("install")}/>:null}
           {result().message?<Text style={note()}>{t(result().message||"")}</Text>:null}
         </View>:null}

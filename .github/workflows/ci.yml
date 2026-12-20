@@ -235,6 +235,9 @@ jobs:
       - uses: actions/checkout@v4
       - shell: pwsh
         run: ./.github/scripts/verify-installer.ps1 -IntegrationOnly
+      - name: Reject unsigned packages and exercise updater rollback decisions
+        shell: powershell
+        run: ./.github/scripts/check-update.ps1
 
   package-workstation-windows:
     name: package workstation windows
@@ -402,7 +405,7 @@ jobs:
   prerelease:
     name: publish prerelease
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [workspace, companion, workstation, package-workstation-windows, package-companion-android, package-workstation-linux, package-workstation-macos]
+    needs: [workspace, companion, workstation, windows-integration, package-workstation-windows, package-companion-android, package-workstation-linux, package-workstation-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -429,7 +432,8 @@ jobs:
             --title "Prerelease $tag" \
             --notes "$(cat <<'EOF'
           Camera companion is companion-android-arm64.apk.
-          Imaging workstation is workstation-windows-x64.zip, workstation-setup.exe workstation-linux-x64.tar.gz or workstation-macos-arm64.zip.
+          Imaging workstation is workstation-windows-x64.zip, workstation-setup.exe, workstation-linux-x64.tar.gz or workstation-macos-arm64.zip.
+          For unattended Windows installation, keep Install-Workstation.cmd next to workstation-setup.exe and run Install-Workstation.cmd /s.
           The Apple silicon build is an ad hoc test build without notarization.
           The Linux archive needs GTK 4 and WebKitGTK 6.0 on the machine that runs it.
           Calibration evidence is in the precision-reports artifact. Synthetic fixtures measure the pipeline only.

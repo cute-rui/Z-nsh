@@ -141,6 +141,18 @@ function Studio() {
   const toolMode = signal("TIFF copy");
   const programs=signal<Record<string,string>>({});
   const reviewed = signal<Fields | null>(null);
+  const suggestions=signal<string[]|null>(null);
+  async function vendorDownloads(){
+    const pages:Record<string,string>={
+      "Transfer":"https://downloadcenter.nikonimglib.com/en/download/sw/279.html",
+      "Picture Control":"https://downloadcenter.nikonimglib.com/en/download/sw/279.html",
+      "Tethering":"https://downloadcenter.nikonimglib.com/en/download/sw/278.html",
+      "Camera setup":"https://downloadcenter.nikonimglib.com/en/download/sw/277.html"
+    };
+    try{
+      if(!pages[tool()]||!(await openUrl(pages[tool()])).opened)failure.set(t("Could not open the download center"));
+    }catch{failure.set(t("Could not open the download center"));}
+  }
   const toolOptions=() => ({mode:toolMode(),program:programs()[tool()]||"",copy:lookup("converted"),digest:reviewed()?.digest || ""});
   async function loadPrograms() {
     try {
@@ -476,6 +488,7 @@ function Studio() {
       if (event.progress) progress.set(event.progress + "  " + event.done + (event.total ? " / " + event.total : ""));
       if (event.message) notice.set(event.message);
       if (event.tool) reviewed.set(event.tool);
+      if(event.programs&&event.role===tool()&&event.library===page().root)suggestions.set(event.programs);
       if (event.viewer && event.token===String(viewId)) {
         viewer.set(event.viewer); lastSlide=Date.now();
         if(playing())projecting.set(true);
@@ -569,7 +582,7 @@ function Studio() {
   startup();
   function open(addressed:string[]=[]) {
     if (!root().trim()) { failure.set("Enter an absolute folder path"); return; }
-    destinationFile="";placeRequest++;places.set(null);copiedPlace.set("");
+    suggestions.set(null);destinationFile="";placeRequest++;places.set(null);copiedPlace.set("");
     watch.set(false); scope.set("Selection"); reviewed.set(null); recipes.set([]); recipe.set(null); allMatches.set(false);
     filters.set({...baseFilter,addressed}); history.set([""]); position.set(0);
     volumes.set(null);incoming.set([]);importReview.set("");uploadOffset.set(-1);importErrors.set([]);
@@ -835,9 +848,18 @@ function Studio() {
             <Text style={title()}>{t("External programs")}</Text>
             <Choices values={["Photo editor","Video editor","Print tool","Transfer","Tethering","Camera setup","Picture Control"]}
               value={tool()} choose={role => {
-                tool.set(role); reviewed.set(null);
+                suggestions.set(null);tool.set(role); reviewed.set(null);
                 toolMode.set(role==="Photo editor" || role==="Print tool" ? "TIFF copy" : role==="Video editor" ? "Original files" : "Launch only");
               }} />
+            <Button text="Find installed programs" press={()=>{
+              suggestions.set(null);reviewed.set(null);submit("findTools",{name:tool()});
+            }}/>
+            {suggestions()?.length===0?<Text style={small()}>{t("No matches in standard locations. Choose an installed program by path.")}</Text>:null}
+            {(suggestions()||[]).map(program=><Button literal text={program} press={()=>{
+              reviewed.set(null);programs.set({...programs(),[tool()]:program});
+            }}/>)}
+            {["Transfer","Tethering","Picture Control","Camera setup"].includes(tool())?
+              <Button text="Nikon Download Center" press={vendorDownloads}/>:null}
             <Field label="Program · absolute path" value={programs()[tool()]||""}
               change={program => {programs.set({...programs(),[tool()]:program});reviewed.set(null);}} />
             <Text style={small()}>{t("Only choose trusted installed programs. Program paths stay on this device.")}</Text>

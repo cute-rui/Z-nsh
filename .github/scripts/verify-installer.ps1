@@ -37,8 +37,9 @@ if ($LASTEXITCODE) { throw "Failed to compile the full installer" }
 $folder = Join-Path $env:RUNNER_TEMP "Studio trial"
 $setup = Join-Path $PWD "dist\workstation-setup.exe"
 $argsSilent = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-"
-$install = Start-Process $setup -ArgumentList "$argsSilent /DIR=""$folder""" -Wait -PassThru
-if ($install.ExitCode) { throw "Install failed" }
+Copy-Item tools/windows-integration/Install-Workstation.cmd dist/
+& .\dist\Install-Workstation.cmd /s "$folder"
+if ($LASTEXITCODE) { throw "Install failed" }
 $registrations = @(
     'HKCU:\Software\Classes\Directory\shell\ZnshWorkstation\command',
     'HKCU:\Software\Classes\SystemFileAssociations\image\shell\ZnshWorkstation\command',

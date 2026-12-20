@@ -8,7 +8,7 @@ A local process can start the installed application with `--znsh-open` followed 
 
 ### Windows installation
 
-The per-user Windows x64 installer accepts the [Inno Setup unattended switches](https://jrsoftware.org/ishelp/topic_setupcmdline.htm). For a new installation without integrations, run this command from a terminal and wait for the installer to finish.
+Keep `Install-Workstation.cmd` beside `workstation-setup.exe` and run `Install-Workstation.cmd /s`. A quoted destination is an optional second argument. The per-user Windows x64 installer also accepts the [Inno Setup unattended switches](https://jrsoftware.org/ishelp/topic_setupcmdline.htm). For a new installation without integrations, run this command from a terminal and wait for the installer to finish.
 
 ```powershell
 Start-Process .\workstation-setup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /TASKS=""' -Wait
@@ -28,6 +28,10 @@ $studio = New-Object -ComObject NxView.Application
 $studio.OpenFolder('C:\Photos\Trip')
 $studio.SelectItems(@('C:\Photos\Trip\Bay.NEF', 'C:\Photos\Trip\Bay.jpg'))
 ```
+
+### Other imaging tools
+
+Under **Tools**, choose a role and **Find installed programs**. The workstation looks for recognized native filenames in standard installation directories. Name matching does not prove publisher identity. Select a suggestion or enter a trusted absolute path and review the arguments and executable hash. Transfer and tethering enable the existing folder watcher. The download links open the manufacturer's pages for [NX Studio](https://downloadcenter.nikonimglib.com/en/download/sw/279.html), [NX Tether](https://downloadcenter.nikonimglib.com/en/download/sw/278.html) and [Wireless Transmitter Utility](https://downloadcenter.nikonimglib.com/en/download/sw/277.html). Configure the camera in the vendor application. Proprietary profile import requires a compatible format.
 
 ### Camera import
 

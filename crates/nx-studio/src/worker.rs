@@ -481,6 +481,12 @@ impl Worker {
                 self.send(json!({"sheet":result}));
                 return Ok(());
             }
+            "findTools" => {
+                self.reviewed_tool = Value::Null;
+                let programs = crate::external::installed(&session.root, name)?;
+                self.send(json!({"programs":programs,"role":name,"library":session.root}));
+                return Ok(());
+            }
             "inspectTool" => {
                 self.reviewed_tool = Value::Null;
                 let preview = request.tool.inspect(session, paths)?;

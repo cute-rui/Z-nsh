@@ -2,6 +2,8 @@
 //! an installed product or camera model, never a verification key or URL.
 mod reuse;
 mod watch;
+#[cfg(windows)]
+mod windows;
 use crate::{client, endpoint, engine::guard_link, now, read_limited, Error, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ring::signature::{self, UnparsedPublicKey};
@@ -381,7 +383,28 @@ fn stage(
     Ok((path, reused))
 }
 
+fn rollback(catalog: &Catalog, installed: &Installed, entry: &Entry) -> Option<Entry> {
+    if entry.platform != "windows"
+        || entry.product != installed.id
+        || entry.build <= installed.build
+    {
+        return None;
+    }
+    let mut choices = catalog.entries.iter().filter(|e| {
+        e.platform == "windows"
+            && e.product == installed.id
+            && e.build == installed.build
+            && e.sha256 != entry.sha256
+            && e.rollout
+                .as_ref()
+                .is_none_or(|p| p.channel == option_env!("ZNSH_UPDATE_CHANNEL").unwrap_or("stable"))
+    });
+    let candidate = choices.next()?;
+    choices.next().is_none().then(|| candidate.clone())
+}
 struct Offer {
+    rollback: Option<Entry>,
+    prepared: bool,
     reused: u64,
     required: bool,
     entry: Entry,
@@ -392,9 +415,15 @@ struct Offer {
 impl Offer {
     fn status(&self, install: bool) -> Value {
         let e = &self.entry;
+        #[cfg(windows)]
+        let desktop = windows::enabled();
+        #[cfg(not(windows))]
+        let desktop = false;
         json!({"state":if self.verified.is_some(){"Verified"}else{"Available"},
             "required":self.required,"expires":self.expires,"model":if e.platform=="firmware"{e.product.as_str()}else{""},
             "product":e.product,"version":e.version,"size":e.size,"notes":e.notes,
+            "previous":if desktop {self.rollback.as_ref().map(|r|r.size)}else{None},
+            "prepared":self.prepared,
             "path":self.verified,"reused":self.reused,"install":install&&self.verified.is_some()&&e.platform=="android"})
     }
 }
@@ -426,10 +455,16 @@ impl Releases {
         std::thread::spawn(move || {
             let mut offer: Option<Offer> = None;
             let mut watching = false;
+            #[cfg(windows)]
+            let mut scheduled: Option<Value> = None;
             while let Ok(mut r) = rx.recv() {
                 use nx_core::diagnostics::{Area, Operation};
                 let op = Operation::start(Area::Update, &r.action);
                 let result = (|| {
+                    #[cfg(windows)]
+                    if let Some(status) = &scheduled {
+                        return Ok(status.clone());
+                    }
                     if !configured {
                         return Ok(json!({"state":"Unconfigured"}));
                     }
@@ -458,6 +493,8 @@ impl Releases {
                             return Ok(json!({"state":"Current"}));
                         };
                         offer = Some(Offer {
+                            rollback: rollback(&catalog, &installed, &entry),
+                            prepared: false,
                             reused: 0,
                             required: entry
                                 .rollout
@@ -485,6 +522,24 @@ impl Releases {
                             )?;
                             selected.reused = reused;
                             selected.verified = Some(path);
+                        }
+                        #[cfg(windows)]
+                        "release.prepare" if windows::enabled() && selected.verified.is_some() => {
+                            let previous =
+                                selected.rollback.as_ref().ok_or(Error::InvalidConfig)?;
+                            stage(&selected.dir, previous, &stopping, &shared, None)?;
+                            selected.prepared = true;
+                        }
+                        #[cfg(windows)]
+                        "release.install"
+                            if selected.entry.platform == "windows" && selected.prepared =>
+                        {
+                            let message = windows::schedule(selected)?;
+                            let mut view = selected.status(false);
+                            view["message"] = json!(message);
+                            view["scheduled"] = json!(true);
+                            scheduled = Some(view.clone());
+                            return Ok(view);
                         }
                         "release.install" if selected.entry.platform == "android" => {
                             let path = selected.verified.as_ref().ok_or(Error::Integrity)?;
@@ -742,6 +797,34 @@ mod tests {
         assert!(verify(&envelope(&pair, &catalog), &key).is_err());
         Ok(())
     }
+    #[test]
+    fn rollback_offer_requires_the_same_product_and_the_exact_installed_build() {
+        let installed = Installed {
+            id: "org.example.camera".into(),
+            build: 8,
+        };
+        let mut next = release();
+        next.platform = "windows".into();
+        let mut previous = next.clone();
+        previous.build = 8;
+        previous.sha256 = "e".repeat(64);
+        let mut c = Catalog {
+            schema: 1,
+            expires: now() + 60,
+            features: None,
+            entries: vec![next.clone(), previous.clone()],
+        };
+        assert_eq!(rollback(&c, &installed, &next).unwrap().build, 8);
+        c.entries.push(previous);
+        assert!(rollback(&c, &installed, &next).is_none());
+        c.entries[1].build = 7;
+        c.entries[2].platform = "android".into();
+        assert!(rollback(&c, &installed, &next).is_none());
+        c.entries[2].platform = "windows".into();
+        c.entries[2].product = "other".into();
+        assert!(rollback(&c, &installed, &next).is_none());
+    }
+
     #[test]
     fn resume_at_verified_range_and_refuse_corrupt_payloads() -> Result<()> {
         let dir = tempfile::tempdir()?;

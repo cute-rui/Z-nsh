@@ -4,6 +4,15 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Keep the current installer for rollback":["保留当前安装包以便回滚", "復元用に現行インストーラーを保存"],
+  "The update runs after you quit. If setup fails, it will try to reinstall this version.":["退出后开始更新。安装失败时会尝试重新安装当前版本。", "終了後に更新します。失敗した場合は現在のバージョンの再インストールを試みます。"],
+  "Download rollback package":["下载回滚安装包", "復元用パッケージをダウンロード"],
+  "Install on exit":["退出后安装", "終了時にインストール"],
+  "Both installers verified. Finish work and quit within 15 minutes to update.":["新旧安装包均已验证。请在 15 分钟内完成工作并退出以开始更新。", "両方のインストーラーを検証しました。15 分以内に作業を終えて終了してください。"],
+  "Could not open the download center":["无法打开下载中心", "ダウンロードセンターを開けませんでした"],
+  "Find installed programs":["查找已安装的程序", "インストール済みのソフトを探す"],
+  "Nikon Download Center":["尼康下载中心", "ニコン ダウンロードセンター"],
+  "No matches in standard locations. Choose an installed program by path.":["常用位置未找到匹配项，请输入已安装程序的路径。", "標準の場所に見つかりません。インストール先のパスを指定してください。"],
   "System theme":["跟随系统", "システム設定"],
   "Light theme":["浅色主题", "ライトテーマ"],
   "Dark theme":["深色主题", "ダークテーマ"],
