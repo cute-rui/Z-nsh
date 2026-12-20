@@ -67,6 +67,10 @@ impl Worker {
             if initial["total"] != 0 {
                 self.send(json!({"page":initial,"jobs":catalog.jobs()?}));
             }
+            match catalog.preferences(){
+                Ok(settings)=>self.send(json!({"preferences":settings})),
+                Err(_)=>self.send(json!({"error":"Unsupported library preferences. The settings file was preserved."})),
+            }
             self.session = Some(catalog);
         }
         let cancel = self.cancel.clone();
@@ -126,6 +130,35 @@ impl Worker {
                     obj.retain(|k, _| k == "styleId" || k == "adjust");
                     session.edit(paths, &patch, "preset")?;
                 }
+            }
+            "preferences" | "settingsExport" | "settingsImport" => {
+                if request.action == "settingsImport" {
+                    ensure!(request.target.is_absolute(), "Choose a settings file");
+                    let prefs = crate::preferences::Preferences::from_path(&request.target)?;
+                    self.send(json!({"preferences":prefs,"message":"Imported for review. Save to apply on other devices."}));
+                } else {
+                    let prefs = serde_json::from_value(request.patch)?;
+                    session.save_preferences(
+                        &prefs,
+                        (request.action == "settingsExport").then_some(request.target.as_path()),
+                    )?;
+                    self.send(json!({"message":"Settings saved"}));
+                }
+                return Ok(());
+            }
+            "saveMetadata" => {
+                session.save_metadata(name, &request.patch)?;
+                self.send(json!({"message":"Metadata template saved"}));
+                return Ok(());
+            }
+            "previewMetadata" => {
+                self.send(json!({"metadata":session.metadata_template(name)?}));
+                return Ok(());
+            }
+            "table" => {
+                let n = session.export_table(paths, &request.target, name)?;
+                self.send(json!({"message":format!("Exported {n} rows")}));
+                return Ok(());
             }
             "sheet" | "print" => {
                 let target = (request.action == "print").then_some(request.target.as_path());

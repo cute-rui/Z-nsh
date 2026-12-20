@@ -60,3 +60,4 @@ mod worker;
 pub use worker::Studio;
 
 pub mod presentation;
+pub mod preferences;

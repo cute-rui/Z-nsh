@@ -1,3 +1,4 @@
+import { bindings } from "./Shortcuts";
 import { expect, open, test } from "nsh/test";
 
 test("starts empty and exposes library workflows", async () => {
@@ -25,4 +26,17 @@ test("private sync exposes storage choices and the linked editing notice", async
   expect(app.texts()).toContain("Private Git · HTTPS");
   expect(app.texts()).toContain("S3");
   expect(app.texts()).toContain("WebDAV");
+});
+
+test("shortcut editor rejects a collision with a default command", async () => {
+  const app = await open("./App.tsx", {height: 960, width: 1280, platform:"linux"});
+  await app.press("text:Settings");
+  expect(app.texts()).toContain("Library preferences");
+  expect(app.texts()).toContain("Next photo   arrowright");
+  const commands = [{ action:"Next photo", key:"arrowright", run:() => {} },
+    { action:"Previous photo", key:"arrowleft", run:() => {} }];
+  let rejected = false;
+  try { bindings(commands, {"Next photo":"ArrowLeft"}); } catch { rejected = true; }
+  expect(rejected).toBe(true);
+  expect(bindings(commands, {"Next photo":"shift+ctrl+N"}).get("ctrl+shift+n")?.action).toBe("Next photo");
 });

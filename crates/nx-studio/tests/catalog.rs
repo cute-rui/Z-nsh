@@ -92,3 +92,55 @@ fn stale_edit_and_newer_database_are_never_overwritten() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn portable_preferences_and_templates_reopen_and_table_export_quotes_metadata() -> Result<()> {
+    use nx_studio::preferences::Preferences;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::write(root.join("sea.jpg"), b"metadata only")?;
+    let mut library = Catalog::open(root)?;
+    library.scan(|_| true)?;
+    let mut prefs = Preferences {
+        language: "日本語".into(),
+        thumbnails: 188,
+        ..Default::default()
+    };
+    prefs.shortcuts.insert("Next photo".into(), "ctrl+n".into());
+    library.save_preferences(&prefs, None)?;
+    prefs
+        .shortcuts
+        .insert("First photo".into(), "CTRL+N".into());
+    assert!(library.save_preferences(&prefs, None).is_err());
+    prefs.shortcuts.clear();
+    prefs.monitor = "/private/monitor.icc".into();
+    assert!(library.save_preferences(&prefs, None).is_err());
+    let patch = json!({"author":"=disallowed","rights":"A, \"B\"","caption":null});
+    assert!(library
+        .save_metadata("Leak", &json!({"access_token":"fake"}))
+        .is_err());
+    library.save_metadata("Byline", &patch)?;
+    drop(library);
+    let library = Catalog::open(root)?;
+    let loaded = library.preferences()?;
+    assert_eq!(loaded.language, "日本語");
+    assert_eq!(loaded.thumbnails, 188);
+    assert_eq!(loaded.shortcuts.len(), 1);
+    let backup = root.join("prefs.json");
+    library.save_preferences(&loaded, Some(&backup))?;
+    assert_eq!(Preferences::from_path(&backup)?.language, loaded.language);
+    let applied = library.metadata_template("Byline")?;
+    let paths = ["sea.jpg".to_string()];
+    library.edit(&paths, &json!({"caption":"obsolete"}), "edit")?;
+    library.edit(&paths, &applied, "edit")?;
+    let csv = root.join("assets.csv");
+    assert_eq!(
+        library.export_table(&paths, &csv, "path,caption,author,rights")?,
+        1
+    );
+    let text = fs::read_to_string(&csv)?;
+    assert!(!text.contains("obsolete"));
+    assert!(text.contains("'=disallowed") && text.contains("A, \"\"B\"\""));
+    assert!(library.export_table(&[], &csv, "path").is_err());
+    Ok(())
+}

@@ -1,3 +1,4 @@
+import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
 import { SyncPanel } from "sync-panel";
 import { CloudSync, Workstation } from "workstation-render";
 import { cleanup, Image, mount, openUrl, Scroll, signal, Text, Video, View, type VideoRef } from "nsh";
@@ -86,7 +87,7 @@ function Studio() {
   const thumbnail = signal<Record<string, string>>({});
   const jobs = signal<Job[]>([]);
   const filters = signal<Fields>({...baseFilter});
-  const fields = signal<Fields>({rows: "3", columns: "2", margin: "10", gutter: "4", dpi: "300", fps: "30", seconds: "4", cache: "2048", folder: "{date}/{camera}", rename: "{stem}", exportName: "{stem}-{seq}", length: "2048"});
+  const fields = signal<Fields>({shortcut: "arrowright", tableColumns: "path,format,camera,lens,shot_at,iso,aperture,rating,label", rows: "3", columns: "2", margin: "10", gutter: "4", dpi: "300", fps: "30", seconds: "4", cache: "2048", folder: "{date}/{camera}", rename: "{stem}", exportName: "{stem}-{seq}", length: "2048"});
   const lookup = (name: string) => fields()[name] || "";
   const change = (name: string, v: string) => fields.set({...fields(), [name]: v});
   const field = (name: string, label: string) => <Field value={lookup(name)} label={label} change={v => change(name, v)} />;
@@ -133,6 +134,89 @@ function Studio() {
     selected.set([photos[(i + 1) % photos.length].path]);
     lastSlide = Date.now(); view();
   }
+  const gap = signal(9);
+  const custom = signal<Keymap>({});
+  const binding = signal("Next photo");
+  const metadata = signal<Fields>({});
+  const language = signal("English");
+  const commands: Binding[] = [];
+  function bind(action: string, key: string, run: () => void) { commands.push({action, key, run}); }
+  bind("Next photo", "arrowright", () => move(1));
+  bind("Previous photo", "arrowleft", () => move(-1));
+  bind("First photo", "home", () => move(-48));
+  bind("Last photo", "end", () => move(48));
+  bind("Next page", "pagedown", () => filter({offset: page().offset + 48}));
+  bind("Previous page", "pageup", () => filter({offset: Math.max(0, page().offset - 48)}));
+  bind("Focus", "f", () => expanded.set(!expanded()));
+  bind("Close viewer", "escape", () => {expanded.set(false);stopViewing();});
+  bind("View selection", "enter", view);
+  bind("Before or after", "space", () => {before.set(!before());view();});
+  bind("Show grid", "g", () => {stopViewing();layout.set("Grid");});
+  bind("Show list", "l", () => {stopViewing();layout.set("List");});
+  bind("Toggle EXIF", "i", () => extra.set(!extra()));
+  bind("Multi-select", "m", () => multi.set(!multi()));
+  bind("Select page", "ctrl+a", () => selected.set(page().files.map(a => a.path)));
+  bind("Deselect", "ctrl+d", () => selected.set([]));
+  bind("Undo", "ctrl+z", () => apply("undo"));
+  bind("Redo", "ctrl+shift+z", () => apply("redo"));
+  bind("Copy adjustments", "ctrl+c", () => clipboard.set(edits().adjust || {}));
+  bind("Paste adjustments", "ctrl+v", () => {if (clipboard()) apply("paste", {patch: clipboard()});});
+  bind("Reset adjustments", "ctrl+backspace", () => apply("reset"));
+  bind("Clear label", "backspace", () => edit({label:null}));
+  bind("Protect", "p", () => edit({protect: !edits().protect}));
+  bind("Refresh", "f5", () => submit("scan"));
+  bind("Sort direction", "d", () => filter({descending: !filters().descending}));
+  bind("Include subfolders", "s", () => filter({children: !filters().children}));
+  bind("Clear filters", "alt+escape", () => {filters.set({...baseFilter}); filter({});});
+  bind("Larger thumbnails", "arrowup", () => edge.set(Math.min(256,edge()+24)));
+  bind("Smaller thumbnails", "arrowdown", () => edge.set(Math.max(80,edge()-24)));
+  bind("Parent folder", "alt+arrowup", () => navigate(filters().folder.split("/").slice(0,-1).join("/")));
+  stars.forEach(n => {
+    bind("Rate " + n, String(n), () => edit({rating:n}));
+    bind("Minimum rating " + n, "alt+" + n, () => filter({rating:n}));
+  });
+  labels.forEach(n => {
+    bind("Label " + n, "shift+" + n, () => edit({label:n}));
+    bind("Filter label " + n, "ctrl+" + n, () => filter({label:n}));
+  });
+  ["Name","Capture","Modified","Size","Type","Rating","Label","ISO","Shutter","Focal"].forEach((s,i) =>
+    bind("Sort by " + s,"ctrl+alt+" + i,() => filter({sort:s})));
+  [...editable, "RAW","HEIF","Video","Audio"].forEach((s,i) =>
+    bind("Show " + s,"ctrl+shift+" + i,() => filter({format:s})));
+  ["Folders","Search","Import","Cache","Settings"].forEach((s,i) =>
+    bind("Open " + s,"alt+f" + (i+6),() => {expanded.set(false);left.set(s);}));
+  ["Edit","Info","Export","Tasks","Print","Video","Show"].forEach((s,i) =>
+    bind("Panel " + s,"ctrl+f" + (i+1),() => {expanded.set(false);right.set(s);}));
+  ["Fit","50%","100%","200%"].forEach((s,i) =>
+    bind("Zoom " + s,"alt+shift+" + i,() => {zoom.set(s);view();}));
+  [...tone,...details].forEach((k,i) => {
+    const letter = "ebchswkaturpndqlvzxy"[i];
+    for (const sign of [-1,1]) {
+      bind((sign > 0 ? "Increase " : "Decrease ") + k, (sign > 0 ? "alt+shift+" : "alt+") + letter,
+        () => {if (renderable()) adjust(k, +(value(k) + sign * step(k)).toFixed(2));});
+    }
+  });
+  function setBindings(keymap: Keymap) {
+    try {
+      bindings(commands,keymap);
+      custom.set(keymap);
+      failure.set("");
+      return true;
+    } catch (e) { failure.set(String(e)); return false; }
+  }
+  function preferences(p: Fields) {
+    if (!setBindings(p.shortcuts)) return;
+    language.set(p.language); edge.set(p.thumbnails); gap.set(p.gap); extra.set(p.info); layout.set(p.grid);
+    change("display",p.monitor); change("printer",p.printer); change("seconds",String(p.seconds));
+    output.set({...output(),space:p.color_space}); sheet.set({...sheet(),loop:p.loop_show});
+  }
+  function saveSettings(action: string) {
+    submit(action,{target: lookup("settingsFile"),patch: {
+      version:1, language:language(), thumbnails:edge(), gap:gap(), grid:layout(), info:extra(),
+      color_space:output().space, monitor:lookup("display"), printer:lookup("printer"),
+      shortcuts:custom(), seconds:Number(lookup("seconds")), loop_show:!!sheet().loop,
+    }});
+  }
   const pending = signal(0);
   function submit(action: string, options: Fields = {}) {
     failure.set("");
@@ -157,6 +241,8 @@ function Studio() {
       if (event.message) notice.set(event.message);
       if (event.viewer) {viewer.set(event.viewer); lastSlide = Date.now();}
       if (event.jobs) jobs.set(event.jobs);
+      if (event.preferences) preferences(event.preferences);
+      if (event.metadata) metadata.set(event.metadata);
       if (event.page) {
         page.set(event.page);
         thumbnail.set({});
@@ -246,7 +332,7 @@ function Studio() {
             <Button text="Open" active press={open} />
             <Button text="Refresh" press={() => submit("scan")} />
           </View>
-          <Choices values={["Folders", "Search", "Import", "Cache"]} value={left()} choose={v => left.set(v)} />
+          <Choices values={["Folders", "Search", "Import", "Cache", "Settings"]} value={left()} choose={v => left.set(v)} />
           {left() === "Folders" ? <View style={{gap: 8}}>
             <View style={row}>
               <Button text="Back" press={() => { if (position() > 0) navigate(history()[position() - 1], position() - 1); }} />
@@ -298,6 +384,33 @@ function Studio() {
             <Text style={small}>Matching files are skipped. Other name collisions get a numeric suffix. Copies are verified before import.</Text>
             <Button text="Start import" active press={() => ingest("import")} />
           </View> : null}
+          {left() === "Settings" ? <View style={{gap: 9}}>
+            <Text style={title}>Library preferences</Text>
+            <Text style={small}>Save layout, spacing, profile paths, slideshow and shortcut changes across devices.</Text>
+            <View style={row}>
+              <Button text="−" press={() => gap.set(Math.max(0,gap()-2))} />
+              <Text style={small}>{gap() + " px spacing"}</Text>
+              <Button text="+" press={() => gap.set(Math.min(32,gap()+2))} />
+            </View>
+            <Button text="Save settings" active press={() => saveSettings("preferences")} />
+            {field("settingsFile","Settings JSON · absolute path")}
+            <View style={row}>
+              <Button text="Import file" press={() => saveSettings("settingsImport")} />
+              <Button text="Export file" press={() => saveSettings("settingsExport")} />
+            </View>
+            <Text style={title}>{commands.length + " shortcuts"}</Text>
+            <Text style={small}>Use these keys in the image area. Select a command below to change it.</Text>
+            {field("shortcut",binding())}
+            <View style={row}>
+              <Button text="Assign" press={() => setBindings({...custom(),[binding()]:lookup("shortcut")})} />
+              <Button text="Defaults" press={() => setBindings({})} />
+            </View>
+            {field("findKey","Find command")}
+            {commands.filter(c => c.action.toLowerCase().includes(lookup("findKey").toLowerCase())).map(c =>
+              <Button text={c.action + "   " + (custom()[c.action] || c.key)} active={binding() === c.action} press={() => {
+                binding.set(c.action);change("shortcut",custom()[c.action] || c.key);
+              }} />)}
+          </View> : null}
           {left() === "Cache" ? <View style={{gap: 10}}>
             <Text style={title}>{(page().cache / 1048576).toFixed(1) + " MiB in use"}</Text>
             {field("cache", "Preview limit · MiB")}
@@ -308,13 +421,8 @@ function Studio() {
       </View> : null}
       <View style={{flex: 1, backgroundColor: "#152425", gap: 8, padding: 12}}
         onKeyDown={e => {
-          if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
-          if (e.key === "ArrowLeft") move(-1);
-          if (e.key === "ArrowRight") move(1);
-          if (e.key === "Escape") { expanded.set(false); stopViewing(); }
-          if (e.key.toLowerCase() === "f") expanded.set(!expanded());
-          if (e.key === "Enter" && selected().length) view();
-          if (/^[0-5]$/.test(e.key) && selected().length) edit({rating: Number(e.key)});
+          const command = bindings(commands,custom()).get(chord(e));
+          if (command) command.run();
         }}>
         <View style={row}>
           <Choices values={["Grid", "List"]} value={viewer().length || media() ? "" : layout()} choose={v => {layout.set(v); stopViewing();}} />
@@ -369,7 +477,7 @@ function Studio() {
             <Text style={{fontSize: 23, color: "#ffffff"}}>{page().root ? "No matches" : "Your photo library"}</Text>
             <Text style={{color: "#c5d6d3"}}>{page().root ? "Choose another folder or clear search filters." : "Enter a library path to index photos or import a card. Originals stay in place."}</Text>
           </View> : null}
-          <View style={{...row, alignItems: "flex-start", gap: 9}}>
+          <View style={{...row, alignItems: "flex-start", gap: gap()}}>
             {page().files.map(a => <View role="button" onPress={() => select(a.path)} style={{
               padding: 7, borderRadius: 7, backgroundColor: selected().includes(a.path) ? "#097568" : "#26393b",
               width: layout() === "Grid" ? edge() + 14 : "100%", flexDirection: layout() === "Grid" ? "column" : "row", gap: 6,
@@ -490,6 +598,26 @@ function Studio() {
                 }} />
               </View>
             )}
+            <Text style={title}>Metadata templates</Text>
+            {field("metadataName","Template name")}
+            {field("metadataFields","Fields as JSON · null clears a field")}
+            <Button text="Copy current fields" press={() => {
+              const values: Fields = {};
+              for (const k of ["author","rights","subject","caption","headline","gps","captureTime"]) if (edits()[k] !== undefined) values[k] = edits()[k];
+              change("metadataFields",JSON.stringify(values));
+            }} />
+            <View style={row}>
+              <Button text="Save template" press={() => parse(lookup("metadataFields"),patch => submit("saveMetadata",{name:lookup("metadataName"),patch}))} />
+              <Button text="Preview fields" press={() => submit("previewMetadata",{name:lookup("metadataName")})} />
+            </View>
+            {Object.keys(metadata()).length ? <View style={{gap: 7}}>
+              <Text style={small}>{JSON.stringify(metadata())}</Text>
+              <Button text={"Apply to " + selected().length + " selected"} press={() => edit(metadata())} />
+            </View> : null}
+            <Text style={title}>Export metadata</Text>
+            {field("tableColumns","Columns · separated by commas")}
+            {field("tablePath","New CSV or TXT · absolute path")}
+            <Button text={selected().length ? "Export selected rows" : "Export entire catalog"} press={() => submit("table",{target:lookup("tablePath"), name:lookup("tableColumns")})} />
             <Text style={title}>EXIF</Text>
             {Object.entries(active()?.exif || {}).map(([k, v]) => <Text style={small}>{k + "   " + String(v)}</Text>)}
           </View> : null}
