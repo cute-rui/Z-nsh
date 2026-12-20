@@ -11,6 +11,10 @@
       "path": "../sync-panel"
     }
   },
+  "fileTypes": [
+    { "name": "Camera photos", "extensions": ["jpg","jpeg","png","tif","tiff","bmp","webp","heic","heif","nef","nrw","dng"], "mimeTypes": ["image/*"] },
+    { "name": "Camera videos", "extensions": ["mov","mp4","avi","m4v","mkv"], "mimeTypes": ["video/*"] }
+  ],
   "android": { "libraries": ["android/radio.aar"], "allowBackup": false },
   "capabilities": {
     "picker": true

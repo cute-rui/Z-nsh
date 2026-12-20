@@ -90,6 +90,40 @@ wait_for("Saved cameras")
 # A larger system type size moves navigation into the scrollable body.
 # Relaunch to exercise a cold start with the changed configuration.
 pkg = "com.example.cameracompanion"
+# Share a screenshot from this same disposable runner. Give the app a single
+# content URI, then use the review action to put a copy into its own library.
+source="/sdcard/Pictures/znsh-fixture.png"
+subprocess.run(["adb","shell","mkdir","-p","/sdcard/Pictures"],check=True)
+subprocess.run(["adb","push","android-home.png",source],check=True)
+subprocess.run(["adb","shell","am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+                "-d","file://"+source],check=True)
+for _ in range(14):
+    result=subprocess.check_output(["adb","shell","content","query","--uri","content://media/external/images/media",
+                                    "--projection","_id:_display_name"],text=True)
+    match=re.search(r"_id=(\d+), _display_name=znsh-fixture.png",result)
+    if match:
+        break
+    time.sleep(.6)
+else:
+    raise AssertionError("Emulator MediaStore failed to index the fixture")
+uri="content://media/external/images/media/"+match.group(1)
+subprocess.run(["adb","shell","am","start","-W","-a","android.intent.action.SEND","--grant-read-uri-permission",
+                "-t","image/png","-d",uri,"--eu","android.intent.extra.STREAM",uri,"-p",pkg],check=True)
+wait_for("Shared files in Library")
+wait_for("znsh-fixture.png")
+for attempt in range(4):
+    if any(label(n)=="Import shared copies" for n in nodes):
+        break
+    subprocess.run(["adb","shell","input","swipe",str(width//2),str(height*4//5),
+                    str(width//2),str(height*3//5),"550"],check=True)
+    wait_for("Library")
+tap("Import shared copies")
+tap("Cameras")
+wait_for("Saved cameras")
+tap("Library")
+wait_for("Local library  ·  1")
+tap("Cameras")
+wait_for("Saved cameras")
 try:
     subprocess.run(["adb","shell","settings","put","system","font_scale","2.0"],check=True)
     subprocess.run(["adb","shell","cmd","uimode","night","yes"],check=True)

@@ -363,3 +363,101 @@ fn import_conflicts_card_templates_presets_and_recovery() -> Result<()> {
     assert!(plan.summary().is_err());
     Ok(())
 }
+
+#[test]
+fn shared_cache_import_is_limited_to_reviewed_media() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let cache = tempfile::tempdir()?;
+    let folder = cache.path().join("nsh-shared-files");
+    let mut chosen = Vec::new();
+    for (index, name) in ["first", "second", "unrelated"].iter().enumerate() {
+        let dir = folder.join(name);
+        fs::create_dir_all(&dir)?;
+        let file = dir.join("same.jpg");
+        image::RgbImage::from_pixel(8, 8, image::Rgb([index as u8 * 80, 20, 50])).save(&file)?;
+        fs::write(file.with_extension("nxs"), "unexpected sidecar")?;
+        if index < 2 {
+            chosen.push(file.to_string_lossy().into_owned());
+        }
+    }
+    let mut catalog = Catalog::open(root.path())?;
+    let report = catalog.import_shared(&chosen, |_, _| true)?;
+    assert_eq!(report["total"], 2);
+    assert_eq!(report["imported"], 2);
+    let page = catalog.page(&Filter {
+        children: true,
+        ..Default::default()
+    })?;
+    assert_eq!(page["total"], 2);
+    for item in page["files"].as_array().unwrap() {
+        assert!(item["path"]
+            .as_str()
+            .unwrap()
+            .starts_with("Pictures/Shared/"));
+        assert!(item["problem"].is_null());
+    }
+    for missing in [
+        chosen[0].replace(".jpg", ".nxs"),
+        chosen[0].replace("first", "expired"),
+        chosen[1].clone(),
+    ] {
+        assert!(catalog
+            .import_shared(&[missing, chosen[1].clone()], |_, _| true)
+            .is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn phone_settings_are_reviewable_bounded_and_survive_desktop_saves() -> Result<()> {
+    use nx_studio::preferences::PhoneSettings;
+    let root = tempfile::tempdir()?;
+    let worker = Studio::start();
+    receive(&worker, json!({"action":"open","root":root.path()}), "page")?;
+    let phone = json!({"version":1,"language":"中文","quality":5,"reserve":128,"count":3,"interval":10,"grid":true});
+    let encoded = receive(
+        &worker,
+        json!({"action":"exportPhoneSettings","patch":phone}),
+        "phoneExport",
+    )?;
+    assert_eq!(
+        serde_json::from_str::<Value>(encoded.as_str().unwrap())?,
+        phone
+    );
+    let review = receive(
+        &worker,
+        json!({"action":"reviewPhoneSettings","patch":phone}),
+        "phoneReview",
+    )?;
+    assert_eq!(review, phone);
+    assert!(!root.path().join("settings/workstation.json").exists());
+    receive(
+        &worker,
+        json!({"action":"phoneSettings","patch":review}),
+        "preferences",
+    )?;
+    receive(
+        &worker,
+        json!({"action":"preferences","patch":{"language":"日本語","grid":"Map"}}),
+        "message",
+    )?;
+    let prefs = Catalog::open(root.path())?.preferences()?;
+    let saved = prefs.companion.unwrap();
+    assert_eq!((saved.quality, saved.interval), (5, 10));
+    assert_eq!(saved.language, "日本語");
+    for (key, value) in [
+        ("token", json!("private")),
+        ("camera", json!("address")),
+        ("root", json!("/data")),
+        ("version", json!(2)),
+        ("count", json!(0)),
+        ("interval", json!(90000)),
+    ] {
+        let mut bad = phone.clone();
+        bad[key] = value;
+        if let Ok(settings) = serde_json::from_value::<PhoneSettings>(bad) {
+            assert!(settings.validate().is_err());
+        }
+    }
+    Ok(())
+}

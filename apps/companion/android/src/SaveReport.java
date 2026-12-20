@@ -14,7 +14,8 @@ public final class SaveReport extends Activity {
         if (saved != null) return;
         Intent prompt = new Intent(Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType("application/json")
-            .putExtra(Intent.EXTRA_TITLE, "znsh-diagnostics.json");
+            .putExtra(Intent.EXTRA_TITLE, getIntent().getBooleanExtra("settings",false)
+                ? "znsh-settings.json" : "znsh-diagnostics.json");
         startActivityForResult(prompt, 1);
     }
 
@@ -37,7 +38,7 @@ public final class SaveReport extends Activity {
             } catch (Exception ignored) { saved = false; }
             final boolean success = saved;
             runOnUiThread(() -> {
-                Toast.makeText(this, success ? "Report saved" : "Could not save report", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, success ? "File saved" : "Could not save file", Toast.LENGTH_SHORT).show();
                 finish();
             });
         }).start();

@@ -160,6 +160,7 @@ public final class CameraRadio {
                     String report = data.getString("report");
                     if (report.length() > 128000) throw new IllegalArgumentException();
                     context.startActivity(new Intent(context, SaveReport.class).putExtra("report", report)
+                        .putExtra("settings",data.optBoolean("settings"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     return "{}";
                 case "join": join(cm, data.getString("ssid"), data.optString("password")); break;

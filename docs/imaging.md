@@ -62,3 +62,9 @@ The desktop Map uses [Natural Earth land polygons](https://www.naturalearthdata.
 Location edits use signed integer microdegrees in the shared sidecar. The Info panel copies the first selected location into an in-memory clipboard cleared on library change. Removing location clears the sidecar coordinates and masks both original coordinates and heading. Use original location restores the embedded fields. Like other edits, these actions apply to linked files. Index version 4 refreshes the embedded fields once after migration.
 
 An export with an override or removal skips the entire original EXIF block even when EXIF copying is enabled. Explicit XMP export can include the replacement coordinates. Removing a location does not scrub original files, cloud originals, old exports or history.
+
+## Android shares and settings
+
+Send an image or video from another Android app. Library lists the temporary copies and asks before importing them into Pictures/Shared. Incoming shares never trigger a camera transfer or register an arbitrary folder. On an active live view, open Library after shooting. Native Shell accepts at most 16 streams per share, 256 MiB per file and 512 MiB in total. Use the system Files picker for larger videos. Dismiss clears the review list. Temporary files remain subject to the system cache policy.
+
+Settings can export and review a small JSON document with language, JPEG quality, capture count and interval, preview grid and reserved space. Choose Apply settings to write imported values to the library. Existing desktop preferences are preserved. These fields participate in encrypted settings sync. Device access, connection records, automatic downloads and credentials are outside this file.

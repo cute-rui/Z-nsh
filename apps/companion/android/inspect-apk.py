@@ -18,8 +18,10 @@ for component in application:
     actions = {a.get(android+"name") for a in component.findall("intent-filter/action")}
     categories = {a.get(android+"name") for a in component.findall("intent-filter/category")}
     assert component.tag == "activity" and "android.intent.category.LAUNCHER" in categories, name
-    assert actions == {"android.intent.action.MAIN"}, (name, actions)
-    assert not component.findall("intent-filter/data"), name
+    assert actions == {"android.intent.action." + a for a in ("MAIN","SEND","SEND_MULTIPLE")}, (name,actions)
+    data = component.findall("intent-filter/data")
+    assert {node.get(android+"mimeType") for node in data} == {"image/*","video/*"}
+    assert all(set(node.attrib) == {android+"mimeType"} for node in data), name
     launcher.append(name)
 assert len(launcher) == 1, launcher
 permissions = {p.get(android+"name") for p in manifest.findall("uses-permission")}

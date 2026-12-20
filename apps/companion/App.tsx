@@ -1,9 +1,10 @@
+import { Application } from "nsh/desktop";
 import { palette, focusRing, highContrast, toggleContrast, byteSize, distance } from "sync-panel";
 import { CompareDialog, PhotoDialog, type PhotoFrame } from "./PhotoDialog";
 import process from "process";
 import { Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CameraLink, CloudSync, Gallery } from "companion-camera";
-import { fontScale, cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, type ScrollRef, signal, Storage, Text, View } from "nsh";
+import { fontScale, Picker, cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, type ScrollRef, signal, Storage, Text, View } from "nsh";
 import { Input } from "nsh/base";
 
 const cloud = new CloudSync();
@@ -123,8 +124,31 @@ function Companion() {
   const album = signal("");
   const password = signal("");
   const progress = signal("");
+  const phoneReview=signal<Data|null>(null);
+  const shared=signal<string[]>([]);
+  const acceptedShare=signal<string[]>([]);
+  let shareId=0;
   const picked=signal<Data>({});
   const ingestId=signal("");
+  function phoneSettings(){
+    return {version:1,language:language(),quality:quality(),reserve:Number(get("reserve")),
+      grid:grid(),count:Number(get("count")),interval:Number(get("interval"))};
+  }
+  async function readSettings(){
+    phoneReview.set(null);
+    try{
+      const [item]=await Picker.pickFiles({filters:[{name:"JSON",extensions:["json"]}],maxSize:8192});
+      if(!item)return;
+      if(!item.file)throw new Error();
+      local("reviewPhoneSettings",{patch:JSON.parse(await item.file.text())});
+    }catch{error.set(t("Unsupported companion settings file"));}
+  }
+  function importShare(){
+    if(!currentRoot()||ingestId()||!shared().length)return;
+    const token="shared-"+(++shareId);
+    acceptedShare.set([...shared()]);ingestId.set(token);
+    local("import",{scope:"shared",token,root:currentRoot(),paths:acceptedShare()});
+  }
   function discardPicker(){
     const id=picked().id;
     if(id)radio("releaseMedia",{id});
@@ -235,6 +259,11 @@ function Companion() {
       if (!raw) break;
       const event = JSON.parse(raw);
       if (event.error && ingestId()) ingestId.set("");
+      if(event.ingest?.post==="shared"&&event.ingest.token===ingestId()){
+        if(event.ingest.cancelled||event.ingest.errors.length)error.set(event.ingest.errors[0]||t("Import stopped"));
+        else shared.set(shared().filter(path=>!acceptedShare().includes(path)));
+        ingestId.set("");acceptedShare.set([]);
+      }
       if (event.ingest?.post==="picker") {
         if(event.ingest.cancelled||event.ingest.errors.length){
           ingestId.set("");
@@ -251,7 +280,16 @@ function Companion() {
       }
       if (event.jobs) exports.set(event.jobs);
       if (event.message) localMessage.set(event.message);
-      if (event.preferences) language.set(event.preferences.language);
+      if(event.phoneReview)phoneReview.set(event.phoneReview);
+      if(event.phoneExport)radio("report",{settings:true,report:event.phoneExport});
+      if (event.preferences){
+        language.set(event.preferences.language);
+        const phone=event.preferences.companion;
+        if(phone){
+          quality.set(phone.quality);grid.set(phone.grid);
+          set("reserve",String(phone.reserve));set("count",String(phone.count));set("interval",String(phone.interval));
+        }
+      }
       if(event.creditPreview) sample.set({token:event.token,src:event.creditPreview});
       if (event.trashRoot===page().root && event.localTrash) trash.set(event.localTrash);
       if (event.page) {
@@ -293,6 +331,13 @@ function Companion() {
     if (root()) openLibrary();
   }
   start();
+  if(platform.android){
+    cleanup(Application.on("openFiles",event=>{
+      // Keep a running capture in front. The user confirms the exact list in Library.
+      shared.set(Array.from(new Set([...shared(),...event.paths])).slice(0,64));
+      if(!state().recording&&!state().live) switchTab("Library");
+    }));
+  }
   function switchTab(name: string) {
     if (state().recording && name!=="Remote") {error.set(t("Stop recording before leaving Remote"));return;}
     if (name!=="Remote" && state().live) doCamera("live",{on:false});
@@ -328,6 +373,7 @@ function Companion() {
       {["Cameras", "Nearby", "Remote", "Card", "Library", "Tasks", "Settings"].map(s =>
         <Button text={s} active={tab() === s} press={() => switchTab(s)} />)}
     </View>
+    {shared().length&&tab()!=="Library"?<Text style={note()}>{t("Shared files in Library")+" · "+shared().length}</Text>:null}
     {error() ? <Text style={{fontSize: 14, color: palette().danger}}>{error()}</Text> : null}
     </View>;
   }
@@ -607,6 +653,16 @@ function Companion() {
         {tab() === "Library" ? <View style={{gap: 10}}>
           <View style={card()}>
             <Text style={title()}>{"Local library  ·  " + page().total}</Text>
+            {shared().length?<View style={{gap:6}}>
+              <Text style={title()}>{t("Shared files in Library")}</Text>
+              {shared().map(path=><Text style={note()}>{path.split("/").pop()}</Text>)}
+              <Text style={note()}>{t("Copies in synced folders follow your original upload policy.")}</Text>
+              <Text style={note()}>{currentRoot()+"/Pictures/Shared"}</Text>
+              {ingestId()?<Text style={note()}>{t("Preparing selected files")}</Text>:<View style={row}>
+                {currentRoot()?<Button active text="Import shared copies" press={importShare}/>:null}
+                <Button text="Dismiss" press={()=>shared.set([])}/>
+              </View>}
+            </View>:null}
             {platform.android&&currentRoot()?<View style={{gap:8}}>
               {picked().busy||ingestId()?<Text style={note()}>{t("Preparing selected files")}</Text>:
               picked().id?<View style={{gap:6}}>
@@ -763,7 +819,23 @@ function Companion() {
           <View style={row}>{["English","中文","日本語"].map(name =>
             <Button text={name} active={language() === name} press={() => language.set(name)} />)}</View>
           <Button text="High contrast" active={highContrast()} press={toggleContrast}/>
-          <Button text="Save settings" press={() => local("language", {name: language()})} />
+          <Button text="Save settings" press={() => local("phoneSettings", {patch: phoneSettings()})} />
+          {platform.android?<View style={{gap:7}}>
+            <Text style={note()}>{t("Transfer language, JPEG quality, grid, capture interval, count and space reserve. Accounts and connections stay on this device.")}</Text>
+            <View style={row}>
+              <Button text="Export phone settings" press={()=>local("exportPhoneSettings",{patch:phoneSettings()})}/>
+              <Button text="Import phone settings" press={readSettings}/>
+            </View>
+            {phoneReview()?<View style={{gap:5}}>
+              <Text style={note()}>{JSON.stringify(phoneReview(),null,2)}</Text>
+              <Text style={note()}>{t("Saving updates settings on synced devices.")}</Text>
+              <View style={row}>
+                <Button text="Apply settings" press={()=>{local("phoneSettings",{patch:phoneReview()});phoneReview.set(null);}}/>
+                <Button text="Cancel" press={()=>phoneReview.set(null)}/>
+              </View>
+            </View>:null}
+            {localMessage()?<Text style={note()}>{t(localMessage())}</Text>:null}
+          </View>:null}
           <Text style={title()}>{t("Storage and transfers")}</Text>
           <Field name="Library directory" value={root()} change={v => root.set(v)} />
           <Text style={note()}>{t("Changing the folder disconnects the camera. Use the same folder in Cloud sync to share edits.")}</Text>

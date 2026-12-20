@@ -10,6 +10,33 @@ use std::{
     path::Path,
 };
 
+/// The complete allowlist for the Android SAF export. Do not put network,
+/// account or camera identifiers in this type.
+#[derive(Deserialize, Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct PhoneSettings {
+    pub version: u32,
+    pub language: String,
+    pub quality: u8,
+    pub reserve: u32,
+    pub count: u32,
+    pub interval: u32,
+    pub grid: bool,
+}
+impl PhoneSettings {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.version == 1
+                && matches!(self.language.as_str(), "English" | "中文" | "日本語")
+                && (1..=5).contains(&self.quality)
+                && self.reserve <= 1_048_576
+                && (1..=10_000).contains(&self.count)
+                && (1..=86_400).contains(&self.interval),
+            "Invalid companion preferences"
+        );
+        Ok(())
+    }
+}
 #[derive(Deserialize, Serialize, Clone, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
@@ -25,6 +52,8 @@ pub struct Preferences {
     pub shortcuts: BTreeMap<String, String>,
     pub seconds: u32,
     pub loop_show: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub companion: Option<PhoneSettings>,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -41,12 +70,16 @@ impl Default for Preferences {
             shortcuts: BTreeMap::new(),
             seconds: 4,
             loop_show: false,
+            companion: None,
         }
     }
 }
 impl Preferences {
     pub fn validate(&self) -> Result<()> {
         ensure!(self.version == 1, "Unknown settings version");
+        if let Some(settings) = &self.companion {
+            settings.validate()?;
+        }
         ensure!(
             matches!(self.language.as_str(), "English" | "中文" | "日本語"),
             "Unsupported language"

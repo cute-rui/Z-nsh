@@ -230,6 +230,70 @@ impl Catalog {
     pub fn import(
         &mut self,
         plan: &Import,
+        progress: impl FnMut(usize, usize) -> bool,
+    ) -> Result<Value> {
+        self.import_plan(plan, None, progress)
+    }
+
+    // Android places each explicitly shared stream in its own temporary directory.
+    // Pass individual copies to the verified importer, never scan the shared cache.
+    pub fn import_shared(
+        &mut self,
+        paths: &[String],
+        progress: impl FnMut(usize, usize) -> bool,
+    ) -> Result<Value> {
+        ensure!(
+            (1..=64).contains(&paths.len()),
+            "Choose up to 64 shared files"
+        );
+        let mut groups = Vec::new();
+        let mut source = PathBuf::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for path in paths {
+            let file = Path::new(path);
+            let dir = file.parent().context("Missing share cache")?;
+            let cache = dir.parent().context("Missing share cache")?;
+            let name = file
+                .file_name()
+                .and_then(|s| s.to_str())
+                .context("Missing share name")?;
+            component(name)?;
+            ensure!(
+                cache.ends_with("nsh-shared-files")
+                    && file.is_absolute()
+                    && file.is_file()
+                    && !file.is_symlink()
+                    && !dir.is_symlink()
+                    && !cache.is_symlink()
+                    && (source.as_os_str().is_empty() || source == cache)
+                    && seen.insert(file.canonicalize()?)
+                    && !name.chars().any(char::is_control)
+                    && file.metadata()?.len() <= 256 << 20
+                    && matches!(
+                        super::catalog::format(file),
+                        Some("JPEG" | "PNG" | "TIFF" | "WebP" | "BMP" | "RAW" | "HEIF" | "Video")
+                    ),
+                "Unavailable or unsupported shared file"
+            );
+            source = cache.to_owned();
+            groups.push(SourceGroup {
+                files: vec![file.to_owned()],
+                sidecars: vec![],
+            });
+        }
+        let plan = Import {
+            source,
+            folder: "Pictures/Shared/{date}".into(),
+            template: "{stem}".into(),
+            ..Default::default()
+        };
+        self.import_plan(&plan, Some(groups), progress)
+    }
+
+    fn import_plan(
+        &mut self,
+        plan: &Import,
+        selected: Option<Vec<SourceGroup>>,
         mut progress: impl FnMut(usize, usize) -> bool,
     ) -> Result<Value> {
         let src = plan.source.canonicalize()?;
@@ -270,7 +334,10 @@ impl Catalog {
             crate::catalog::merge(&mut sample, &edits)?;
             nx_core::sidecar_bytes(&sample)?;
         }
-        let groups = plan.collect()?;
+        let groups = match selected {
+            Some(groups) => groups,
+            None => plan.collect()?,
+        };
         let total = groups.iter().map(|g| g.files.len()).sum::<usize>();
         let mut entries = vec![];
         let mut imported = vec![];

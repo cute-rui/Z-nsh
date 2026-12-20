@@ -278,6 +278,23 @@ impl Worker {
                     session.edit(&targets()?, &patch, "preset")?;
                 }
             }
+            "phoneSettings" | "reviewPhoneSettings" | "exportPhoneSettings" => {
+                let data: crate::preferences::PhoneSettings = serde_json::from_value(request.patch)
+                    .context("Unsupported companion settings file")?;
+                data.validate()?;
+                if request.action == "phoneSettings" {
+                    let mut prefs = session.preferences()?;
+                    prefs.language.clone_from(&data.language);
+                    prefs.companion = Some(data);
+                    session.save_preferences(&prefs, None)?;
+                    self.send(json!({"preferences":prefs,"message":"Settings saved"}));
+                } else if request.action == "exportPhoneSettings" {
+                    self.send(json!({"phoneExport":serde_json::to_string_pretty(&data)?}));
+                } else {
+                    self.send(json!({"phoneReview":data}));
+                }
+                return Ok(());
+            }
             "language" => {
                 let mut prefs = session.preferences()?;
                 prefs.language.clone_from(name);
@@ -291,7 +308,15 @@ impl Worker {
                     let prefs = crate::preferences::Preferences::from_path(&request.target)?;
                     self.send(json!({"preferences":prefs,"message":"Imported for review. Save to apply on other devices."}));
                 } else {
-                    let prefs = serde_json::from_value(request.patch)?;
+                    let mut prefs: crate::preferences::Preferences =
+                        serde_json::from_value(request.patch)?;
+                    // Desktop forms do not edit phone-specific fields.
+                    if prefs.companion.is_none() {
+                        prefs.companion = session.preferences()?.companion;
+                    }
+                    if let Some(phone) = &mut prefs.companion {
+                        phone.language.clone_from(&prefs.language);
+                    }
                     session.save_preferences(
                         &prefs,
                         (request.action == "settingsExport").then_some(request.target.as_path()),
@@ -501,13 +526,18 @@ impl Worker {
                 message = format!("{} files · {} bytes", stats["files"], stats["bytes"]);
             }
             "import" => {
-                if request.scope == "picker" {
+                if matches!(request.scope.as_str(), "picker" | "shared") {
                     ensure!(
                         session.root == request.root,
                         "Reopen the selected import destination"
                     );
                 }
-                let report = session.import(&request.import, |i, n| check("Importing", i, n))?;
+                let progress = |i, n| check("Importing", i, n);
+                let report = if request.scope == "shared" {
+                    session.import_shared(paths, progress)?
+                } else {
+                    session.import(&request.import, progress)?
+                };
                 message = format!(
                     "Imported {} of {} · {} failed · .znsh/import-report.json",
                     report["imported"], report["total"], report["failed"]
@@ -522,7 +552,7 @@ impl Worker {
                     .filter_map(|f| f["error"].as_str())
                     .take(5)
                     .collect::<Vec<_>>();
-                let _=events.send(json!({"ingest":{"paths":added,"errors":errors,"cancelled":report["cancelled"],"post":request.scope}}).to_string());
+                let _=events.send(json!({"ingest":{"paths":added,"errors":errors,"cancelled":report["cancelled"],"post":request.scope,"token":request.token}}).to_string());
             }
             "view" => {
                 ensure!(
