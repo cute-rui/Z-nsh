@@ -1964,6 +1964,7 @@ dependencies = [
  "base64 0.22.1",
  "image",
  "kamadak-exif",
+ "moxcms",
  "nx-contract",
  "nx-core",
  "nx-library",

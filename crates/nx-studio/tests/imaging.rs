@@ -75,3 +75,57 @@ fn jpeg_quality_resize_and_tiff8_round_trip() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn cube_axis_order_bypass_and_lab_and_icc_output() -> Result<()> {
+    use image::ImageDecoder;
+    let root = tempfile::tempdir()?;
+    let file = root.path().join("chart.tif");
+    let input = image::Rgb([7481u16, 15028, 31180]);
+    image::ImageBuffer::from_pixel(4, 4, input).save(&file)?;
+    let path = root.path().join("swap.cube");
+    let mut cube = String::from(
+        "TITLE \"Swap red and blue\"\nLUT_3D_SIZE 2\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n",
+    );
+    for b in 0..=1 {
+        for g in 0..=1 {
+            for r in 0..=1 {
+                cube.push_str(&format!("{b} {g} {r}\n"));
+            }
+        }
+    }
+    std::fs::write(&path, &cube)?;
+    let mut doc = json!({"schema":2,"editor":"Z/2","adjust":{"luts":[{"path":"swap.cube","mode":"rgb","bypass":false}]}});
+    let out = render(root.path(), &file, &doc, &Output::default())?;
+    assert_eq!(out.pixels[(0, 0)].0, [31180, 15028, 7481]);
+    doc["adjust"]["luts"][0]["mode"] = json!("lab");
+    let lab = render(root.path(), &file, &doc, &Output::default())?;
+    assert_ne!(lab.pixels, out.pixels);
+    doc["adjust"]["luts"][0]["bypass"] = json!(true);
+    std::fs::remove_file(&path)?;
+    assert_eq!(
+        render(root.path(), &file, &doc, &Output::default())?.pixels[(0, 0)],
+        input
+    );
+    let mut options = Output {
+        space: "Display P3".into(),
+        ..Default::default()
+    };
+    let p3 = render(root.path(), &file, &doc, &options)?;
+    assert_ne!(p3.pixels[(0, 0)], input);
+    for keep in [true, false] {
+        options.keep_icc = keep;
+        let bytes = render(root.path(), &file, &doc, &options)?.encode(&options)?;
+        let mut decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(bytes))?;
+        assert_eq!(decoder.icc_profile()?.is_some(), keep);
+    }
+    for invalid in [
+        "LUT_3D_SIZE 66",
+        "LUT_1D_SIZE 2",
+        "LUT_3D_SIZE 2\n1 0 0",
+        "LUT_3D_SIZE 2\nNaN 1 0",
+    ] {
+        assert!(nx_render::Cube::parse(invalid).is_err());
+    }
+    Ok(())
+}

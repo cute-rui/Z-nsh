@@ -86,6 +86,7 @@ impl ToneTable {
 /// 65x65x65 sRGB-16 lattice. Point `(r, g, b)` is index `(r * 65 + g) * 65 + b`.
 #[derive(Clone, Debug)]
 pub struct ProfileLut {
+    size: usize,
     samples: Vec<[u16; 3]>,
 }
 
@@ -99,7 +100,10 @@ impl ProfileLut {
         if samples.len() != points {
             return None;
         }
-        Some(Self { samples })
+        Some(Self {
+            size: size as usize,
+            samples,
+        })
     }
 
     /// Comma-separated sRGB-16 codes, the `lut3d.data` text.
@@ -130,19 +134,19 @@ impl ProfileLut {
     }
 
     fn interpolate(&self, rgb: [u16; 3]) -> [f64; 3] {
-        const N: usize = LUT_SIZE as usize;
+        let edge = self.size;
         let axis = |v: u16| {
-            let t = f64::from(v) * (N - 1) as f64 / 65535.0;
-            let base = (t as usize).min(N - 2);
+            let t = f64::from(v) * (edge - 1) as f64 / 65535.0;
+            let base = (t as usize).min(edge - 2);
             (base, t - base as f64)
         };
         let [(r, x), (g, y), (b, z)] = rgb.map(axis);
-        let index = (r * N + g) * N + b;
+        let index = (r * edge + g) * edge + b;
         let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
         std::array::from_fn(|c| {
             let blue = |i: usize| lerp(self.samples[i][c] as f64, self.samples[i + 1][c] as f64, z);
-            let green = |i: usize| lerp(blue(i), blue(i + N), y);
-            lerp(green(index), green(index + N * N), x)
+            let green = |i: usize| lerp(blue(i), blue(i + edge), y);
+            lerp(green(index), green(index + edge * edge), x)
         })
     }
 }
@@ -1115,5 +1119,96 @@ mod tests {
             ),
             [255, 118, 0, 255, 118, 0]
         );
+    }
+}
+
+/// A user-supplied .cube file has red as its fastest moving axis.
+/// Reorder once at load time so it uses the calibrated profile interpolator.
+pub struct Cube {
+    lattice: ProfileLut,
+    minimum: [f64; 3],
+    maximum: [f64; 3],
+}
+impl Cube {
+    pub fn parse(text: &str) -> Result<Self, &'static str> {
+        let mut size = 0usize;
+        let (mut minimum, mut maximum) = (None, None);
+        let mut rows = Vec::new();
+        let mut count = 0usize;
+        for line in text.trim_start_matches('\u{feff}').lines() {
+            let line = line.split('#').next().unwrap().trim();
+            if line.is_empty() {
+                continue;
+            }
+            let mut tokens = line.split_ascii_whitespace();
+            let first = tokens.next().unwrap();
+            let triple =
+                |mut parts: std::str::SplitAsciiWhitespace| -> Result<[f64; 3], &'static str> {
+                    let mut values = [0f64; 3];
+                    for v in &mut values {
+                        *v = parts
+                            .next()
+                            .ok_or("Missing LUT component")?
+                            .parse()
+                            .map_err(|_| "Invalid LUT component")?;
+                        if !v.is_finite() {
+                            return Err("Invalid LUT component");
+                        }
+                    }
+                    if parts.next().is_some() {
+                        return Err("Unexpected LUT component");
+                    }
+                    Ok(values)
+                };
+            match first {
+                "TITLE" if count == 0 => (),
+                "LUT_3D_SIZE" if size == 0 => {
+                    size = tokens
+                        .next()
+                        .ok_or("Missing LUT size")?
+                        .parse()
+                        .map_err(|_| "Invalid LUT size")?;
+                    if !(2..=65).contains(&size) || tokens.next().is_some() {
+                        return Err("LUT size must be 2 through 65");
+                    }
+                    rows.resize(size.pow(3), [0u16; 3]);
+                }
+                "DOMAIN_MIN" if minimum.is_none() && count == 0 => minimum = Some(triple(tokens)?),
+                "DOMAIN_MAX" if maximum.is_none() && count == 0 => maximum = Some(triple(tokens)?),
+                _ if count < rows.len() => {
+                    let samples = triple(line.split_ascii_whitespace())?;
+                    let (r, g, b) = (count % size, count / size % size, count / size / size);
+                    rows[(r * size + g) * size + b] =
+                        samples.map(|v| (65535. * v.clamp(0., 1.)).round() as u16);
+                    count += 1;
+                }
+                _ => return Err("Unsupported LUT header or extra rows"),
+            }
+        }
+        if count != rows.len() {
+            return Err("Missing LUT rows");
+        }
+        let minimum = minimum.unwrap_or([0.; 3]);
+        let maximum = maximum.unwrap_or([1.; 3]);
+        if size == 0
+            || (0..3).any(|i| minimum[i] >= maximum[i] || !(maximum[i] - minimum[i]).is_finite())
+        {
+            return Err("Invalid LUT domain");
+        }
+        Ok(Self {
+            lattice: ProfileLut {
+                size,
+                samples: rows,
+            },
+            minimum,
+            maximum,
+        })
+    }
+    pub fn sample16(&self, input: [u16; 3]) -> [u16; 3] {
+        self.lattice.sample16(std::array::from_fn(|i| {
+            let v =
+                (input[i] as f64 / 65535. - self.minimum[i]) / (self.maximum[i] - self.minimum[i]);
+            (v.clamp(0., 1.) * 65535.).round() as u16
+        }))
     }
 }

@@ -20,3 +20,4 @@ sha2 = "0.10"
 tempfile = "3"
 tiff = "0.11"
 anyhow = "1"
+moxcms = { version = "0.8.2", default-features = false }

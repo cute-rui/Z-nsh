@@ -26,6 +26,8 @@ pub struct Output {
     pub keep_exif: bool,
     pub keep_icc: bool,
     pub keep_xmp: bool,
+    pub space: String,
+    pub proof: String,
 }
 impl Default for Output {
     fn default() -> Self {
@@ -39,6 +41,8 @@ impl Default for Output {
             keep_exif: false,
             keep_icc: true,
             keep_xmp: false,
+            space: "Source".into(),
+            proof: String::new(),
         }
     }
 }
@@ -175,11 +179,7 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
         "Image exceeds 100 megapixels"
     );
     let orientation = decoder.orientation()?;
-    let icc = if settings.keep_icc {
-        decoder.icc_profile()?
-    } else {
-        None
-    };
+    let icc = decoder.icc_profile()?;
     let mut exif = if settings.keep_exif {
         decoder.exif_metadata()?
     } else {
@@ -239,6 +239,12 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
             pixels = transform(&pixels, 0., d, ca);
         }
     }
+    let assigned = a
+        .extra
+        .get("assignIcc")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let source = crate::color::input(root, &mut pixels, icc, assigned)?;
     let profile = if let Some(style) = sidecar.style_id {
         let file = relative(root, &format!("color-profiles/{style}.json"))?;
         let p = ColorProfile::from_json(&String::from_utf8(bounded(&file, 12 << 20)?)?)?;
@@ -251,6 +257,9 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
         None
     };
     grade(&mut pixels, &a, profile.as_ref())?;
+    crate::color::layers(root, &mut pixels, &a)?;
+    let icc = crate::color::output(root, &mut pixels, source, &settings.space, &settings.proof)?;
+    let icc = icc.filter(|_| settings.keep_icc);
     Ok(Rendered {
         pixels,
         icc,

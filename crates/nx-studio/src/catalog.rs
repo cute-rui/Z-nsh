@@ -701,16 +701,54 @@ impl Catalog {
         Ok(())
     }
     pub fn preview(&self, name: &str, edge: u32, before: bool) -> Result<Value> {
+        self.display(name, edge, before, "sRGB", "")
+    }
+    pub fn display(
+        &self,
+        name: &str,
+        edge: u32,
+        before: bool,
+        space: &str,
+        proof: &str,
+    ) -> Result<Value> {
         ensure!([256, 2048, 0].contains(&edge), "Unknown preview size");
         let source = relative(&self.root, name)?;
         let (_, mut document) = self.asset(name)?;
         if before {
             document = empty_document();
         }
-        let key = format!(
-            "{:x}",
-            Sha1::digest(format!("v1:{name}:{}:{edge}:{document}", stamp(&source)?))
-        );
+        let mut dependencies = Vec::new();
+        if let Some(style) = document["styleId"].as_str() {
+            dependencies.push(format!("color-profiles/{style}.json"));
+        }
+        if let Some(list) = document["adjust"]["luts"].as_array() {
+            for layer in list {
+                if layer["bypass"] != true {
+                    if let Some(p) = layer["path"].as_str() {
+                        dependencies.push(p.to_owned());
+                    }
+                }
+            }
+        }
+        for p in [
+            space,
+            proof,
+            document["adjust"]["assignIcc"].as_str().unwrap_or(""),
+        ] {
+            if p.to_ascii_lowercase().ends_with(".icc") || p.to_ascii_lowercase().ends_with(".icm")
+            {
+                dependencies.push(p.to_owned());
+            }
+        }
+        let mut digest = Sha1::new();
+        digest.update(format!(
+            "v2:{name}:{}:{edge}:{space}:{proof}:{document}",
+            stamp(&source)?
+        ));
+        for p in dependencies {
+            digest.update(stamp(&relative(&self.root, &p)?)?.to_le_bytes());
+        }
+        let key = format!("{:x}", digest.finalize());
         let file = self.cache.join(&key);
         ensure!(!file.is_symlink(), "Unexpected cache link");
         let cached = self
@@ -734,6 +772,8 @@ impl Catalog {
             length: edge,
             quality: if edge == 256 { 3 } else { 5 },
             keep_icc: false,
+            space: space.to_owned(),
+            proof: proof.to_owned(),
             ..Default::default()
         };
         let frame = imaging::render(&self.root, &source, &document, &settings)?;

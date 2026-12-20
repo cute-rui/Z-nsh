@@ -25,6 +25,7 @@ const labels = [...stars, 6, 7, 8, 9];
 const colors = ["#83949b", "#db4845", "#da792e", "#dabc36", "#88b13a", "#3daf78", "#25a9bd", "#4c75d5", "#8552c5", "#bf5793"];
 const baseFilter = { children: true, folder: "", sort: "Name", offset: 0 };
 const editable = ["JPEG", "TIFF", "BMP", "PNG", "WebP"];
+const spaces = ["sRGB", "Adobe RGB", "Display P3", "BT.2020"];
 const tone = ["exposure", "brightness", "contrast", "highlights", "shadows", "whitePoint", "blackPoint", "saturation", "hue"];
 const details = ["wb.temp", "wb.tint", "sharpen.amount", "sharpen.radius", "sharpen.threshold", "nr.luma", "nr.chroma", "lens.vignette", "lens.distortion", "lens.ca"];
 function Button(props: { text: string, press: () => void, active?: boolean, dot?: string }) {
@@ -101,7 +102,9 @@ function Studio() {
   const edge = signal(148);
   const clipboard = signal<Fields | null>(null);
   const section = signal("Light");
-  const output = signal<Fields>({format: "jpeg", quality: 4, size: "original", keep_icc: true});
+  const mode = signal("rgb");
+  const proof = signal("Off");
+  const output = signal<Fields>({space: "Source", format: "jpeg", quality: 4, size: "original", keep_icc: true});
   const pending = signal(0);
   function submit(action: string, options: Fields = {}) {
     failure.set("");
@@ -155,7 +158,7 @@ function Studio() {
   }
   function view() {
     if (!selected().length || selected().length > 4) { failure.set("Select one to four images"); return; }
-    submit("view", {before: before(), original: zoom() !== "Fit"});
+    submit("view", {before: before(), original: zoom() !== "Fit", output: {space: lookup("display") || "sRGB", proof: proof()}});
   }
   function apply(action: string, args: Fields = {}) {
     submit(action, args);
@@ -360,7 +363,7 @@ function Studio() {
               <Button text={edits().protect ? "Unprotect" : "Protect"} active={!!edits().protect} press={() => edit({protect: !edits().protect})} />
             </View>
             {renderable() ? <View style={{gap: 10}}>
-              <Choices values={["Light", "Detail", "Geometry", "Presets", "Advanced"]} value={section()} choose={s => section.set(s)} />
+              <Choices values={["Light", "Detail", "Geometry", "Color", "Presets", "Advanced"]} value={section()} choose={s => section.set(s)} />
               {section() === "Light" || section() === "Detail" ? (section() === "Light" ? tone : details).map(k =>
                 <View style={row}>
                   <View style={{flex: 1}}><Text style={small}>{k}</Text></View>
@@ -375,6 +378,28 @@ function Studio() {
                 {field("crop", "Crop · x,y,width,height,angle")}
                 <Button text="Apply crop" press={() => edit({crop: lookup("crop") || null})} />
                 <Button text="Reset geometry" press={() => edit({crop: null, orientation: null})} />
+              </View> : null}
+              {section() === "Color" ? <View style={{gap: 9}}>
+                <Text style={small}>Assign source profile</Text>
+                <Choices values={["Embedded", ...spaces]} value={edits().adjust?.assignIcc || "Embedded"}
+                  choose={s => edit({adjust: {assignIcc: s === "Embedded" ? null : s}})} />
+                {field("display", "Monitor ICC · library-relative path")}
+                <Text style={small}>Soft proof · preview only</Text>
+                <Choices values={["Off", ...spaces]} value={proof()} choose={s => {proof.set(s); view();}} />
+                {field("lut", "User LUT · library-relative .cube")}
+                <Choices values={["rgb", "lab"]} value={mode()} choose={s => mode.set(s)} />
+                <Button text="Add LUT" press={() => {
+                  if (!lookup("lut").toLowerCase().endsWith(".cube")) {failure.set("Select a .cube file");return;}
+                  edit({adjust: {luts: [...(edits().adjust?.luts || []), {path: lookup("lut"), mode: mode(), bypass: false}]}});
+                }} />
+                {(edits().adjust?.luts || []).map((layer: Fields, i: number) => <View style={{gap: 5}}>
+                  <Text style={small}>{layer.path + "  ·  " + layer.mode}</Text>
+                  <View style={row}>
+                    <Button text={layer.bypass ? "Enable" : "Bypass"} press={() => edit({adjust: {
+                      luts: edits().adjust.luts.map((v: Fields, j: number) => i === j ? {...v, bypass: !v.bypass} : v)}})} />
+                    <Button text="Remove" press={() => edit({adjust: {luts: edits().adjust.luts.filter((_: Fields, j: number) => i !== j)}})} />
+                  </View>
+                </View>)}
               </View> : null}
               {section() === "Presets" ? <View style={{gap: 9}}>
                 {field("style", "Profile ID in color-profiles")}
@@ -420,6 +445,8 @@ function Studio() {
               <Text style={small}>JPEG quality</Text>
               <Choices values={["1", "2", "3", "4", "5"]} value={String(output().quality)} choose={v => output.set({...output(), quality: Number(v)})} />
             </View> : <Button text="LZW compression" active={output().lzw} press={() => output.set({...output(), lzw: !output().lzw})} />}
+            <Text style={small}>Convert to</Text>
+            <Choices values={["Source", ...spaces]} value={output().space} choose={s => output.set({...output(), space: s})} />
             <Text style={small}>Resize</Text>
             <Choices values={["original", "long", "short", "percent"]} value={output().size} choose={v => output.set({...output(), size: v})} />
             {output().size !== "original" ? field("length", output().size === "percent" ? "Percentage" : "Pixels") : null}

@@ -1,6 +1,7 @@
 //! Filesystem-backed imaging, calibration and catalog services.
 
 pub mod calibration;
+mod color;
 
 use anyhow::{ensure, Result};
 use sha2::{Digest, Sha256};

@@ -187,7 +187,18 @@ impl Worker {
                 let mut images = vec![];
                 for name in paths {
                     let edge = if request.original { 0 } else { 2048 };
-                    let image = session.preview(name, edge, request.before)?;
+                    let space = if request.output.space == "Source" {
+                        "sRGB"
+                    } else {
+                        &request.output.space
+                    };
+                    let image = session.display(
+                        name,
+                        edge,
+                        request.before,
+                        space,
+                        &request.output.proof,
+                    )?;
                     images.push(json!({"name":name,"frame":image}));
                 }
                 self.send(json!({"viewer":images}));
