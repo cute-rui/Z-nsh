@@ -252,3 +252,50 @@ fn library_commands_and_exports_use_independent_connections() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn preview_worker_prepares_both_sizes_and_reports_cache_use() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    for name in ["first.jpg", "second.jpg"] {
+        image::RgbImage::from_pixel(26, 24, image::Rgb([78, 29, 20])).save(root.join(name))?;
+    }
+    fs::write(root.join("missing.jpg"), b"not decodable")?;
+    let worker = Studio::start();
+    let page = receive(&worker, json!({"action":"open","root":root}), "page")?;
+    assert_eq!(worker.command(r#"{"action":"previews"}"#), "");
+    let mut visible = 0;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        ensure!(Instant::now() < deadline, "Missing preview completion");
+        let data = worker.command("poll");
+        if data.is_empty() {
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+        let event: Value = serde_json::from_str(&data)?;
+        ensure!(event["error"].is_null(), "{event}");
+        if event["thumbnail"].is_string() {
+            assert_eq!(event["revision"], page["revision"]);
+            visible += 1;
+        }
+        if event["preparing"] == false {
+            assert_eq!(event["skipped"], 1);
+            assert_eq!(event["done"], 3);
+            let db = rusqlite::Connection::open(root.join(".znsh/library.db"))?;
+            let (count, bytes): (i64, u64) =
+                db.query_row("SELECT count(*),sum(bytes) FROM cache", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?;
+            assert_eq!(count, 4);
+            assert_eq!(event["cacheBytes"], bytes);
+            break;
+        }
+    }
+    assert_eq!(visible, 2);
+    let library = Catalog::open(root)?;
+    library.cache_limit(0)?;
+    assert_eq!(library.usage()?, 0);
+    assert_eq!(fs::read_dir(root.join(".znsh/Cache"))?.count(), 0);
+    Ok(())
+}

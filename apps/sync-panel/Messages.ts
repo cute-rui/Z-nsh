@@ -66,6 +66,8 @@ const strings: Record<string, [string, string]> = {
   "High CRI 3":["高显色 3","高演色 3"],
   "High CRI 4":["高显色 4","高演色 4"],
   "High CRI 5":["高显色 5","高演色 5"],
+  "Skipped":["已跳过","スキップ"],
+  "Prepare library previews":["生成全库预览","ライブラリのプレビューを作成"],"Stop preparing previews":["停止生成预览","プレビュー作成を停止"],
   "Cancel exports":["取消导出","書き出しを中止"],"Resume export":["继续导出","書き出しを再開"],
   "Signed updates":["签名更新","署名付き更新"],"No publisher feed is configured for this build.":["当前构建未配置发布方的更新源。","このビルドには配信元が設定されていません。"],
   "Check for updates":["检查应用更新","更新を確認"],"Check camera firmware":["检查相机固件","カメラのファームウェアを確認"],"Checking release…":["正在检查更新…","更新を確認中…"],

@@ -215,7 +215,7 @@ function Companion() {
         paths.set(paths().filter(s => page().files.some((f: Data) => f.path === s)));
       }
       if (event.viewer) viewer.set(event.viewer);
-      if (event.thumbnail) thumbnails.set({...thumbnails(), [event.path]: event.thumbnail});
+      if (event.thumbnail && event.revision===page().revision) thumbnails.set({...thumbnails(), [event.path]: event.thumbnail});
       if (event.error) error.set(event.error);
     }
   }

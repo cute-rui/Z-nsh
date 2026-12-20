@@ -11,7 +11,7 @@ const backend = new Workstation();
 type Fields = Record<string, any>;
 type Asset = { path: string, name: string, bytes: number, format: string, problem?: string, linked: boolean, sequence?: number, cover?: boolean, edits: Fields, exif: Fields };
 type Page = {
-  root: string, raw?: boolean, folders: {path: string, favorite: boolean}[], albums: string[],
+  root: string, revision?: number, raw?: boolean, folders: {path: string, favorite: boolean}[], albums: string[],
   files: Asset[], total: number, offset: number, cache: number,
 };
 type Frame = { name: string, frame: { src: string, width: number, height: number, histogram: number[][] } };
@@ -78,6 +78,7 @@ function Studio() {
   const selected = signal<string[]>([]);
   const scope = signal("Selection");
   const watch = signal(false);
+  const preparation = signal({active:false,summary:""});
   let lastCheck = 0;
   let revision = libraryRevision();
   const active = () => page().files.find(a => a.path === selected()[0]);
@@ -306,6 +307,11 @@ function Studio() {
       const raw = backend.command("poll");
       if (!raw) break;
       const event = JSON.parse(raw);
+      if ((event.exportRoot && event.exportRoot!==page().root) || (event.cacheRoot && event.cacheRoot!==page().root)) continue;
+      if (event.revision && event.revision!==page().revision) continue;
+      if (event.cacheBytes!=null) page.set({...page(),cache:event.cacheBytes});
+      if (event.preparing!=null) preparation.set({active:event.preparing,
+        summary:event.total!=null?event.done+" / "+event.total+"  ·  "+t("Skipped")+" "+event.skipped:""});
       if (event.error) {failure.set(event.error); playing.set(false); watch.set(false);}
       if (event.video) {viewer.set([]); paused.set(false); media.set(event.video); right.set("Video");}
       if (event.sheet) {
@@ -317,7 +323,6 @@ function Studio() {
       if (event.message) notice.set(event.message);
       if (event.tool) reviewed.set(event.tool);
       if (event.viewer) {viewer.set(event.viewer); lastSlide = Date.now();}
-      if (event.exportRoot && event.exportRoot!==page().root) continue;
       if (event.exportRoot && event.exporting!=null){
         const rate=event.elapsed?Math.round(event.done*60/event.elapsed):0;
         batch.set({root:event.exportRoot,active:event.exporting,
@@ -327,6 +332,7 @@ function Studio() {
       if (event.preferences) preferences(event.preferences);
       if (event.metadata) metadata.set(event.metadata);
       if (event.page) {
+        if (event.page.root!==page().root) preparation.set({active:false,summary:""});
         page.set(event.page);
         thumbnail.set({});
         const stillSelected = selected().filter(s => page().files.some(a => a.path === s));
@@ -555,6 +561,9 @@ function Studio() {
             <Text style={title}>{(page().cache / 1048576).toFixed(1) + " MiB in use"}</Text>
             {field("cache", "Preview limit · MiB")}
             <Button text="Set limit" press={() => submit("limit", {id: Number(lookup("cache"))})} />
+            <Button text={preparation().active?"Stop preparing previews":"Prepare library previews"}
+              press={()=>submit(preparation().active?"stopPreviews":"previews")} />
+            {preparation().summary?<Text style={small}>{preparation().summary}</Text>:null}
             <Button text="Clear folder previews" press={() => submit("clear", {name: filters().folder})} />
           </View> : null}
         </View></Scroll>

@@ -168,13 +168,13 @@ impl Catalog {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         ensure!(
-            version <= 2,
+            version <= 3,
             "Newer library.db. Open this library with an updated workstation."
         );
         db.execute_batch(
             "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;",
         )?;
-        if version < 2 {
+        if version < 3 {
             if db.query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type='table'",
                 [],
@@ -192,7 +192,10 @@ impl Catalog {
             if version == 0 {
                 tx.execute_batch(include_str!("catalog.sql"))?;
             }
-            tx.execute_batch(include_str!("catalog-v2.sql"))?;
+            if version < 2 {
+                tx.execute_batch(include_str!("catalog-v2.sql"))?;
+            }
+            tx.execute_batch(include_str!("catalog-v3.sql"))?;
             tx.commit()?;
         }
         db.execute_batch(
@@ -211,6 +214,29 @@ impl Catalog {
         let library = Self { root, db, cache };
         library.recover()?;
         Ok(library)
+    }
+
+    /// Only open an already initialized library. This connection never runs
+    /// migrations, task recovery or sidecar recovery during a foreground edit.
+    pub(crate) fn for_previews(root: &Path) -> Result<Self> {
+        let state = root.join(".znsh");
+        let db_path = state.join("library.db");
+        let cache = state.join("Cache");
+        ensure!(
+            !state.is_symlink() && !db_path.is_symlink() && !cache.is_symlink(),
+            "Unsafe preview folder"
+        );
+        let db = Connection::open_with_flags(
+            db_path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;")?;
+        Ok(Self {
+            root: root.into(),
+            db,
+            cache,
+        })
     }
 
     pub fn scan(&mut self, progress: impl FnMut(usize) -> bool) -> Result<usize> {
@@ -330,17 +356,15 @@ impl Catalog {
                     let mtime = stamp(&src)?;
                     let size = src.metadata()?.len();
                     let stime = if file.try_exists()? { stamp(&file)? } else { 0 };
-                    let old=tx.query_row("SELECT mtime,size,sidecar_mtime,exif,document,sidecar,problem FROM file WHERE path=?",[path],
+                    let old=tx.prepare_cached("SELECT mtime,size,sidecar_mtime,exif,document,sidecar,problem FROM file WHERE path=?")?.query_row([path],
                         |r|Ok((r.get::<_,i64>(0)?,r.get::<_,u64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,Option<String>>(6)?))).optional()?;
                     let ambiguous = choices.is_some_and(|v| v.len() > 1);
                     if old.as_ref().is_some_and(|v| {
                         v.0 == mtime && v.1 == size && v.2 == stime && v.5 == side && v.6.is_none()
                     }) && !ambiguous
                     {
-                        tx.execute(
-                            "UPDATE file SET generation=? WHERE path=?",
-                            params![generation, path],
-                        )?;
+                        tx.prepare_cached("UPDATE file SET generation=? WHERE path=?")?
+                            .execute(params![generation, path])?;
                         continue;
                     }
                     let exif = match &old {
@@ -369,11 +393,11 @@ impl Catalog {
                         }
                     }
                     let name = src.file_name().unwrap_or_default().to_string_lossy();
-                    tx.execute("INSERT INTO file(folder_id,path,name,stem,size,mtime,format,exif,shot_at,width,height,sha1_head,camera,lens,iso,shutter,focal,sidecar,sidecar_mtime,document,generation,problem)
+                    tx.prepare_cached("INSERT INTO file(folder_id,path,name,stem,size,mtime,format,exif,shot_at,width,height,sha1_head,camera,lens,iso,shutter,focal,sidecar,sidecar_mtime,document,generation,problem)
                         VALUES(?,?,?,?,?,?,?,?,json_extract(?8,'$.shot_at'),json_extract(?8,'$.width'),json_extract(?8,'$.height'),json_extract(?8,'$.sha1_head'),json_extract(?8,'$.camera'),json_extract(?8,'$.lens'),json_extract(?8,'$.iso'),json_extract(?8,'$.shutter'),json_extract(?8,'$.focal'),?,?,?,?,?)
                         ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,exif=excluded.exif,shot_at=excluded.shot_at,width=excluded.width,height=excluded.height,
                         sha1_head=excluded.sha1_head,camera=excluded.camera,lens=excluded.lens,iso=excluded.iso,shutter=excluded.shutter,focal=excluded.focal,sidecar=excluded.sidecar,
-                        sidecar_mtime=excluded.sidecar_mtime,document=excluded.document,generation=excluded.generation,problem=excluded.problem",
+                        sidecar_mtime=excluded.sidecar_mtime,document=excluded.document,generation=excluded.generation,problem=excluded.problem")?.execute(
                         params![folder_id,path,name.as_ref(),stem,size,mtime,kind,exif.to_string(),side,stime,doc.to_string(),generation,problem])?;
                 }
                 count += batch.len();
@@ -525,16 +549,19 @@ impl Catalog {
         let direction = if f.descending { "DESC" } else { "ASC" };
         let conditions=" FROM file f JOIN folder d ON f.folder_id=d.id
             WHERE (d.path=?1 OR (?2 AND (?1='' OR substr(d.path,1,length(?1)+1)=?1||'/')))
-            AND (?3='' OR instr(lower(f.name),lower(?3))>0 OR instr(lower(f.document),lower(?3))>0 OR instr(lower(f.exif),lower(?3))>0)
             AND (?4='' OR f.format=?4)
             AND (?5 IS NULL OR f.rating>=?5) AND (?6 IS NULL OR f.label=?6)
             AND (?7 IS NULL OR f.protected=?7) AND (?8 IS NULL OR f.iptc=?8)
             AND (?9='' OR f.camera=?9) AND (?10='' OR f.lens=?10)
             AND (?11='' OR f.shot_at>=?11) AND (?12='' OR f.shot_at<=?12)
+            AND (?3='' OR instr(lower(f.name),lower(?3))>0 OR instr(lower(f.document),lower(?3))>0 OR instr(lower(f.exif),lower(?3))>0)
             AND (?13 IS NULL OR f.path IN (SELECT value FROM json_each(?13)))";
         if members.is_some() {
             f.folder.clear();
             f.children = true;
+        }
+        if f.until.len() == 10 {
+            f.until.push_str(" 23:59:59.999999");
         }
         let args = params![
             f.folder,
@@ -729,11 +756,14 @@ impl Catalog {
     }
 
     pub fn usage(&self) -> Result<u64> {
-        Ok(self
-            .db
-            .query_row("SELECT coalesce(sum(bytes),0) FROM cache", [], |r| r.get(0))?)
+        Ok(self.db.query_row(
+            "SELECT value FROM option WHERE name='cache_bytes'",
+            [],
+            |r| r.get(0),
+        )?)
     }
     pub fn clear(&self, folder: &str) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
         let mut statement = self
             .db
             .prepare("SELECT key FROM cache WHERE ?1='' OR substr(path,1,length(?1)+1)=?1||'/'")?;
@@ -743,6 +773,7 @@ impl Catalog {
         for key in keys {
             self.remove_cache(&key)?;
         }
+        tx.commit()?;
         Ok(())
     }
     fn remove_cache(&self, key: &str) -> Result<()> {
@@ -774,13 +805,16 @@ impl Catalog {
             .optional()?
             .unwrap_or(2 << 30);
         let mut usage = self.usage()?;
-        if usage > limit {
+        while usage > limit {
             let mut statement = self
                 .db
-                .prepare("SELECT key,bytes FROM cache ORDER BY used,key")?;
+                .prepare("SELECT key,bytes FROM cache ORDER BY used,key LIMIT 128")?;
             let rows = statement
                 .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
+            if rows.is_empty() {
+                break;
+            }
             for (key, n) in rows {
                 self.remove_cache(&key)?;
                 usage = usage.saturating_sub(n);
@@ -853,8 +887,10 @@ impl Catalog {
         if !before && cached.as_ref() == Some(&key) && file.is_file() {
             let data = bounded(&file, 32 << 20)?;
             if let Ok(value) = serde_json::from_slice::<Value>(&data) {
-                self.db
-                    .execute("UPDATE cache SET used=unixepoch() WHERE key=?", [key])?;
+                self.db.execute(
+                    "UPDATE cache SET used=unixepoch() WHERE key=? AND used<unixepoch()-30",
+                    [key],
+                )?;
                 return Ok(value);
             }
         }
@@ -874,13 +910,32 @@ impl Catalog {
             result["histogram"] = frame.histogram();
         }
         if !before && edge != 0 {
-            if let Some(old) = cached {
-                self.remove_cache(&old)?;
-            }
             let bytes = serde_json::to_vec(&result)?;
+            let tx = rusqlite::Transaction::new_unchecked(
+                &self.db,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let previous = tx
+                .query_row(
+                    "SELECT key FROM cache WHERE path=? AND edge=?",
+                    params![name, edge],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?;
+            if previous != cached {
+                // Someone cleared or replaced this entry while we rendered.
+                return Ok(result);
+            }
+            if let Some(old) = previous {
+                if old != key {
+                    self.remove_cache(&old)?;
+                }
+            }
             install(&file, &bytes)?;
-            self.db.execute("INSERT OR REPLACE INTO cache(path,edge,key,bytes,used) VALUES(?,?,?,?,unixepoch())",params![name,edge,key,bytes.len()])?;
+            tx.execute("INSERT INTO cache(path,edge,key,bytes,used) VALUES(?,?,?,?,unixepoch())
+                 ON CONFLICT(path,edge) DO UPDATE SET key=excluded.key,bytes=excluded.bytes,used=excluded.used",params![name,edge,key,bytes.len()])?;
             self.prune()?;
+            tx.commit()?;
         }
         Ok(result)
     }

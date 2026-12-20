@@ -14,7 +14,7 @@ use std::{
     fs,
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc, Arc,
     },
 };
@@ -40,28 +40,18 @@ struct Request {
     original: bool,
 }
 struct Worker {
+    previews: crate::previews::Previews,
     exports: crate::background::Exports,
     session: Option<Catalog>,
     reviewed_tool: Value,
     events: mpsc::SyncSender<String>,
     cancel: Arc<AtomicBool>,
-    epoch: Arc<AtomicU64>,
 }
 impl Worker {
     fn send(&self, event: Value) {
         let _ = self.events.send(event.to_string());
     }
-    fn progress(&self, message: &str, done: usize, total: usize) -> bool {
-        if self.cancel.load(Ordering::Acquire) {
-            return false;
-        }
-        let _ = self
-            .events
-            .try_send(json!({"progress":message,"done":done,"total":total}).to_string());
-        true
-    }
-    fn execute(&mut self, request: Request, epoch: u64) -> Result<()> {
-        let current = || self.epoch.load(Ordering::Relaxed) == epoch;
+    fn execute(&mut self, request: Request) -> Result<()> {
         if request.action == "open" {
             ensure!(
                 request.root.is_absolute(),
@@ -70,7 +60,7 @@ impl Worker {
             let catalog = Catalog::open(&request.root)?;
             let initial = catalog.page(&request.filter)?;
             if initial["total"] != 0 {
-                self.send(json!({"page":initial,"jobs":catalog.jobs()?}));
+                self.previews.show(&catalog, initial, "")?;
             }
             match catalog.preferences(){
                 Ok(settings)=>self.send(json!({"preferences":settings})),
@@ -113,7 +103,13 @@ impl Worker {
             "cover" => session.select_cover(selected()?)?,
             "list" => (),
             "favorite" => session.favorite(name)?,
-            "clear" => session.clear(name)?,
+            "previews" | "stopPreviews" => {
+                return self.previews.prepare(request.action == "previews")
+            }
+            "clear" => {
+                self.previews.prepare(false)?;
+                session.clear(name)?;
+            }
             "limit" => session.cache_limit(request.id.try_into()?)?,
             "album" | "smart" => session.album(
                 name,
@@ -396,40 +392,22 @@ impl Worker {
         }
         let session = self.session.as_ref().unwrap();
         let page = session.page(filter)?;
-        let paths: Vec<_> = page["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|item| item["path"].as_str())
-            .map(str::to_owned)
-            .collect();
-        self.send(json!({"page":page,"jobs":session.jobs()?,"message":message}));
-        for (i, path) in paths.iter().enumerate() {
-            if !current() || !self.progress("Thumbnails", i, paths.len()) {
-                break;
-            }
-            let thumb = session.preview(path, 256, false).ok();
-            self.send(
-                json!({"path":path,"thumbnail":thumb.as_ref().and_then(|v|v["src"].as_str())}),
-            );
-        }
-        Ok(())
+        self.previews.show(session, page, &message)
     }
 }
 
 /// Bounded queues provide backpressure when a large catalog is open in a hidden tab.
 pub struct Studio {
-    requests: mpsc::SyncSender<(Request, u64)>,
+    requests: mpsc::SyncSender<Request>,
     events: mpsc::Receiver<String>,
     cancel: Arc<AtomicBool>,
-    epoch: Arc<AtomicU64>,
 }
 impl Studio {
     pub fn start() -> Self {
-        let (requests, rx) = mpsc::sync_channel::<(Request, u64)>(32);
+        let (requests, rx) = mpsc::sync_channel::<Request>(32);
         let (tx, events) = mpsc::sync_channel(16);
         let cancel = Arc::new(AtomicBool::new(false));
-        let epoch = Arc::new(AtomicU64::new(0));
+        let previews = crate::previews::Previews::start(tx.clone());
         let exports = crate::background::Exports::start(tx.clone());
         let mut worker = Worker {
             exports,
@@ -437,13 +415,13 @@ impl Studio {
             reviewed_tool: Value::Null,
             events: tx,
             cancel: cancel.clone(),
-            epoch: epoch.clone(),
+            previews,
         };
         std::thread::spawn(move || {
-            while let Ok((request, epoch)) = rx.recv() {
+            while let Ok(request) = rx.recv() {
                 worker.cancel.store(false, Ordering::Release);
                 let op = Operation::start(Area::Library, &request.action);
-                let result = worker.execute(request, epoch);
+                let result = worker.execute(request);
                 op.finish(result.is_ok());
                 if let Err(error) = result {
                     worker.send(json!({"error":error.to_string()}));
@@ -455,7 +433,6 @@ impl Studio {
             requests,
             events,
             cancel,
-            epoch,
         }
     }
     pub fn command(&self, text: &str) -> String {
@@ -470,8 +447,7 @@ impl Studio {
         let Ok(request) = serde_json::from_str::<Request>(text) else {
             return "Invalid command or numeric value".into();
         };
-        let epoch = self.epoch.fetch_add(1, Ordering::Relaxed) + 1;
-        if self.requests.try_send((request, epoch)).is_err() {
+        if self.requests.try_send(request).is_err() {
             return "Task queue is busy".into();
         }
         String::new()

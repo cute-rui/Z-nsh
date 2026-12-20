@@ -42,6 +42,15 @@ jobs:
             calibration/*/*-report.json
           if-no-files-found: error
       - run: cargo build --workspace --locked
+      - name: Measure catalog indexing, cached reopen and 100k search
+        env:
+          NX_CATALOG_REPORT: ${{ runner.temp }}/catalog-scale.json
+        run: cargo test --locked -p nx-studio --test scale -- --ignored --nocapture
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalog-scale
+          path: ${{ runner.temp }}/catalog-scale.json
+          if-no-files-found: error
 
   companion:
     name: cargo test companion-camera

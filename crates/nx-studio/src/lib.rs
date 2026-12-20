@@ -63,6 +63,7 @@ pub mod imaging;
 pub mod jobs;
 mod sequence;
 mod worker;
+mod previews;
 pub use worker::Studio;
 
 pub mod presentation;
