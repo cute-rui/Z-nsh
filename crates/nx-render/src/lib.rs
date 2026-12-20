@@ -1233,3 +1233,93 @@ impl Cube {
         }))
     }
 }
+
+/// Trilinear sampling for the 8-bit monitor stream only. The high-precision
+/// renderer, export and profile gates always use Cube::sample16.
+pub struct DisplayCube {
+    rows: Vec<u64>,
+    // For each channel and byte, precompute the base offset and 9-bit fraction.
+    axes: [[(usize, u64); 256]; 3],
+    size: usize,
+}
+impl Cube {
+    pub fn for_display(&self) -> DisplayCube {
+        let size = self.lattice.size;
+        let axes = std::array::from_fn(|c| {
+            std::array::from_fn(|code| {
+                let normalized =
+                    (code as f64 / 255. - self.minimum[c]) / (self.maximum[c] - self.minimum[c]);
+                let position =
+                    (normalized.clamp(0., 1.) * 65535.).round() * (size - 1) as f64 / 65535.;
+                let base = (position as usize).min(size - 2);
+                let weight = ((position - base as f64) * 512.).round().clamp(0., 512.);
+                (base * [size * size, size, 1][c], weight as u64)
+            })
+        });
+        // Three 21-bit lanes. Each component ranges from 0 to 255 in Q4.
+        // 4080 * 512 + 256 < 2^21, so even a rounded interpolation cannot
+        // carry into its neighbour.
+        let rows = self
+            .lattice
+            .samples
+            .iter()
+            .map(|p| {
+                let [r, g, b] = p.map(|x| (u64::from(x) * 16 + 128) / 257);
+                r | g << 21 | b << 42
+            })
+            .collect();
+        DisplayCube { rows, axes, size }
+    }
+}
+impl DisplayCube {
+    #[inline]
+    pub fn sample(&self, [r, g, b]: [u8; 3]) -> [u8; 3] {
+        #[inline]
+        fn mix(a: u64, b: u64, t: u64) -> u64 {
+            const ONE: u64 = 1 | 1 << 21 | 1 << 42;
+            ((a * (512 - t) + b * t + 256 * ONE) >> 9) & (4095 * ONE)
+        }
+        let (r, x) = self.axes[0][r as usize];
+        let (g, y) = self.axes[1][g as usize];
+        let (b, z) = self.axes[2][b as usize];
+        let base = r + g + b;
+        let blue = |i: usize| mix(self.rows[i], self.rows[i + 1], z);
+        let green = |i: usize| mix(blue(i), blue(i + self.size), y);
+        let pixel = mix(green(base), green(base + self.size * self.size), x);
+        [0, 21, 42].map(|shift| ((((pixel >> shift) & 4095u64) + 8) >> 4) as u8)
+    }
+}
+
+#[test]
+fn display_interpolation_matches_the_rgb16_reference_within_one_code() {
+    let cube = Cube::monitor_33(|[x, y, z]| {
+        [x + y, y + z, z + x].map(|a| {
+            if (a * 32.).round() as u32 % 2 == 0 {
+                0
+            } else {
+                65535
+            }
+        })
+    });
+    let domain=Cube::parse("LUT_3D_SIZE 2\nDOMAIN_MIN 0.1 0.1 0\nDOMAIN_MAX 1 0.6 0.9\n0 0 1\n0.3 0.9 0.7\n1 0 1\n1 1 1\n0 1 0\n1 0 0\n0.5 0.2 0.9\n0.7 0.8 1\n").unwrap();
+    for source in [&cube, &domain] {
+        let fast = source.for_display();
+        for r in 0..=255u8 {
+            for g in 0..=255u8 {
+                for b in [0, 255, g.wrapping_mul(19).wrapping_add(r)] {
+                    let input = [r, g, b];
+                    let target = source
+                        .sample16(input.map(|v| u16::from(v) * 257))
+                        .map(|n| ((u32::from(n) + 128) / 257) as u8);
+                    let actual = fast.sample(input);
+                    for c in 0..3 {
+                        assert!(
+                            actual[c].abs_diff(target[c]) <= 1,
+                            "{input:?} {actual:?} {target:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

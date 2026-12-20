@@ -31,7 +31,7 @@ enum Mode {
 #[derive(Default)]
 struct Look {
     mode: Mode,
-    cube: Option<Arc<Cube>>,
+    cube: Option<nx_render::DisplayCube>,
 }
 impl Look {
     fn load(root: &Path, mode: Mode, name: &str) -> Result<Self> {
@@ -41,7 +41,11 @@ impl Look {
         if let Some(id) = name.strip_prefix("monitor:") {
             return Ok(Self {
                 mode,
-                cube: Some(crate::log_views::lookup(id).context("Unknown display look")?),
+                cube: Some(
+                    crate::log_views::lookup(id)
+                        .context("Unknown display look")?
+                        .for_display(),
+                ),
             });
         }
         ensure!(
@@ -64,7 +68,11 @@ impl Look {
         ensure!(text.len() <= 24 << 20, "LUT is too large");
         Ok(Self {
             mode,
-            cube: Some(Arc::new(Cube::parse(&text).map_err(anyhow::Error::msg)?)),
+            cube: Some(
+                Cube::parse(&text)
+                    .map_err(anyhow::Error::msg)?
+                    .for_display(),
+            ),
         })
     }
     fn paint(&self, image: &mut image::RgbImage) -> [u32; 32] {
@@ -105,12 +113,7 @@ impl Look {
                         }
                     }
                     Mode::Look | Mode::Compare if self.mode == Mode::Look || x >= w / 2 => {
-                        let rgb = self
-                            .cube
-                            .as_ref()
-                            .unwrap()
-                            .sample16(pixel.0.map(|v| u16::from(v) * 257));
-                        rgb.map(|v| ((u32::from(v) + 128) / 257) as u8)
+                        self.cube.as_ref().unwrap().sample(pixel.0)
                     }
                     _ => pixel.0,
                 };
