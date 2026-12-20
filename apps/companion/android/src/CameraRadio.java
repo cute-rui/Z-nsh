@@ -228,7 +228,7 @@ public final class CameraRadio {
             return new JSONObject().put("wifi", wifiStatus).put("discovery", discoveryStatus)
                 .put("services", new JSONArray(services.values())).put("ble", ble.snapshot()).toString();
         } catch (SecurityException e) {
-            return "{\"error\":\"Allow nearby devices and location for discovery. You can still enter a Wi-Fi address.\"}";
+            return "{\"error\":\"Check nearby device permissions. You can still enter a Wi-Fi address.\"}";
         } catch (IOException e) {
             return "{\"error\":\"Camera unavailable. Check camera Wi-Fi, address and pairing.\"}";
         } catch (Exception e) {

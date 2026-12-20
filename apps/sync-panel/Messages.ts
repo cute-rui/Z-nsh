@@ -4,6 +4,8 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Older Android versions require location to discover devices. Choose Only this time if offered. Discovery never tags photos.":["旧版 Android 查找设备需要定位权限。若有选项可选择“仅本次”。查找设备不会给照片添加位置。", "旧バージョンの Android では機器の検出に位置情報が必要です。「今回のみ」があれば選択できます。写真に位置情報は追加しません。"],
+  "Check nearby device permissions. You can still enter a Wi-Fi address.":["请检查附近设备权限。仍可手动输入 Wi-Fi 地址。", "付近のデバイスの権限を確認してください。Wi-Fi アドレスを直接入力することもできます。"],
   "Known exits / crashes / ANRs / unknown":["已知退出 / 崩溃 / 无响应 / 未知", "確認済み終了 / クラッシュ / ANR / 不明"],
   "Crash-free":["无崩溃比例", "クラッシュなし"],
   "Android 11+ can count process exits. Only totals appear in reviewed reports. Restart summaries exclude them. Turning this off clears local counts.":["Android 11 及以上可统计进程退出原因。手动审核的报告仅列总数，重启摘要不包含此项。关闭后清除本地统计。", "Android 11 以降でプロセス終了を集計できます。手動確認するレポートに合計のみを含め、再起動時の要約からは除外します。オフにすると端末の集計を消去します。"],

@@ -47,6 +47,8 @@ The [linear RAW experiment](imaging.md#linear-raw-feasibility-study) with [synth
 
 The [single-camera throughput fixture](https://github.com/cute-rui/Z-nsh/actions/runs/50646145829/job/156277102319) transferred 64 MiB in 0.589 seconds (113.95 MB/s) including the transfer queue, disk synchronization, journal and hash verification. The transport used Linux loopback. Q4 still requires a Wi-Fi 5 camera. [Android media-retention planning](https://github.com/cute-rui/Z-nsh/actions/runs/50645262181/job/156274311101) and [application launch](https://github.com/cute-rui/Z-nsh/actions/runs/50645262181/job/156274311367) use disposable data.
 
+The [stalled PTP/IP preview](https://github.com/cute-rui/Z-nsh/actions/runs/50646873898/job/156279361636) delivered a small JPEG to the controller in 2.07 ms and replaced a stalled connection in 1.006 seconds. These timings exclude camera exposure, real radio congestion and screen presentation. The same runner measured 40.99 MB/s in a repeat transfer. For Android Q2, CI samples [frame timing and process memory](https://developer.android.com/tools/dumpsys) during four scroll gestures on the first page of a 1,000-item library. Q6 counts opt-in Android process exits. Fleet session and ANR rates still require launch data.
+
 ## Review groups
 
 Read each row as a suggested vertical slice. Combine related rows when one implementation serves them. Each slice includes the data contract, both applicable user entry points, bounded branch tests and evidence from CI. The group numbers organize the backlog and carry no completion claim.

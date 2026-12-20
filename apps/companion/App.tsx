@@ -563,7 +563,7 @@ function Companion() {
               <Button text="Cancel" press={()=>scanned.set(null)}/>
             </View>:null}
             <Text style={note()}>{state().radio?.wifi || "Select a camera access point"}</Text>
-            <Text style={note()}>{t("Android may need location for discovery. Choose Only this time if offered. This does not geotag photos.")}</Text>
+            <Text style={note()}>{t("Older Android versions require location to discover devices. Choose Only this time if offered. Discovery never tags photos.")}</Text>
             <Text style={note()}>{t("Bluetooth identifies nearby cameras. You can connect by Wi-Fi address without Bluetooth.")}</Text>
             <View style={row}>
               <Button text="Allow discovery" press={() => radio("permissions", {purpose: "ble"})} />

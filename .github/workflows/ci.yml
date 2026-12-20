@@ -160,7 +160,8 @@ jobs:
       - name: Check media retention and external camera planes
         working-directory: apps/companion/android
         run: |
-          javac -d "$RUNNER_TEMP/planes" src/Nv21.java tests/Nv21Test.java src/Originals.java tests/OriginalsTest.java
+          javac -d "$RUNNER_TEMP/planes" src/Nv21.java tests/Nv21Test.java src/Originals.java tests/OriginalsTest.java src/AccessPlan.java tests/AccessPlanTest.java
+          java -cp "$RUNNER_TEMP/planes" org.znsh.radio.AccessPlanTest
           java -cp "$RUNNER_TEMP/planes" org.znsh.radio.OriginalsTest
           java -cp "$RUNNER_TEMP/planes" org.znsh.radio.Nv21Test
       - name: Assemble the Android radio bridge

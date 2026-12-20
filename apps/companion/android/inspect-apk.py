@@ -52,3 +52,11 @@ receiver += (companion / "android/src/UsbHost.java").read_text()
 for action in calls:
     assert action in allowed and f'"{action}"' in receiver, f"Unreachable camera action {action}"
 assert not allowed.intersection({"socket","installRelease","decodeStill","usbOpen","usbRead","usbWrite"})
+
+for item in manifest.findall("uses-permission"):
+    name=item.get(android+"name")
+    if name in {"android.permission.BLUETOOTH_SCAN","android.permission.NEARBY_WIFI_DEVICES"}:
+        flags=item.get(android+"usesPermissionFlags","0")
+        assert flags=="neverForLocation" or int(flags,0)==65536,(name,flags)
+    if name in {"android.permission.BLUETOOTH","android.permission.BLUETOOTH_ADMIN"}:
+        assert item.get(android+"maxSdkVersion")=="30",name

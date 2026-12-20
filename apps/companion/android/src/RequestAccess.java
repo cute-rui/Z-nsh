@@ -12,26 +12,16 @@ public final class RequestAccess extends Activity {
         if (saved != null) return;
         int sdk = Build.VERSION.SDK_INT;
         String purpose = getIntent().getStringExtra("purpose");
-        ArrayList<String> requested = new ArrayList<>();
-        if ("external".equals(purpose)) {
-            requested.add("CAMERA");
-        } else if ("notifications".equals(purpose)) {
-            if (sdk >= 33) requested.add("POST_NOTIFICATIONS");
-        } else if ("wifi".equals(purpose) && sdk >= 33) {
-            requested.add("NEARBY_WIFI_DEVICES");
-        } else {
-            if ("ble".equals(purpose) && sdk >= 31) {
-                requested.add("BLUETOOTH_SCAN");
-                requested.add("BLUETOOTH_CONNECT");
-            }
-            requested.add("ACCESS_COARSE_LOCATION");
-            requested.add("ACCESS_FINE_LOCATION");
-        }
+        String[] requested = AccessPlan.permissions(purpose,sdk);
         ArrayList<String> missing = new ArrayList<>();
         for (String key : requested) {
             String permission = "android.permission." + key;
             if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) missing.add(permission);
         }
+        // On Android 12+ a request to upgrade from approximate to precise
+        // must include both location permissions in the same prompt.
+        if (sdk>=31 && missing.size()==1 && missing.get(0).endsWith(".ACCESS_FINE_LOCATION"))
+            missing.add("android.permission.ACCESS_COARSE_LOCATION");
         if (missing.isEmpty()) finish();
         else requestPermissions(missing.toArray(new String[0]), 1);
     }

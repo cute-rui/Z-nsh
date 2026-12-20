@@ -50,6 +50,22 @@ def wait_for(name):
 # Bluetooth, location, notification or media access.
 tap("Nearby")
 wait_for("Use the current Wi-Fi network")
+# Decline the nearby group. A location dialog would be a regression on API 35.
+tap("Allow discovery")
+for attempt in range(5):
+    time.sleep(.6)
+    subprocess.run(["adb","shell","uiautomator","dump","/sdcard/znsh.xml"],check=True)
+    popup=ET.fromstring(subprocess.check_output(["adb","exec-out","cat","/sdcard/znsh.xml"]))
+    deny=next((n for n in popup.iter("node") if n.get("resource-id","").endswith("permission_deny_button")),None)
+    if deny is not None:
+        prompt=" ".join(label(n).lower() for n in popup.iter("node"))
+        assert "nearby" in prompt and "location" not in prompt,prompt
+        left,top,right,bottom=rect(deny)
+        subprocess.run(["adb","shell","input","tap",str((left+right)//2),str((top+bottom)//2)],check=True)
+        break
+else:
+    raise AssertionError("No nearby permission prompt")
+wait_for("Use the current Wi-Fi network")
 # The PR emulator has a 320 x 640 viewport. Scroll the content below the
 # fixed navigation when the USB action is outside the accessibility tree.
 width = max(rect(n)[2] for n in nodes)
