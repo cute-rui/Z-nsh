@@ -4,7 +4,7 @@ pkg=com.example.cameracompanion
 adb install -r "$RUNNER_TEMP/companion.apk"
 adb logcat -c
 trap 'adb logcat -b crash -d > android-crash.txt; adb exec-out screencap -p > android-home.png' EXIT
-adb shell monkey -p "$pkg" -c android.intent.category.LAUNCHER 1
+python3 apps/companion/android/launch.py
 for attempt in {1..20}; do
     sleep 1
     adb shell pidof "$pkg" || continue
