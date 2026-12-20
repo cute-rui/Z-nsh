@@ -32,16 +32,22 @@ enum Mode {
 }
 #[derive(Default, Serialize, Deserialize, Zeroize)]
 #[zeroize(drop)]
-#[serde(default, deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 struct Target {
     #[zeroize(skip)]
     mode: Mode,
     url: String,
+    #[serde(default)]
     auth: String,
+    #[serde(default)]
     header: String,
+    #[serde(default)]
     value: String,
+    #[serde(default)]
     mime: String,
+    #[serde(default)]
     resource: String,
+    #[serde(default)]
     sha256: String,
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Debug)]
