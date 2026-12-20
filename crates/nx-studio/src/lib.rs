@@ -7,6 +7,7 @@ mod color;
 mod chroma;
 mod local;
 mod develop;
+pub use develop::register_still_decoder;
 
 use anyhow::{ensure, Result};
 use sha2::{Digest, Sha256};

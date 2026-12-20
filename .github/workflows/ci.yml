@@ -140,6 +140,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$RUNNER_TEMP/companion.apk" > "$RUNNER_TEMP/manifest.xml"
           grep 'org.znsh.radio.Transfers' "$RUNNER_TEMP/manifest.xml"
           grep 'org.znsh.radio.RequestAccess' "$RUNNER_TEMP/manifest.xml"
+          grep 'org.znsh.radio.ImportMedia' "$RUNNER_TEMP/manifest.xml"
           grep 'FOREGROUND_SERVICE_DATA_SYNC' "$RUNNER_TEMP/manifest.xml"
           if grep -E 'REQUEST_INSTALL_PACKAGES|org.znsh.radio.ReleaseInstaller' "$RUNNER_TEMP/manifest.xml"; then
             echo 'Default Android packages must omit the optional installer'

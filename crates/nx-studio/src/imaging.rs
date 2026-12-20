@@ -172,6 +172,13 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
         None
     };
     let path = raw.as_ref().map(|r| r.image.as_path()).unwrap_or(path);
+    let edge = if settings.size == "long" && document["crop"].is_null() {
+        settings.length
+    } else {
+        0
+    };
+    let converted = crate::develop::system_image(path, edge)?;
+    let path = converted.as_deref().unwrap_or(path);
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(1200 << 20);
     limits.max_image_width = Some(100_000);

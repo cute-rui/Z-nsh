@@ -316,3 +316,16 @@ fn real_file_delivery() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn lease_survives_the_queue_until_the_final_transfer_exits() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let open = || Queue::open(root.path(), Arc::new(MockVault::default()));
+    let first = open()?;
+    let inflight = first.lease.clone();
+    drop(first);
+    assert!(matches!(open(), Err(Error::Locked)));
+    drop(inflight);
+    drop(open()?);
+    Ok(())
+}

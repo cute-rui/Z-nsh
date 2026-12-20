@@ -469,6 +469,12 @@ impl Worker {
                 message = format!("{} files · {} bytes", stats["files"], stats["bytes"]);
             }
             "import" => {
+                if request.scope == "picker" {
+                    ensure!(
+                        session.root == request.root,
+                        "Reopen the selected import destination"
+                    );
+                }
                 let report = session.import(&request.import, |i, n| check("Importing", i, n))?;
                 message = format!(
                     "Imported {} of {} · {} failed · .znsh/import-report.json",

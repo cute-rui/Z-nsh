@@ -290,9 +290,19 @@ impl<R: Read> Read for Meter<'_, R> {
 }
 
 const MAX_JOBS: usize = 256;
+
+/// Retain exclusivity until the last transfer has stopped. Explicit unlock
+/// also releases a lock while a concurrently spawned child closes inherited
+/// file descriptors on exec.
+struct UploadLease(File);
+impl Drop for UploadLease {
+    fn drop(&mut self) {
+        let _ = FileExt::unlock(&self.0);
+    }
+}
 struct Queue {
     root: PathBuf,
-    _lock: File,
+    lease: Arc<UploadLease>,
     file: PathBuf,
     jobs: Vec<Job>,
     workers: u8,
@@ -357,7 +367,7 @@ impl Queue {
         let (tx, rx) = mpsc::channel();
         Ok(Self {
             root,
-            _lock: lock,
+            lease: Arc::new(UploadLease(lock)),
             file,
             jobs,
             workers: 1,
@@ -570,11 +580,13 @@ impl Queue {
                 rate: self.limit as u64 * 1024,
             };
             let tx = self.tx.clone();
+            let lease = self.lease.clone();
             self.active.insert(job.id.clone(), ctrl);
             std::thread::spawn(move || {
                 let result =
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| progress.run()))
                         .unwrap_or(Err(Error::LocalIo));
+                drop(lease);
                 let _ = tx.send((progress.job.id, result));
             });
         }

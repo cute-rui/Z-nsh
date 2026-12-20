@@ -113,6 +113,18 @@ function Companion() {
   const album = signal("");
   const password = signal("");
   const progress = signal("");
+  const picked=signal<Data>({});
+  const ingestId=signal("");
+  function discardPicker(){
+    const id=picked().id;
+    if(id)radio("releaseMedia",{id});
+    picked.set({});ingestId.set("");
+  }
+  function importPicked(){
+    if(!picked().source||ingestId()||!currentRoot())return;
+    ingestId.set(picked().id);
+    local("import",{scope:"picker",root:currentRoot(),import:{source:picked().source,folder:"Pictures/Imported/{date}",template:"{stem}"}});
+  }
   const root = signal(process.dataDir ? process.dataDir + "/Library" : "");
   const currentRoot = signal("");
   const original = () => page().files.find((f: Data) => f.path === paths()[0]);
@@ -127,6 +139,7 @@ function Companion() {
     const problem = gallery.command(JSON.stringify({action, paths: paths(), filter: {children: true, offset: page().offset,
       album: album(), query: get("query"), sort: "Modified", descending: true}, ...options}));
     error.set(problem);
+    if(problem && action==="import")ingestId.set("");
   }
   function openLibrary() {
     if (!root().trim()) {error.set("Enter a library folder"); return;}
@@ -154,6 +167,7 @@ function Companion() {
         rule.set(event.rule);
         if (event.reserve || event.rule.enabled) set("reserve", String(event.reserve));
       }
+      if(event.updates) picked.set(event.updates.importBatch||{});
       const location=event.location||event.updates?.location;
       if(location && location.id===fixId && tab()==="Library" && fixSelection===locationSelection()){
         fix.set(location);
@@ -210,6 +224,13 @@ function Companion() {
       const raw = gallery.command("poll");
       if (!raw) break;
       const event = JSON.parse(raw);
+      if (event.error && ingestId()) ingestId.set("");
+      if (event.ingest?.post==="picker") {
+        if(event.ingest.cancelled||event.ingest.errors.length){
+          ingestId.set("");
+          error.set(event.ingest.errors[0]||t("Import stopped"));
+        }else if(ingestId()===picked().id)discardPicker();
+      }
       if (event.scores) scores.set(event.scores);
       if (event.metadata) template.set(event.metadata);
       if (event.exportRoot && event.exportRoot!==currentRoot()) continue;
@@ -565,6 +586,21 @@ function Companion() {
         {tab() === "Library" ? <View style={{gap: 10}}>
           <View style={card}>
             <Text style={title}>{"Local library  ·  " + page().total}</Text>
+            {platform.android&&currentRoot()?<View style={{gap:8}}>
+              {picked().busy||ingestId()?<Text style={note}>{t("Preparing selected files")}</Text>:
+              picked().id?<View style={{gap:6}}>
+                {picked().failed?<Text style={{color:"#963c21"}}>{t("Check available space and select up to 250 supported files with distinct names.")}</Text>:<View style={{gap:5}}>
+                  <Text style={note}>{picked().count+" · "+(picked().bytes/1048576).toFixed(1)+" MiB"}</Text>
+                  <Text style={note}>{currentRoot()+"/Pictures/Imported"}</Text>
+                  <Text style={note}>{t("Copies in synced folders follow your original upload policy.")}</Text>
+                  <Button active text="Import selected copies" press={importPicked}/>
+                </View>}
+                <Button text="Cancel" press={discardPicker}/>
+              </View>:<View style={row}>
+                <Button text="Choose photos" press={()=>radio("pickMedia",{photos:true})}/>
+                <Button text="Files or SD card" press={()=>radio("pickMedia",{photos:false})}/>
+              </View>}
+            </View>:null}
             {field("query", "Search names and metadata")}
             {page().root?<LocalTrash root={page().root} revision={page().revision} paths={paths()} protected={!!original()?.edits.protect} items={trash()} send={local}/>:null}
             <View style={row}>
@@ -590,6 +626,7 @@ function Companion() {
                 style={{width: 145, padding: 6, borderRadius: 9, gap: 4, backgroundColor: paths().includes(f.path) ? "#bbe7da" : "#eef3f0"}}>
                 {thumbnails()[f.path] ? <Image src={thumbnails()[f.path]} style={{width: 133, height: 100, objectFit: "contain"}} /> : null}
                 <Text style={note}>{f.name}</Text>
+                {f.format==="HEIF"&&!thumbnails()[f.path]?<Text style={note}>{t("HEIF needs a compatible system decoder")}</Text>:null}
                 <Text style={note}>{(f.edits.rating || 0) + " ★   " + (f.linked ? "RAW + JPEG" : f.format)}</Text>
               </View>)}
             </View>}

@@ -37,6 +37,8 @@ pub struct Gallery {
 impl Gallery {
     /// Start without opening any files.
     pub fn new() -> Self {
+        #[cfg(target_os = "android")]
+        nx_studio::register_still_decoder(android::decode_still);
         Self {
             studio: nx_studio::Studio::start(),
         }

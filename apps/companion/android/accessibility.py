@@ -68,5 +68,21 @@ tap("日本語")
 wait_for("クラウド同期")
 tap("English")
 wait_for("Cloud sync")
+tap("Library")
+wait_for("Choose photos")
+if not any(label(n) == "Files or SD card" for n in nodes):
+    subprocess.run(["adb","shell","input","swipe",str(width//2),str(height*4//5),
+                    str(width//2),str(height*3//5),"450"], check=True)
+wait_for("Files or SD card")
+tap("Files or SD card")
+for attempt in range(15):
+    time.sleep(0.4)
+    activities = subprocess.check_output(["adb","shell","dumpsys","activity","activities"],text=True)
+    if any("documentsui" in line.lower() and "resumed" in line.lower() for line in activities.splitlines()):
+        break
+else:
+    raise AssertionError("Storage Access Framework did not open")
+subprocess.run(["adb","shell","input","keyevent","KEYCODE_BACK"],check=True)
+wait_for("Choose photos")
 tap("Cameras")
 wait_for("Saved cameras")

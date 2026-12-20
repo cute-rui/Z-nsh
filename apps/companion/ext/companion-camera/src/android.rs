@@ -157,3 +157,11 @@ pub fn install(path: &std::path::Path, digest: &str, build: u64) -> nx_sync::Res
         .ok_or(nx_sync::Error::Unsupported)?
         .to_owned())
 }
+
+pub fn decode_still(path: &std::path::Path, edge: u32) -> Result<std::path::PathBuf> {
+    let result = invoke(&json!({"operation":"decodeStill","file":path,"edge":edge}))?;
+    Ok(result["path"]
+        .as_str()
+        .context("Image decoder unavailable")?
+        .into())
+}
