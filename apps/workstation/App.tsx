@@ -378,7 +378,7 @@ function Studio() {
     poll();
     if (revision !== libraryRevision() && pending() === 0) {
       revision = libraryRevision();
-      if (page().root) submit("scan");
+      if (page().root) submit("synced");
     }
     if (watch() && pending() === 0 && page().root && Date.now() - lastCheck >= 2000) {
       lastCheck = Date.now();

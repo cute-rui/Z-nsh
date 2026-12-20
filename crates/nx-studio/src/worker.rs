@@ -89,7 +89,14 @@ impl Worker {
         let selected = || paths.first().context("Select an asset");
         let mut message = String::new();
         match request.action.as_str() {
-            "open" | "scan" => {
+            "open" | "scan" | "synced" => {
+                if request.action == "synced"
+                    && session.root.join("settings/workstation.json").is_file()
+                {
+                    if let Ok(settings) = session.preferences() {
+                        let _ = events.send(json!({"preferences":settings}).to_string());
+                    }
+                }
                 let count = session.scan(|n| check("Indexing", n, 0))?;
                 message = format!("Indexed {count} files");
             }

@@ -141,7 +141,7 @@ function Companion() {
   function update() {
     if (revision !== libraryRevision()) {
       revision = libraryRevision();
-      if (currentRoot()) local("scan");
+      if (currentRoot()) local("synced");
     }
     for (let i = 0; i < 12; i++) {
       const raw = camera.command("poll");

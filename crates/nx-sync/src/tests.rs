@@ -69,7 +69,10 @@ fn encrypted_round_trip_and_concurrent_edits() -> Result<()> {
             assert!(!bytes.windows(text.len()).any(|w| w == text.as_bytes()));
         }
     }
-    assert!(!b.sync(&mut remote, None, false)?.published);
+    let incoming = b.sync(&mut remote, None, false)?;
+    assert!(!incoming.published);
+    assert_eq!((incoming.applied, incoming.downloaded), (1, 0));
+    assert_eq!(b.sync(&mut remote, None, false)?.applied, 0);
     assert_eq!(read(two.path()), doc);
     assert_eq!(remote.0.as_ref(), Some(&first));
     doc["rating"] = json!(4);
@@ -98,7 +101,9 @@ fn encrypted_round_trip_and_concurrent_edits() -> Result<()> {
     a.trash("photo.nxs")?;
     a.sync(&mut remote, None, false)?;
     assert!(!one.path().join("photo.nxs").exists());
-    assert_eq!(b.sync(&mut remote, None, false)?.trash, vec!["photo.nxs"]);
+    let removal = b.sync(&mut remote, None, false)?;
+    assert_eq!(removal.trash, vec!["photo.nxs"]);
+    assert!(removal.applied > 0);
     assert_eq!(b.purge("photo.nxs"), Err(Error::Conflict));
     b.restore("photo.nxs")?;
     b.sync(&mut remote, None, false)?;
@@ -561,5 +566,82 @@ fn git_and_both_media_providers() -> Result<()> {
         media.remove(&object)?;
         assert!(!dir.join(object).exists());
     }
+    Ok(())
+}
+
+fn service_command(service: &mut SyncService, request: Value) -> Value {
+    serde_json::from_str(&service.command(request.to_string())).unwrap()
+}
+
+#[test]
+fn recovery_image_import_round_trips_without_polling_secrets() {
+    let mut service = SyncService::new("fixture-qr");
+    let generated = service_command(&mut service, json!({"action":"generate"}));
+    let encoded = generated["qr"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("data:image/png;base64,")
+        .unwrap();
+    let restored = service_command(&mut service, json!({"action":"readQR","text":encoded}));
+    assert!(restored["key"].is_string() && restored["key"] == generated["key"]);
+    let status = service_command(&mut service, json!({"action":"status"}));
+    assert!(status.get("key").is_none() && status.get("qr").is_none());
+}
+
+#[test]
+#[ignore = "requires a private, disposable Secret Service session on the PR runner"]
+fn credential_service_round_trip() -> Result<()> {
+    use std::time::Instant;
+    assert_eq!(
+        std::env::var("NX_KEYRING_FIXTURE").as_deref(),
+        Ok("isolated")
+    );
+    let root = tempfile::tempdir()?;
+    let url = git_fixture()?;
+    let key = Recovery::generate().expose();
+    let wait = |service: &mut SyncService, expected: &str, previous: &Value| {
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            let status = service_command(service, json!({"action":"status"}));
+            if status["state"] == expected && status != *previous {
+                return status;
+            }
+            assert!(
+                Instant::now() < until,
+                "Expected {expected}, observed {}",
+                status["state"]
+            );
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    let mut first = SyncService::new("fixture-keyring");
+    write(root.path(), json!({"schema":1,"editor":"CI","rating":2}));
+    service_command(
+        &mut first,
+        json!({"action":"create","profile":{
+        "root":root.path(),"git":url,"user":"user","branch":"znsh-sync",
+        "credentials":{"git_token":"token","recovery":key.as_str()}}}),
+    );
+    let ready = wait(&mut first, "Synced", &Value::Null);
+    assert!(!ready.to_string().contains(key.as_str()));
+    let brief = service_command(
+        &mut first,
+        json!({"action":"poll","known":ready["revision"]}),
+    );
+    assert!(brief.get("report").is_none());
+    service_command(&mut first, json!({"action":"pause"}));
+    wait(&mut first, "Paused", &ready);
+    drop(first);
+    let mut second = SyncService::new("fixture-keyring");
+    service_command(&mut second, json!({"action":"poll"}));
+    wait(&mut second, "Paused", &Value::Null);
+    service_command(&mut second, json!({"action":"resume"}));
+    let resumed = wait(&mut second, "Synced", &Value::Null);
+    assert_eq!(resumed["root"], json!(root.path()));
+    service_command(&mut second, json!({"action":"disconnect"}));
+    wait(&mut second, "Disconnected", &resumed);
+    assert!(crate::service::keyring("fixture-keyring")?
+        .get_password()
+        .is_err());
     Ok(())
 }

@@ -8,10 +8,10 @@ import { Input } from "nsh/base";
 type Bridge = { command(request: string): string };
 type Report = {
   items: string[], conflicts: string[], trash: string[], online: string[],
-  uploaded: number, downloaded: number, deferred: Record<string, string>,
+  uploaded: number, downloaded: number, applied?:number, deferred: Record<string, string>,
 };
 type Status = {
-  state: string, report?: Report, root?: string, media?: string,
+  state: string, report?: Report, revision?:string, root?: string, media?: string,
   folders?: Record<string, string>, time?: number, key?: string, qr?: string,
   diagnostics?: Diagnostics, saved?:boolean,
 };
@@ -97,6 +97,19 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
   const qr = signal("");
   const folder = signal("");
   const item = signal("");
+  const group=signal("All files");
+  const offset=signal(0);
+  const search=signal("");
+  const matches=signal<string[]>([]);
+  let remoteOnly=new Set<string>();
+  function refreshList(){
+    const report=previous().report;
+    const files=group()==="All files"?report?.items:group()==="Conflicts"?report?.conflicts:
+      group()==="Cloud only"?report?.online:group()==="Cloud trash"?report?.trash:Object.keys(report?.deferred||{});
+    const q=search().trim().toLowerCase();
+    matches.set((files||[]).filter(path=>!q||path.toLowerCase().includes(q)));
+    offset.set(0);
+  }
   const adjust = signal("");
   const confirm = signal("");
   const document = signal("");
@@ -146,18 +159,20 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
     const status = command(action, args);
     current.set(status);
     if (status.state === "Disconnected" && previous().root) {
-      previous.set({state:"Idle"});
+      previous.set({state:"Idle"}); remoteOnly.clear();search.set("");refreshList();
       confirm.set(""); folder.set(""); item.set(""); adjust.set(""); document.set("");
       git.set(""); user.set(""); account.set(""); endpoint.set(""); bucket.set(""); prefix.set("");
       branch.set("znsh-sync"); region.set("us-east-1"); media.set("Git"); virtualHost.set(false);
       clearSecrets();
     }
     if (status.report) {
-      if (status.time !== previous().time && status.report.downloaded) libraryRevision.set(libraryRevision()+1);
+      if (status.revision !== previous().revision && (status.report.downloaded||status.report.applied)) libraryRevision.set(libraryRevision()+1);
       previous.set(status);
+      remoteOnly=new Set(status.report.online);
+      refreshList();
     }
   }
-  const timer = setInterval(() => send("poll"), 2000);
+  const timer = setInterval(() => send("poll",{known:previous().revision||""}), 2000);
   cleanup(() => clearInterval(timer));
   function clearSecrets() {
     token.set(""); password.set(""); recovery.set(""); qr.set("");
@@ -367,14 +382,20 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
               <Text style={note}>{t("Albums, presets and settings use relative paths such as albums/trip.json, presets/film.nxa and settings/editor.json. Leave passwords and device paths out.")}</Text>
               <Field label="Library document · JSON" value={document()} set={document.set} />
               <Action text="Save document at selected path" press={() => send("save", {path: item(), text: document()})} />
-              {Object.entries(previous().report?.deferred || {}).map(([path, reason]) =>
-                <Action text={path + " · " + t(messages[reason] || reason)} press={() => select(path)} />
-              )}
-              {(previous().report?.trash || []).map(path => <Action text={"Trash · " + path} press={() => select(path)} />)}
-              {(previous().report?.conflicts || []).map(path => <Action text={"Conflict · " + path} press={() => select(path)} />)}
-              {(previous().report?.items || []).filter(path => path.includes(item())).slice(0, 60).map(path =>
-                <Action text={(previous().report?.online.includes(path) ? "Cloud · " : "") + path} press={() => select(path)} />
-              )}
+              <View style={row}>
+                {["All files","Cloud only","Conflicts","Cloud trash","Deferred transfers"].map(g=>
+                  <Action text={g} active={group()===g} press={()=>{group.set(g);refreshList();}}/>)}
+              </View>
+              <Field label="Search synced paths" value={search()} set={v=>{search.set(v);refreshList();}} />
+              <View style={row}>
+                <Text style={note}>{matches().length?(offset()+1)+"–"+Math.min(offset()+40,matches().length)+" / "+matches().length:"0"}</Text>
+                {offset()>0?<Action text="Previous page" press={()=>offset.set(offset()-40)}/>:null}
+                {offset()+40<matches().length?<Action text="Next page" press={()=>offset.set(offset()+40)}/>:null}
+              </View>
+              {matches().slice(offset(),offset()+40).map(path=><View style={{gap:4}}>
+                <Action text={(remoteOnly.has(path)?t("Cloud only")+" · ":"")+path} active={item()===path} press={()=>select(path)} />
+                {previous().report?.deferred[path]?<Text style={note}>{t(messages[previous().report!.deferred[path]]||previous().report!.deferred[path])}</Text>:null}
+              </View>)}
             </View>
           </View>
         </Scroll>

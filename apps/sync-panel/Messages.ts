@@ -173,6 +173,8 @@ const strings: Record<string, [string, string]> = {
   "Choose a relative folder. A blank field selects the entire library. Enabling originals uploads existing files in this folder in plaintext.":["请输入相对目录，留空表示整个图库。开启原片同步会明文上传目录中的已有文件。","相対パスを入力します。空欄はライブラリ全体です。有効にすると既存の元画像が暗号化せずにアップロードされます。"],
   "Library and trash":["图库与回收站","ライブラリとゴミ箱"], "Relative file path":["文件相对路径","ファイルの相対パス"],
   "Download":["下载","ダウンロード"],"Remove local copy":["移除本地副本","ローカルのコピーを削除"],"Move to trash":["移入回收站","ゴミ箱へ移動"],
+  "Cloud only":["仅云端","クラウドのみ"],"Conflicts":["冲突","競合"],"Cloud trash":["云端回收站","クラウドのゴミ箱"],
+  "Deferred transfers":["待重试传输","保留中の転送"],"Search synced paths":["搜索已同步路径","同期済みパスを検索"],
   "Restore":["恢复","復元"],"Purge after 30 days":["30 天后彻底清理","30 日後に完全削除"],"Cancel":["取消","キャンセル"],
   "Keep as separate copy":["保留独立副本","別のコピーとして保持"],"Adjustment set · JSON":["调整集 · JSON","調整セット · JSON"],
   "Apply adjustments":["应用调整","調整を適用"],"Library document · JSON":["图库文档 · JSON","ライブラリ文書 · JSON"],

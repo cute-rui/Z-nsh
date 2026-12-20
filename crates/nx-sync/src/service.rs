@@ -91,6 +91,7 @@ impl Profile {
 #[serde(default)]
 struct Request {
     action: String,
+    known: String,
     profile: Option<Profile>,
     path: String,
     policy: Policy,
@@ -102,8 +103,23 @@ type Status = Arc<Mutex<Value>>;
 
 /// Never put a recovery secret in the shared worker status or a log.
 fn generate(recovery: Recovery) -> Result<Value> {
-    let svg = STANDARD.encode(recovery.qr_svg()?);
-    Ok(json!({"key":recovery.expose().as_str(),"qr":format!("data:image/svg+xml;base64,{svg}")}))
+    // A raster image is accepted by the same importer on every platform.
+    let key = recovery.expose();
+    let code = qrcode::QrCode::new(key.as_bytes()).map_err(|_| Error::InvalidConfig)?;
+    let side = code.width() as u32;
+    let pixels = image::GrayImage::from_fn((side + 8) * 8, (side + 8) * 8, |x, y| {
+        let col = x / 8;
+        let row = y / 8;
+        let inside = (4..side + 4).contains(&col) && (4..side + 4).contains(&row);
+        let black = inside && code[((col - 4) as usize, (row - 4) as usize)] == qrcode::Color::Dark;
+        image::Luma([if black { 0 } else { 255 }])
+    });
+    let mut data = std::io::Cursor::new(Vec::new());
+    pixels
+        .write_to(&mut data, image::ImageFormat::Png)
+        .map_err(|_| Error::InvalidDocument)?;
+    let png = Zeroizing::new(STANDARD.encode(data.get_ref()));
+    Ok(json!({"key":key.as_str(),"qr":format!("data:image/png;base64,{}",png.as_str())}))
 }
 fn decode_image(data: &str) -> Result<Value> {
     if data.len() > 12 << 20 {
@@ -223,10 +239,15 @@ fn run(
         _ => return Err(Error::InvalidConfig),
     }
     *status.lock().unwrap() = json!({"state":"Syncing","root":profile.root});
-    let report = library.sync(git, media, create)?;
+    let mut report = library.sync(git, media, create)?;
+    match request.action.as_str() {
+        "download" => report.downloaded += 1,
+        "save" | "label" | "rating" | "adjust" | "evict" => report.applied += 1,
+        _ => (),
+    }
     Ok(
         json!({"state":if !report.deferred.is_empty(){"Deferred"}else if wifi_wait{"WaitingForWifi"}else{"Synced"},"root":profile.root,"media":profile.media,
-        "git":profile.git,"report":report,"folders":library.policies(),"time":crate::now()}),
+        "git":profile.git,"report":report,"revision":crate::id(),"folders":library.policies(),"time":crate::now()}),
     )
 }
 
@@ -259,12 +280,9 @@ impl SyncService {
             let mut pending = None;
             while let Ok(mut request) = rx.recv() {
                 if request.action == "watch" {
-                    let current = shared.lock().unwrap().clone();
-                    let Some(root) = current["root"].as_str() else {
-                        continue;
-                    };
-                    let Ok(version) = crate::engine::local_revision(std::path::Path::new(root))
-                    else {
+                    let root = shared.lock().unwrap()["root"].as_str().map(PathBuf::from);
+                    let Some(root) = root else { continue };
+                    let Ok(version) = crate::engine::local_revision(&root) else {
                         continue;
                     };
                     if revision == Some(version) {
@@ -343,7 +361,14 @@ impl SyncService {
             "readQR" => return decode_image(&request.text),
             "status" => return Ok(self.status.lock().unwrap().clone()),
             "poll" => {
-                let current = self.status.lock().unwrap().clone();
+                let current = {
+                    let status = self.status.lock().unwrap();
+                    if !request.known.is_empty() && status["revision"] == request.known {
+                        json!({"state":status["state"],"root":status["root"],"revision":status["revision"]})
+                    } else {
+                        status.clone()
+                    }
+                };
                 if matches!(
                     current["state"].as_str(),
                     Some("Connecting" | "Syncing" | "Paused" | "Keyring" | "Disconnected")

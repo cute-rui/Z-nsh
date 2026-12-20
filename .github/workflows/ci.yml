@@ -24,6 +24,11 @@ jobs:
           NX_FFMPEG="$(command -v ffmpeg)" cargo test -p nx-studio --locked --test presentation -- --ignored
       - name: Exercise Git, S3, WebDAV, SFTP and FTPS on loopback
         run: bash .github/scripts/verify-private-sync.sh
+      - name: Restart the private sync service with an isolated OS keyring
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus gnome-keyring
+          bash .github/scripts/verify-keyring.sh
       - name: Verify frozen camera profiles against the registered corpus
         shell: bash
         run: |

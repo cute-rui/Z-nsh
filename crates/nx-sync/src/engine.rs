@@ -151,6 +151,8 @@ pub struct Report {
     pub trash: Vec<String>,
     pub online: Vec<String>,
     pub downloaded: usize,
+    /// Documents, replacements and trash operations applied on this device.
+    pub applied: usize,
     pub uploaded: usize,
     pub deferred: BTreeMap<String, String>,
     pub published: bool,
@@ -658,6 +660,7 @@ impl LibrarySync {
                         let parked = self.work.join(format!("{}.trash", item.id));
                         guard_link(&parked)?;
                         fs::rename(&p, parked)?;
+                        report.applied += 1;
                     }
                 } else if let Some(doc) = &item.document {
                     if p.exists() && matches_disk(&p, Some(item))? {
@@ -673,12 +676,14 @@ impl LibrarySync {
                     } else {
                         atomic(&p, &serde_json::to_vec(doc)?)?;
                     }
+                    report.applied += 1;
                 } else if let Some(ref asset) = item.media {
                     let parked = self.work.join(format!("{}.trash", item.id));
                     guard_link(&parked)?;
                     if !p.exists() && parked.exists() && digest(&parked)? == asset.sha {
                         fs::create_dir_all(p.parent().ok_or(Error::InvalidPath)?)?;
                         fs::rename(parked, &p)?;
+                        report.applied += 1;
                     }
                     if p.exists()
                         && self.mode(path) != Policy::Off
@@ -689,6 +694,7 @@ impl LibrarySync {
                         }
                         let replaced = self.work.join(format!("{}.previous", id()));
                         fs::rename(&p, replaced)?;
+                        report.applied += 1;
                     }
                 }
             }
