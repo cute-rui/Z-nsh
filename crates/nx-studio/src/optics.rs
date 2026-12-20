@@ -52,8 +52,12 @@ impl Lighting {
         Self { amount, base }
     }
 
+    pub fn is_off(&self) -> bool {
+        self.amount == 0.
+    }
+
     pub fn gain(&self, rgb: [u16; 3], x: f64, y: f64) -> f64 {
-        if self.amount == 0. {
+        if self.is_off() {
             return 1.;
         }
         let light = luma(rgb);

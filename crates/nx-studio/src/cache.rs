@@ -65,6 +65,9 @@ impl Catalog {
 
     pub fn change_cache(&mut self, base: &Path) -> Result<()> {
         let next = directory(&self.root, base)?;
+        if let Some(input) = &self.preview_input {
+            input.clear();
+        }
         if next == self.cache {
             return Ok(());
         }

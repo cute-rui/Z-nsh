@@ -50,6 +50,8 @@ def run(binary, report):
                 sampleIntervalMs=20, budgetBytes=4_000_000_000)
     print(json.dumps(data))
     report.write_text(json.dumps(data, indent=2))
+    if len(seen) != 2:
+        raise SystemExit("Expected a RAW helper for initial preview and full size only")
     if not all(0 < measured <= data["budgetBytes"] for measured in
                (maximum, parent_peak, decoder_peak)):
         raise SystemExit("Missing memory measurements or RAW editing exceeded 4 GB")

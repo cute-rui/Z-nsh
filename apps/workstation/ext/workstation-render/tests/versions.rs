@@ -108,7 +108,7 @@ fn portable_versions_survive_an_encrypted_round_trip_and_recheck_the_entire_pair
     let list = || second.call("portableVersions", Value::Null, "portableVersions");
     let pick = |page: Value| {
         let items = page["items"].as_array().unwrap();
-        assert_eq!(items.len(), 2);
+        assert_eq!(items.len(), 2, "{page}");
         let item = items
             .iter()
             .find(|i| i["name"] == "Golden evening")

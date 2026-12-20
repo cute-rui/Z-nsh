@@ -183,17 +183,45 @@ impl Rendered {
 }
 
 pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> Result<Rendered> {
-    render_with_options(root, path, document, settings, Default::default())
+    render_with_options(root, path, document, settings, Default::default(), None)
 }
 
-pub(crate) fn render_with_options(
+#[derive(Clone)]
+struct Prepared {
+    pixels: Frame,
+    exif: Option<Vec<u8>>,
+    icc: Option<Vec<u8>>,
+}
+
+#[derive(PartialEq)]
+struct PreviewKey {
+    path: std::path::PathBuf,
+    modified: i64,
+    bytes: u64,
+    orientation: Orientation,
+    crop: Option<nx_contract::Crop>,
+}
+
+// One working RGB16 frame per foreground catalog. Store it after the
+// original geometry and resize, before lens, color or local adjustments.
+// Exports, thumbnails and full-size inspections always use the original.
+#[derive(Default)]
+pub(crate) struct PreviewInput(std::cell::RefCell<Option<(PreviewKey, Prepared)>>);
+impl PreviewInput {
+    pub fn clear(&self) {
+        self.0.take();
+    }
+}
+
+fn prepare(
     root: &Path,
     path: &Path,
     document: &Value,
     settings: &Output,
-    simulation: crate::presentation::PrintOptions,
-) -> Result<Rendered> {
-    let original_path = path;
+    a: &Adjust,
+    crop: Option<nx_contract::Crop>,
+    orientation_override: Orientation,
+) -> Result<Prepared> {
     let raw =
         if crate::catalog::format(path) == Some("RAW") && !crate::develop::has_system_decoder() {
             Some(crate::develop::decode(path)?)
@@ -250,16 +278,9 @@ pub(crate) fn render_with_options(
     }
     let mut original = DynamicImage::from_decoder(decoder)?;
     original.apply_orientation(orientation);
-    let sidecar = nx_core::decode_sidecar(document.clone())?;
-    let xmp = if settings.keep_xmp {
-        Some(nx_core::sidecar_bytes(document)?)
-    } else {
-        None
-    };
     let mut pixels = original.into_rgb16();
-    let a = sidecar.adjust.unwrap_or_default();
-    crate::detail::dust(root, &mut pixels, &a, oriented)?;
-    if let Some(crop) = sidecar.crop {
+    crate::detail::dust(root, &mut pixels, a, oriented)?;
+    if let Some(crop) = crop {
         let (source_w, source_h) = oriented.unwrap_or_else(|| pixels.dimensions());
         ensure!(
             crop.x >= 0.
@@ -286,7 +307,7 @@ pub(crate) fn render_with_options(
             pixels = transform(&pixels, crop.angle, 0., 0., [0.; 3]);
         }
     }
-    pixels = match Orientation::from_json(&document.to_string())? {
+    pixels = match orientation_override {
         Orientation::Horizontal => pixels,
         Orientation::Rotate90 => imageops::rotate90(&pixels),
         Orientation::Rotate180 => imageops::rotate180(&pixels),
@@ -298,6 +319,74 @@ pub(crate) fn render_with_options(
     if pixels.dimensions() != (width, height) {
         pixels = imageops::resize(&pixels, width, height, imageops::FilterType::Triangle);
     }
+    Ok(Prepared { pixels, exif, icc })
+}
+
+pub(crate) fn render_with_options(
+    root: &Path,
+    path: &Path,
+    document: &Value,
+    settings: &Output,
+    simulation: crate::presentation::PrintOptions,
+    preview: Option<&PreviewInput>,
+) -> Result<Rendered> {
+    let sidecar = nx_core::decode_sidecar(document.clone())?;
+    let xmp = if settings.keep_xmp {
+        Some(nx_core::sidecar_bytes(document)?)
+    } else {
+        None
+    };
+    let a = sidecar.adjust.unwrap_or_default();
+    let orientation = Orientation::from_json(&document.to_string())?;
+    let decode = || {
+        prepare(
+            root,
+            path,
+            document,
+            settings,
+            &a,
+            sidecar.crop,
+            orientation,
+        )
+    };
+    let cached = preview.filter(|_| {
+        !cfg!(target_os = "android")
+            && settings.size == "long"
+            && settings.length == 2048
+            && !settings.enlarge
+            && !settings.keep_exif
+            && !a.extra.contains_key("dustReference")
+    });
+    let Prepared {
+        mut pixels,
+        icc,
+        exif,
+    } = if let Some(cache) = cached {
+        let key = PreviewKey {
+            path: path.to_owned(),
+            modified: crate::catalog::stamp(path)?,
+            bytes: path.metadata()?.len(),
+            orientation,
+            crop: sidecar.crop,
+        };
+        let mut slot = cache.0.borrow_mut();
+        if let Some((_, frame)) = slot.as_ref().filter(|(old, _)| old == &key) {
+            frame.clone()
+        } else {
+            *slot = None;
+            let frame = decode()?;
+            ensure!(
+                key.modified == crate::catalog::stamp(path)? && key.bytes == path.metadata()?.len(),
+                "The original changed. Refresh the library."
+            );
+            if frame.icc.as_ref().map_or(0, Vec::len) <= 4 << 20 {
+                *slot = Some((key, frame.clone()));
+            }
+            frame
+        }
+    } else {
+        decode()?
+    };
     let lens = a.lens.as_ref();
     let d = lens.and_then(|l| l.distortion).unwrap_or_default();
     let ca = lens.and_then(|l| l.ca).unwrap_or_default();
@@ -307,7 +396,7 @@ pub(crate) fn render_with_options(
         .clamp(0., 100.)
         / 100.;
     if eye > 0. {
-        let data = crate::catalog::metadata(original_path)?;
+        let data = crate::catalog::metadata(path)?;
         ensure!(
             data["lens"]
                 .as_str()
@@ -478,26 +567,39 @@ fn grade(pixels: &mut Frame, a: &Adjust, profile: Option<&Transform>) -> Result<
     let curves = [red?, green?, blue?];
     let lighting = crate::optics::Lighting::new(pixels, a);
     let masks = crate::local::Masks::new(a, w, h)?;
+    let tone = |channel: usize, sample: u16, gain: f64| {
+        let mut t = encode(decode(sample as f64 / 65535.) * multipliers[channel] * gain);
+        t = ((t - black) / (white - black)).clamp(0., 1.);
+        t += t * (1. - t) * (brightness + shadows * (1. - t) - highlights * t);
+        t = ((t - 0.5) * (1. + contrast) + 0.5).clamp(0., 1.);
+        curve(
+            curve(t, &a.curve),
+            curves[channel].as_deref().unwrap_or(&[]),
+        )
+    };
+    // For uniform exposure each channel has only 65536 possible inputs.
+    // Keep f64 precision through the mixer, just like the scalar path.
+    let uniform = vignette == 0. && lighting.is_off() && a.local.is_empty();
+    let table = (uniform && u64::from(w) * u64::from(h) >= 262_144).then(|| {
+        [0, 1, 2].map(|channel| {
+            (0..=u16::MAX)
+                .map(|sample| tone(channel, sample, 1.))
+                .collect::<Vec<_>>()
+        })
+    });
     for (x, y, pixel) in pixels.enumerate_pixels_mut() {
         let mut input = profile.map_or(pixel.0, |p| p.sample16(pixel.0));
-        let nx = (x as f64 + 0.5) / w as f64;
-        let ny = (y as f64 + 0.5) / h as f64;
-        let radius = 2. * ((nx - 0.5).powi(2) + (ny - 0.5).powi(2));
-        let gain = (1. + vignette * radius)
-            * lighting.gain(input, nx, ny)
-            * masks.apply(nx, ny, &mut input);
-        let mut rgb = [0.; 3];
-        for channel in 0..3 {
-            let mut t =
-                encode(decode(input[channel] as f64 / 65535.) * multipliers[channel] * gain);
-            t = ((t - black) / (white - black)).clamp(0., 1.);
-            t += t * (1. - t) * (brightness + shadows * (1. - t) - highlights * t);
-            t = ((t - 0.5) * (1. + contrast) + 0.5).clamp(0., 1.);
-            rgb[channel] = curve(
-                curve(t, &a.curve),
-                curves[channel].as_deref().unwrap_or(&[]),
-            );
-        }
+        let rgb: [f64; 3] = if let Some(t) = &table {
+            std::array::from_fn(|ch| t[ch][input[ch] as usize])
+        } else {
+            let nx = (x as f64 + 0.5) / w as f64;
+            let ny = (y as f64 + 0.5) / h as f64;
+            let radius = 2. * ((nx - 0.5).powi(2) + (ny - 0.5).powi(2));
+            let gain = (1. + vignette * radius)
+                * lighting.gain(input, nx, ny)
+                * masks.apply(nx, ny, &mut input);
+            std::array::from_fn(|ch| tone(ch, input[ch], gain))
+        };
         let p = (rgb[0] + rgb[1] + rgb[2]) / 3.;
         let q = (rgb[0] - rgb[1]) / 2f64.sqrt();
         let r = (rgb[0] + rgb[1] - 2. * rgb[2]) / 6f64.sqrt();
@@ -662,5 +764,77 @@ impl Rendered {
             }
         }
         sum / count
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn repeated_previews_match_direct_render_after_geometry_and_file_changes() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let source = root.join("strip.png");
+        let write = |w| {
+            Frame::from_fn(w, 12, |x, y| {
+                Rgb([(x * 23) as u16, (y * 4567) as u16, (x * y) as u16])
+            })
+            .save(&source)
+        };
+        write(2112)?;
+        let cache = PreviewInput::default();
+        let settings = Output {
+            size: "long".into(),
+            length: 2048,
+            ..Default::default()
+        };
+        let compare = |doc: &Value| -> Result<()> {
+            let shown = render_with_options(
+                root,
+                &source,
+                doc,
+                &settings,
+                Default::default(),
+                Some(&cache),
+            )?;
+            let exported = render(root, &source, doc, &settings)?;
+            assert!(shown.pixels == exported.pixels);
+            Ok(())
+        };
+        let mut doc = crate::catalog::empty_document();
+        compare(&doc)?;
+        doc["adjust"] = json!({"contrast":20,"exposure":0.4});
+        compare(&doc)?;
+        doc["crop"] = json!("1,2,120,8,0");
+        compare(&doc)?;
+        doc["orientation"] = json!("Rotate90");
+        compare(&doc)?;
+        doc["crop"] = json!("7,1,55,4,0");
+        compare(&doc)?;
+        doc.as_object_mut().unwrap().remove("crop");
+        compare(&doc)?;
+        write(311)?;
+        compare(&doc)?;
+        cache.clear();
+        assert!(cache.0.borrow().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn uniform_grade_matches_scalar_channel_math() -> Result<()> {
+        let a = Adjust::from_json(
+            r#"{"exposure":0.33,"contrast":-9,"highlights":11,"saturation":22,"hue":8}"#,
+        )?;
+        let row = Frame::from_fn(512, 1, |x, _| {
+            Rgb([(x * 127) as u16, (65535 - x * 123) as u16, (x * 81) as u16])
+        });
+        let mut expanded = Frame::from_fn(512, 512, |x, _| row[(x, 0)]);
+        let mut small = row;
+        grade(&mut small, &a, None)?;
+        grade(&mut expanded, &a, None)?;
+        assert!(expanded.rows().all(|r| r.eq(small.pixels())));
+        Ok(())
     }
 }

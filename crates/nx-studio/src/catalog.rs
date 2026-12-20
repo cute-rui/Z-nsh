@@ -45,6 +45,7 @@ pub struct Catalog {
     pub(crate) root: PathBuf,
     pub(crate) db: Connection,
     pub(crate) cache: PathBuf,
+    pub(crate) preview_input: Option<imaging::PreviewInput>,
 }
 pub(crate) fn stamp(path: &Path) -> Result<i64> {
     Ok(path
@@ -239,7 +240,12 @@ impl Catalog {
             )?;
         }
         let cache = crate::cache::directory(&root, base)?;
-        let library = Self { root, db, cache };
+        let library = Self {
+            root,
+            db,
+            cache,
+            preview_input: Some(Default::default()),
+        };
         library.attach_cache()?;
         library.recover()?;
         Ok(library)
@@ -264,11 +270,15 @@ impl Catalog {
             root: root.into(),
             db,
             cache,
+            preview_input: None,
         })
     }
 
     pub fn scan(&mut self, progress: impl FnMut(usize) -> bool) -> Result<usize> {
         self.recover()?;
+        if let Some(input) = &self.preview_input {
+            input.clear();
+        }
         self.index(None, progress)
     }
 
@@ -1050,6 +1060,9 @@ impl Catalog {
         )?)
     }
     pub fn clear(&self, folder: &str) -> Result<()> {
+        if let Some(input) = &self.preview_input {
+            input.clear();
+        }
         self.clear_level(folder, 0)
     }
     pub fn clear_level(&self, folder: &str, edge: u32) -> Result<()> {
@@ -1199,8 +1212,9 @@ impl Catalog {
         }
         let mut digest = Sha1::new();
         digest.update(format!(
-            "v3:{name}:{}:{edge}:{space}:{proof}:{relative_intent}:{document}",
-            stamp(&source)?
+            "v4:{name}:{}:{}:{edge}:{space}:{proof}:{relative_intent}:{document}",
+            stamp(&source)?,
+            source.metadata()?.len()
         ));
         for p in dependencies {
             digest.update(stamp(&relative(&self.root, &p)?)?.to_le_bytes());
@@ -1251,8 +1265,14 @@ impl Catalog {
             relative: relative_intent,
             ..Default::default()
         };
-        let frame =
-            imaging::render_with_options(&self.root, &source, &document, &settings, simulation)?;
+        let frame = imaging::render_with_options(
+            &self.root,
+            &source,
+            &document,
+            &settings,
+            simulation,
+            self.preview_input.as_ref(),
+        )?;
         let data = frame.encode(&settings)?;
         let mut result = json!({"src":format!("data:image/jpeg;base64,{}",STANDARD.encode(data)),"width":frame.pixels.width(),"height":frame.pixels.height()});
         if edge != 256 {

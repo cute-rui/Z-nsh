@@ -23,7 +23,23 @@ import org.json.JSONObject;
 
 /** A signed catalog can offer an APK. Only the system installer can apply it. */
 public final class ReleaseInstaller extends Activity {
-    static String request(Context context, JSONObject request) throws Exception {
+    private static void checkContents(File apk, String expected, OutputStream destination) throws Exception {
+        MessageDigest hash = MessageDigest.getInstance("SHA-256");
+        try (FileInputStream in = new FileInputStream(apk)) {
+            byte[] buffer = new byte[65536];
+            int n;
+            while ((n = in.read(buffer)) != -1) {
+                hash.update(buffer, 0, n);
+                if (destination != null) destination.write(buffer, 0, n);
+            }
+        }
+        StringBuilder hex = new StringBuilder();
+        for (byte b : hash.digest()) hex.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
+        if (!expected.contentEquals(hex)) throw new SecurityException();
+    }
+
+    // Validate before opening Settings. This path never prompts or starts a session.
+    static File verify(Context context, JSONObject request) throws Exception {
         if (Build.VERSION.SDK_INT < 28) throw new SecurityException();
         File apk = new File(request.getString("path")).getCanonicalFile();
         String expected = request.getString("digest");
@@ -32,6 +48,7 @@ public final class ReleaseInstaller extends Activity {
             !expected.matches("[a-f0-9]{64}") || !apk.getName().equals(expected+".apk")) {
             throw new SecurityException();
         }
+        checkContents(apk, expected, null);
         PackageManager manager = context.getPackageManager();
         PackageInfo installed = manager.getPackageInfo(context.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
         PackageInfo update = manager.getPackageArchiveInfo(apk.getPath(), PackageManager.GET_SIGNING_CERTIFICATES);
@@ -45,6 +62,12 @@ public final class ReleaseInstaller extends Activity {
             !new HashSet<>(Arrays.asList(before)).equals(new HashSet<>(Arrays.asList(after)))) {
             throw new SecurityException();
         }
+        return apk;
+    }
+
+    static String request(Context context, JSONObject request) throws Exception {
+        File apk = verify(context, request);
+        PackageManager manager = context.getPackageManager();
         if (!manager.canRequestPackageInstalls()) {
             Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.parse("package:"+context.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -53,7 +76,7 @@ public final class ReleaseInstaller extends Activity {
         }
         PackageInstaller installer = manager.getPackageInstaller();
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-        params.setAppPackageName(installed.packageName);
+        params.setAppPackageName(context.getPackageName());
         params.setSize(apk.length());
         if (Build.VERSION.SDK_INT >= 31) {
             params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
@@ -61,20 +84,11 @@ public final class ReleaseInstaller extends Activity {
         int id = installer.createSession(params);
         boolean submitted = false;
         try (PackageInstaller.Session session = installer.openSession(id)) {
-            MessageDigest hash = MessageDigest.getInstance("SHA-256");
-            try (FileInputStream in = new FileInputStream(apk);
-                 OutputStream out = session.openWrite("base.apk",0,apk.length())) {
-                byte[] buffer = new byte[65536];
-                int n;
-                while ((n=in.read(buffer))!=-1) {
-                    hash.update(buffer,0,n);
-                    out.write(buffer,0,n);
-                }
+            try (OutputStream out = session.openWrite("base.apk", 0, apk.length())) {
+                // Recheck the exact bytes given to the system even if the file was replaced.
+                checkContents(apk, request.getString("digest"), out);
                 session.fsync(out);
             }
-            StringBuilder hex = new StringBuilder();
-            for (byte b : hash.digest()) hex.append(String.format(java.util.Locale.ROOT,"%02x",b & 255));
-            if (!expected.contentEquals(hex)) throw new SecurityException();
             Intent callback = new Intent(context, ReleaseInstaller.class).setAction("org.znsh.radio.UPDATE_STATUS");
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;

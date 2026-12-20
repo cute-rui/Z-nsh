@@ -193,6 +193,55 @@ public final class SeedGallery extends Instrumentation {
         }finally{runOnMainSync(host::finish);}
     }
 
+    // Use Android's real PackageManager against the signing identity of the
+    // installed app. This never calls the installer or requests permission.
+    private void checkUpdateCandidates(Bundle result) throws Exception {
+        Context app = getTargetContext();
+        long current = app.getPackageManager().getPackageInfo(app.getPackageName(), 0).getLongVersionCode();
+        java.lang.reflect.Method verify = app.getClassLoader().loadClass("org.znsh.radio.ReleaseInstaller")
+            .getDeclaredMethod("verify", Context.class, JSONObject.class);
+        verify.setAccessible(true);
+        File dir = new File(app.getCacheDir(), "signed-updates");
+        if (!dir.mkdir()) throw new IOException("Expected a clean staging folder");
+        int tested = 0;
+        try {
+            for (String test : new String[]{"newer", "same", "other", "unrelated", "build", "changed"}) {
+                String name = ("build".equals(test) || "changed".equals(test)) ? "newer" : test;
+                byte[] bytes;
+                try (InputStream in = getContext().getAssets().open(name + ".apk");
+                     ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                    byte[] part = new byte[8192];
+                    int n;
+                    while ((n = in.read(part)) != -1) out.write(part, 0, n);
+                    bytes = out.toByteArray();
+                }
+                byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+                // Leave the candidate itself valid so the independent digest
+                // check is the only reason for rejecting a changed download.
+                if ("changed".equals(test)) hash[0] ^= 1;
+                String digest = String.format(java.util.Locale.ROOT, "%064x", new java.math.BigInteger(1, hash));
+                File apk = new File(dir, digest + ".apk");
+                java.nio.file.Files.write(apk.toPath(), bytes);
+                long build = "same".equals(test) ? current : current + ("build".equals(test) ? 2 : 1);
+                JSONObject request = new JSONObject().put("path", apk.getPath()).put("digest", digest).put("build", build);
+                try {
+                    Object candidate = verify.invoke(null, app, request);
+                    if (!"newer".equals(test) || !apk.getCanonicalFile().equals(candidate))
+                        throw new IOException("Accepted wrong update " + test);
+                } catch (java.lang.reflect.InvocationTargetException failure) {
+                    if ("newer".equals(test) || !(failure.getCause() instanceof SecurityException))
+                        throw new IOException("Unexpected package result " + test + " " + failure.getCause());
+                } finally {
+                    if (!apk.delete()) throw new IOException("Cannot remove candidate");
+                }
+                tested++;
+            }
+        } finally {
+            if (!dir.delete()) throw new IOException("Cannot remove fixture directory");
+        }
+        result.putInt("updateCandidates", tested);
+    }
+
     private void verifyBayerChart(Bundle result) throws Exception {
         Context app=getTargetContext();
         File file=File.createTempFile("bayer-", ".dng",app.getCacheDir());
@@ -292,6 +341,7 @@ public final class SeedGallery extends Instrumentation {
         Bundle result = new Bundle();
         try {
             verifySessionPrivacy();
+            checkUpdateCandidates(result);
             verifyLargeStill(result);
             verifyBayerChart(result);
             verifyCameraStore();

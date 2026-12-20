@@ -251,6 +251,17 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           nsh package App.tsx --target android --format aab --abi arm64-v8a
           python3 android/bundle.py
+      - name: Inspect an installable ARM64 APK generated from the signed bundle
+        working-directory: apps/companion
+        run: |
+          jar="$RUNNER_TEMP/bundletool.jar"
+          curl -fLsS --retry 3 https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar -o "$jar"
+          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $jar" | sha256sum --check
+          bundle=(.nsh/out/*.aab)
+          java -jar "$jar" build-apks --bundle="${bundle[0]}" --mode=universal --output="$RUNNER_TEMP/companion.apks"
+          unzip -p "$RUNNER_TEMP/companion.apks" universal.apk > "$RUNNER_TEMP/companion.apk"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$RUNNER_TEMP/companion.apk" > "$RUNNER_TEMP/manifest.xml"
+          python3 android/inspect-apk.py "ARM64 bundle delivery APK"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -285,15 +296,7 @@ jobs:
           nsh package App.tsx --target android --abi x86_64
           cp .nsh/out/*.apk "$RUNNER_TEMP/companion.apk"
           "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$RUNNER_TEMP/companion.apk" > "$RUNNER_TEMP/manifest.xml"
-          grep 'org.znsh.radio.Transfers' "$RUNNER_TEMP/manifest.xml"
-          grep 'org.znsh.radio.RequestAccess' "$RUNNER_TEMP/manifest.xml"
-          grep 'org.znsh.radio.ImportMedia' "$RUNNER_TEMP/manifest.xml"
-          python3 android/inspect-apk.py
-          grep 'FOREGROUND_SERVICE_DATA_SYNC' "$RUNNER_TEMP/manifest.xml"
-          if grep -E 'REQUEST_INSTALL_PACKAGES|org.znsh.radio.ReleaseInstaller' "$RUNNER_TEMP/manifest.xml"; then
-            echo 'Default Android packages must omit the optional installer'
-            exit 1
-          fi
+          python3 android/inspect-apk.py "x86_64 emulator APK"
       - uses: actions/download-artifact@v4
         with:
           name: bayer-chart
@@ -397,6 +400,13 @@ jobs:
           Pop-Location
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item (Get-ChildItem apps/companion/.nsh/out -Filter *.apk | Select-Object -First 1).FullName dist/companion-android-arm64.apk
+      - name: Check the final ARM64 manifest before uploading
+        shell: pwsh
+        run: |
+          Copy-Item dist/companion-android-arm64.apk "$env:RUNNER_TEMP/companion.apk"
+          & "$env:ANDROID_SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer.bat" manifest print "$env:RUNNER_TEMP/companion.apk" > "$env:RUNNER_TEMP/manifest.xml"
+          if ($LASTEXITCODE) { throw "Unable to inspect packaged application" }
+          python apps/companion/android/inspect-apk.py "ARM64 distribution APK"
       - uses: actions/upload-artifact@v4
         with:
           name: apps-android

@@ -62,6 +62,10 @@ The workstation starts the installed `nxraw` helper for development. For RGB Bay
 
 The Linux PR job compares cropped Bayer and linear DNG samples against whole-frame development. The separate release measurement opens a generated 10,000 × 10,000 Bayer DNG through the catalog, edits it, reopens the cached preview and requests the full-resolution JPEG and histograms. It checks the source hash and writes memory and timing measurements to `raw-catalog.json` in the `editor-memory` artifact. The combined memory number samples the catalog process and live child processes every 20 ms. The individual high-water marks use the Linux process status. The fixture excludes window composition, a physical display and vendor-specific compressed formats.
 
+The desktop foreground editor can keep one 2048-pixel RGB16 input in memory, up to 24 MiB of pixels and 4 MiB of embedded profile data. Repeated tone edits reuse the resized input. The source path, file timestamp and size, crop and orientation determine whether it can be reused. A full rescan, clearing previews or changing the cache location releases it. A dust reference requires fresh preparation. Exports, the background thumbnail worker and full-size previews always prepare the original independently. Uniform exposure uses the same channel function at every possible 16-bit input, preserving floating-point values until color mixing.
+
+The PR job checks that the first 100 MP preview and full-size inspection start two decoders in total. It also reports the median of three different 24 MP JPEG exposure edits at preview size. This timing includes sidecar writes, rendering, JPEG encoding, histograms and preview storage. Compare it with the 80 ms target separately from measuring input handling and drawing a window on a release device.
+
 ## Headless export
 
 The `nxexport` executable accepts an input file, a new output filename and a JSON options argument. It resolves the sibling sidecar and uses the source directory as the profile root. Existing files are never replaced.

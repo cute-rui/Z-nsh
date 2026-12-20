@@ -40,6 +40,39 @@ fn frame(catalog: &Catalog, name: &str, edge: u32) -> Result<Value> {
     Ok(value)
 }
 
+// Measure actual changed edits, including the JPEG, histogram and cache write.
+// This workload has a different budget from full-resolution inspection.
+fn slider_latency() -> Result<Value> {
+    let tmp = tempfile::tempdir()?;
+    let name = "slide.jpg";
+    image::RgbImage::from_fn(6000, 4000, |x, y| {
+        image::Rgb([(x / 24) as u8, (y / 16) as u8, ((x + y) / 40) as u8])
+    })
+    .save(tmp.path().join(name))?;
+    let mut catalog = Catalog::open(tmp.path())?;
+    catalog.scan(|_| true)?;
+    let mut previous = catalog.preview(name, 2048, false)?;
+    let mut samples = vec![];
+    for exposure in [-0.7, 0.3, 0.8] {
+        let start = Instant::now();
+        catalog.edit(
+            &[name.into()],
+            &json!({"adjust":{"exposure":exposure}}),
+            "edit",
+        )?;
+        let next = catalog.preview(name, 2048, false)?;
+        samples.push(start.elapsed().as_micros());
+        assert_eq!(next["width"], 2048);
+        assert!(previous["histogram"] != next["histogram"]);
+        previous = next;
+    }
+    samples.sort_unstable();
+    Ok(
+        json!({"input":"24 MP JPEG", "edge":2048,"samplesUs":samples, "medianUs":samples[1],
+        "targetUs":80000, "withinTarget":samples[1]<=80_000}),
+    )
+}
+
 #[test]
 #[ignore = "100 MP release fixture with the installed decoder on a dedicated PR runner"]
 fn raw_catalog_edit_and_inspect() -> Result<()> {
@@ -71,11 +104,15 @@ fn raw_catalog_edit_and_inspect() -> Result<()> {
     let full = frame(&catalog, name, 0)?;
     let inspected = Instant::now();
     assert_eq!(original, fingerprint(&source)?);
+    let preview_bytes = full["src"].as_str().unwrap().len();
+    drop(full);
+    drop(catalog);
+    let slider = slider_latency()?;
     let report = json!({
         "input":"Uncompressed RGGB DNG", "pixels":100_000_000, "edit":patch,
         "openPreviewMs":(opened-loaded).as_millis(), "editPreviewMs":(adjusted-opened).as_millis(),
         "reopenPreviewMs":(zoom-adjusted).as_millis(), "fullResolutionMs":(inspected-zoom).as_millis(),
-        "fullResolutionPreviewBytes":full["src"].as_str().unwrap().len(),
+        "fullResolutionPreviewBytes":preview_bytes,"interactiveEdit":slider,
         "totalMs":start.elapsed().as_millis()
     });
     fs::write(

@@ -39,6 +39,15 @@ struct Version {
     settings: Value,
 }
 impl Version {
+    // The sync store writes a JSON value back with its own object key order.
+    // Always derive the immutable name from recursively sorted, validated fields.
+    fn file_name(&self) -> Result<String> {
+        let mut value = serde_json::to_value(self)?;
+        value.sort_all_objects();
+        let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&value)?));
+        Ok(format!("{:016}-{}.json", self.created, &hash[..32]))
+    }
+
     fn validate(&self, group: &str) -> Result<()> {
         ensure!(
             self.schema == 1
@@ -155,8 +164,7 @@ impl Catalog {
             version.validate(&group)?;
             let bytes = serde_json::to_vec(&version)?;
             ensure!(bytes.len() as u64 <= LIMIT, "Version is too large");
-            let hash = format!("{:x}", Sha256::digest(&bytes));
-            let item = format!("{directory}/{now:016}-{}.json", &hash[..32]);
+            let item = format!("{directory}/{}", version.file_name()?);
             ensure!(
                 self.asset(path)?.1 == doc,
                 "The photo changed. Refresh versions."
@@ -175,9 +183,8 @@ impl Catalog {
             let bytes = bounded(&target, LIMIT)?;
             let version: Version = serde_json::from_slice(&bytes)?;
             version.validate(&group)?;
-            let hash = format!("{:x}", Sha256::digest(&bytes));
             ensure!(
-                id == format!("{:016}-{}.json", version.created, &hash[..32]),
+                id == version.file_name()?,
                 "Portable version content changed"
             );
             Ok((version, review(path, &doc, &bytes)?))
