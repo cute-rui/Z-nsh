@@ -63,6 +63,28 @@ jobs:
           path: ${{ runner.temp }}/catalog-scale.json
           if-no-files-found: error
 
+  editor-memory:
+    name: Measure 100 MP RGB16 editing under 4 GB
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: editor-memory-${{ github.event.pull_request.number || github.sha }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --locked --release --bin nxexport
+      - name: Edit and export 100 million pixels
+        env:
+          NX_EDITOR_REPORT: ${{ runner.temp }}/editor-memory.json
+        run: python3 .github/scripts/measure-editor.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: editor-memory
+          path: ${{ runner.temp }}/editor-memory.json
+          if-no-files-found: error
+
   companion:
     name: cargo test companion-camera
     runs-on: ubuntu-latest
