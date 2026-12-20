@@ -36,6 +36,7 @@ public final class KeepMedia extends Activity {
         details.setText(text("Counting local media…","正在统计本地媒体…","ローカルメディアを集計中…"));
         view.addView(details);
         choose=new Button(this);
+        choose.setAllCaps(false);
         choose.setText(text("Choose destination","选择目标文件夹","保存先を選択"));
         choose.setVisibility(View.GONE);
         choose.setOnClickListener(v->{

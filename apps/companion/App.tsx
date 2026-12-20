@@ -142,6 +142,14 @@ function Companion() {
   }
   const full = signal(false);
   const thumbnails = signal<Data>({});
+  const galleryWidth=signal(268);
+  function tileWidth(){
+    const available=Math.max(1,Math.floor(galleryWidth()));
+    const minimum=Math.max(122,Math.min(238,122*fontScale()));
+    const columns=Math.max(1,Math.floor((available+row.gap)/(minimum+row.gap)));
+    return Math.floor((available-(columns-1)*row.gap)/columns);
+  }
+  const tileHeight=()=>Math.max(60,Math.floor((tileWidth()-12)*0.75));
   const template = signal<Data>({});
   const scores = signal<[string,number][]>([]);
   const batch=signal<{root:string,active:boolean,summary:string}>({root:'',active:false,summary:''});
@@ -918,11 +926,11 @@ function Companion() {
                 {full() ? <Scroll horizontal><Image src={item.frame.src} style={{width: item.frame.width, height: item.frame.height}} /></Scroll>
                   : <Image src={item.frame.src} style={{width: "100%", height: 300, objectFit: "contain"}} />}
               </View>)}
-            </View> : <View style={row}>
+            </View> : <View style={{...row,alignItems:"stretch"}} onLayout={e=>{if(e.bounds.size.width>0)galleryWidth.set(e.bounds.size.width);}}>
               {page().files.map((f: Data) => <View role="button" focusable focusVisibleStyle={focusRing()} accessibilityLabel={f.name+" · "+f.format} accessibilityState={{selected:paths().includes(f.path)}} onPress={() => paths.set(toggle(paths(), f.path))}
-                style={{width: 145, padding: 6, borderRadius: 9, gap: 4, backgroundColor: paths().includes(f.path) ? palette().selection : palette().inset}}>
-                <View style={{width:133,height:100}}>
-                  {thumbnails()[f.path] ? <Image src={thumbnails()[f.path]} style={{width: 133, height: 100, objectFit: "contain"}} /> : null}
+                style={{width: tileWidth(), padding: 6, borderRadius: 9, gap: 4, backgroundColor: paths().includes(f.path) ? palette().selection : palette().inset}}>
+                <View style={{width:"100%",height:tileHeight()}}>
+                  {thumbnails()[f.path] ? <Image src={thumbnails()[f.path]} style={{width: "100%", height: "100%", objectFit: "contain"}} /> : null}
                 </View>
                 <Text style={note()}>{f.name}</Text>
                 {f.format==="HEIF"&&!thumbnails()[f.path]?<Text style={note()}>{t("HEIF needs a compatible system decoder")}</Text>:null}
