@@ -482,6 +482,11 @@ fn transfer_sessions(desktop: bool, measure: bool) -> Result<()> {
         request(controller, json!({"action":"browse","offset":0}));
         assert_eq!(wait(controller, "files")["files"][0]["handle"], 13);
         if paired && i == 0 {
+            request(controller, json!({"action":"scanCard"}));
+            let indexed = wait(controller, "files");
+            assert_eq!(indexed["cardIndexed"], true);
+            assert_eq!(indexed["cardGroups"], json!([[0]]));
+            assert_eq!(indexed["files"][0]["handle"], 13);
             request(controller, json!({"action":"savePreset","name":"Linked"}));
             assert_eq!(wait(controller, "status")["status"], "Camera preset saved");
             request(

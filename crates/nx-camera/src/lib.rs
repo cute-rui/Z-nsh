@@ -31,6 +31,7 @@ pub mod ptp;
 pub mod ptpip;
 pub mod usb;
 
+mod card;
 pub mod controller;
 pub mod rules;
 pub mod transfer;

@@ -54,6 +54,12 @@ The payload is limited to 512 bytes with a private or link-local IPv4 address. E
 
 In **Cloud sync → Connect storage**, **Scan recovery key** uses a separate reader. The rear camera runs only during the scan. Frames are decoded in memory. The result is delivered once to the current setup form. **Read QR image** and manual entry are also available. Keep the recovery image private.
 
+### Matching files on a camera card
+
+**Card** reads 24 handles at a time. Quick browsing only joins RAW and JPEG files on the visible page. Choose **Group entire card** to look for siblings on other pages. This reads object metadata for up to 50,000 handles on the primary camera. Finish capture and pause active downloads first. **Stop** cancels between objects. A grouped page contains up to 24 groups. You can select both members, the JPEG alone or a single file.
+
+A pair needs a unique RAW and JPEG of the same stem on the same storage in the same camera directory. Folder handles with an unknown parent and ambiguous groups stay separate. The index only lives for the session. Opening a grouped page checks the handle list and rereads visible file identities. **Refresh card** returns to quick browsing. Rebuild the groups after a card change.
+
 ## Discovery and permissions
 
 [Bluetooth discovery](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions) requests Nearby devices on Android 12 and later. [Nearby Wi-Fi](https://developer.android.com/develop/connectivity/wifi/wifi-permissions) uses its dedicated permission from Android 13. Earlier versions may require location for discovery. Choose **Only this time** when Android offers it. Neither discovery API derives the user's location. Android can filter some BLE beacons with this declaration. The separate phone location action reads a single fix and requires confirmation before writing sidecars. Denying discovery leaves address entry and local library browsing available.

@@ -4,6 +4,15 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Group entire card":["全卡分组", "カード全体をグループ化"],
+  "Scanning camera card":["正在扫描相机存储卡", "カメラのカードをスキャン中"],
+  "Showing groups across all pages":["已按全卡匹配分组", "全ページのグループを表示中"],
+  "Quick browse pairs files on this page. Scan the entire card to match RAW and JPEG across pages.":["快速浏览仅匹配当前页。扫描全卡即可跨页匹配 RAW 和 JPEG。", "クイック表示ではこのページのみ照合します。ページをまたぐ RAW と JPEG をまとめるにはカード全体をスキャンしてください。"],
+  "Card changed. Refresh or scan the card again.":["存储卡已更改，请刷新或重新扫描。", "カードが変更されました。更新するか再スキャンしてください。"],
+  "Scan the card again":["请重新扫描存储卡", "カードを再スキャンしてください"],
+  "Card scan stopped":["扫描已停止", "スキャンを停止しました"],
+  "Finish capture or pause downloads before scanning the card":["请先结束拍摄或暂停下载再扫描存储卡", "撮影を終了するかダウンロードを一時停止してからスキャンしてください"],
+  "Use quick browse for cards with more than 50,000 objects":["存储卡超过 50,000 个对象时请使用快速浏览", "5 万件を超えるカードではクイック表示をご利用ください"],
   "Open a video with View / Compare. Index variable frame rates with FFprobe, or enter a fixed rate below. Preview accuracy depends on the system decoder.":["通过“查看 / 比较”打开视频。可用 FFprobe 索引可变帧率视频，或在下方输入固定帧率。预览精度取决于系统解码器。", "「表示 / 比較」で動画を開き、可変フレームレートの場合は FFprobe で索引を作成するか、固定値を入力します。プレビューの精度はシステムのデコーダーに依存します。"],
   "Installed FFprobe · absolute path":["已安装的 FFprobe 绝对路径", "インストール済み FFprobe の絶対パス"],
   "Index video frames":["建立视频帧索引", "動画フレームの索引を作成"],

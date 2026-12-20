@@ -317,8 +317,8 @@ function Companion() {
   function radio(operation: string, options: Data = {}) {
     doCamera("radio", {operation, ...options});
   }
-  function browse(offset: number) {
-    handles.set([]); remote.set({}); doCamera("browse", {offset});
+  function browse(offset: number,indexed=false) {
+    handles.set([]); remote.set({}); doCamera("browse", {offset,indexed});
   }
   let revision = libraryRevision();
   function update() {
@@ -390,7 +390,7 @@ function Companion() {
       if (event.snapshot) local("scan");
       if (event.live && tab() !== "Remote" && !event.recording) doCamera("live",{on:false});
       if (event.connected === false) {
-        state.set({...state(), protection:"",live:false,recording:false, liveControls:null, files: [], controls: [], brackets:[],bracketing:false,bracketDone:0, info: null, queue: null, remaining: 0, heartbeat:null, clock:"",presets:[]});
+        state.set({...state(), protection:"",live:false,recording:false, liveControls:null, files: [], cardScan:null,cardGroups:[], cardIndexed:false, offset:0,total:0,controls: [], brackets:[],bracketing:false,bracketDone:0, info: null, queue: null, remaining: 0, heartbeat:null, clock:"",presets:[]});
         remote.set({}); handles.set([]);
       }
       if (event.preview) remote.set({...remote(), [event.handle]: event.preview});
@@ -866,7 +866,14 @@ function Companion() {
         {tab() === "Card" && state().connected ? <View style={card()}>
           <Text style={title()}>{t("Camera storage")}</Text>
           <View style={row}>
-            <Button text="Refresh card" press={() => browse(0)} />
+            {state().cardScan?<View style={row}>
+              <Text style={note()}>{t("Scanning camera card")+"  "+state().cardScan.join(" / ")}</Text>
+              <Button text="Stop" press={()=>doCamera("cancelCardScan")}/>
+            </View>:<View style={row}>
+              <Button text="Refresh card" press={() => browse(0)} />
+              <Button text="Group entire card" active={!!state().cardIndexed} press={()=>doCamera("scanCard")}/>
+              <Text style={note()}>{state().cardIndexed?t("Showing groups across all pages"):t("Quick browse pairs files on this page. Scan the entire card to match RAW and JPEG across pages.")}</Text>
+            </View>}
             <Button text="Select page" press={() => handles.set(state().files.map((f: Data) => f.handle))} />
             <Button text="JPEG only" press={() => handles.set(state().files.filter((f: Data) => /\.jpe?g$/i.test(f.name)).map((f: Data) => f.handle))} />
             <Button literal text={t("Download")+" "+handles().length} active press={() => {
@@ -923,8 +930,8 @@ function Companion() {
             })}
           </View>
           <View style={row}>
-            {state().offset ? <Button text="Previous" press={() => browse(state().offset - 24)} /> : null}
-            {state().offset + 24 < state().total ? <Button text="Next" press={() => browse(state().offset + 24)} /> : null}
+            {state().offset ? <Button text="Previous" press={() => browse(state().offset - 24,state().cardIndexed)} /> : null}
+            {state().offset + 24 < state().total ? <Button text="Next" press={() => browse(state().offset + 24,state().cardIndexed)} /> : null}
           </View>
         </View> : null}
         {tab() === "Tasks" ? <View style={card()}>

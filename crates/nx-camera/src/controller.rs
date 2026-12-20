@@ -208,10 +208,12 @@ struct Worker<P: Platform> {
     stop: Arc<AtomicBool>,
     stop_shutter: Arc<AtomicBool>,
     stop_group: Arc<AtomicBool>,
+    stop_index: Arc<AtomicBool>,
     cancelling: Arc<AtomicBool>,
     monitor: crate::monitor::Monitor,
     photos: Vec<Photo>,
     card_revision: u64,
+    card_index: Option<crate::card::Index>,
     settings: BTreeMap<u16, i64>,
 }
 impl<P: Platform> Worker<P> {
@@ -307,6 +309,7 @@ impl<P: Platform> Worker<P> {
         self.cancel_interval();
         self.target = None;
         self.photos.clear();
+        self.card_index = None;
         self.candidates.clear();
         self.busy = 0;
         self.settings.clear();
@@ -366,6 +369,7 @@ impl<P: Platform> Worker<P> {
             self.lease = Some(camera_lease(&self.dir, &id)?);
         }
         self.photos.clear();
+        self.card_index = None;
         self.queue = load(
             self.platform.camera_store(),
             &self.dir.join(format!("{id}.queue")),
@@ -441,28 +445,61 @@ impl<P: Platform> Worker<P> {
         self.send(json!({"presets":profiles.keys().collect::<Vec<_>>(),"legacy":self.registry.presets.len()}));
         Ok(())
     }
-    fn browse(&mut self, offset: usize) -> Result<()> {
-        let link = self.link()?;
-        let ids = link.handles()?;
-        let total = ids.len();
-        let mut photos = vec![];
-        let mut folders = vec![];
-        for id in ids.into_iter().rev().skip(offset).take(24) {
-            let (photo, parent) = link.card_photo(id)?;
-            if photo.format != 0x3001 {
-                folders.push(parent);
-                photos.push(photo);
-            }
-        }
-        let groups = rules::card_groups(
-            photos
-                .iter()
-                .zip(folders)
-                .map(|(f, parent)| (f.storage, parent, f.name.as_str())),
+    fn scan_card(&mut self) -> Result<()> {
+        ensure!(
+            !self.live
+                && !self.movie_ack
+                && self.timer.is_none()
+                && (self.queue.paused || self.queue.pending.is_empty()),
+            "Finish capture or pause downloads before scanning the card"
         );
+        let ids = self.link()?.handles()?;
+        let total = ids.len();
+        let mut next = Instant::now();
+        let index = crate::card::Index::scan(ids, |i, id| {
+            ensure!(
+                !self.stop.load(Ordering::Acquire) && !self.stop_index.load(Ordering::Acquire),
+                "Card scan stopped"
+            );
+            if Instant::now() >= next {
+                self.send(json!({"cardScan":[i,total]}));
+                next = Instant::now() + Duration::from_millis(300);
+            }
+            self.link()?.card_photo(id)
+        })?;
+        self.card_index = Some(index);
+        self.browse(0, true)
+    }
+    fn browse(&mut self, offset: usize, indexed: bool) -> Result<()> {
+        let ids = self.link()?.handles()?;
+        let (photos, groups, total) = if indexed {
+            let index = self.card_index.take().context("Scan the card again")?;
+            let result = index.page(&ids, offset, |id| self.link()?.card_photo(id));
+            self.card_index = Some(index);
+            result?
+        } else {
+            self.card_index = None;
+            let total = ids.len();
+            let mut photos = vec![];
+            let mut folders = vec![];
+            for id in ids.into_iter().rev().skip(offset).take(24) {
+                let (photo, parent) = self.link()?.card_photo(id)?;
+                if photo.format != 0x3001 {
+                    folders.push(parent);
+                    photos.push(photo);
+                }
+            }
+            let groups = rules::card_groups(
+                photos
+                    .iter()
+                    .zip(folders)
+                    .map(|(f, parent)| (f.storage, parent, f.name.as_str())),
+            );
+            (photos, groups, total)
+        };
         self.card_revision += 1;
         self.send(
-            json!({"files":photos,"cardGroups":groups,"total":total,"offset":offset,"cardRevision":self.card_revision}),
+            json!({"files":photos,"cardGroups":groups,"cardIndexed":indexed,"total":total,"offset":offset,"cardRevision":self.card_revision}),
         );
         self.photos = photos.clone();
         for photo in photos {
@@ -1069,7 +1106,12 @@ impl<P: Platform> Worker<P> {
                 )?;
                 self.send(json!({"monitor":text("mode"),"logView":text("path").strip_prefix("monitor:").unwrap_or("")}));
             }
-            "browse" => self.browse(number("offset")?.try_into()?)?,
+            "scanCard" => {
+                let result = self.scan_card();
+                self.send(json!({"cardScan":null}));
+                result?;
+            }
+            "browse" => self.browse(number("offset")?.try_into()?, r["indexed"] == true)?,
             "deleteFile" | "protectFile" => {
                 let expected: Photo = serde_json::from_value(r["photo"].clone())?;
                 ensure!(
@@ -1097,7 +1139,8 @@ impl<P: Platform> Worker<P> {
                 // Consume the reviewed list before sending a command, including
                 // when a write succeeds but its acknowledgement is lost.
                 self.photos.clear();
-                self.send(json!({"files":[],"cardRevision":0,"total":0}));
+                self.card_index = None;
+                self.send(json!({"files":[],"cardGroups":[],"cardIndexed":false,"cardRevision":0,"total":0}));
                 if delete {
                     self.link()?.delete_file(&expected)?;
                     self.candidates.retain(|id| *id != expected.handle);
@@ -1106,7 +1149,7 @@ impl<P: Platform> Worker<P> {
                     self.link()?.protect_file(&expected, !expected.protected)?;
                     self.status("Camera file protection verified");
                 }
-                self.browse(0)?;
+                self.browse(0, false)?;
             }
             "rule" => {
                 self.link()?;
@@ -1507,6 +1550,7 @@ pub struct Controller {
     stop: Arc<AtomicBool>,
     stop_shutter: Arc<AtomicBool>,
     stop_group: Arc<AtomicBool>,
+    stop_index: Arc<AtomicBool>,
     cancelling: Arc<AtomicBool>,
     frame: Arc<Mutex<Option<String>>>,
 }
@@ -1525,6 +1569,7 @@ impl Controller {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_shutter = Arc::new(AtomicBool::new(false));
         let stop_group = Arc::new(AtomicBool::new(false));
+        let stop_index = Arc::new(AtomicBool::new(false));
         let cancelling = Arc::new(AtomicBool::new(false));
         let frame = Arc::new(Mutex::new(None));
         let mut worker = Worker {
@@ -1562,9 +1607,11 @@ impl Controller {
             stop: stop.clone(),
             stop_shutter: stop_shutter.clone(),
             stop_group: stop_group.clone(),
+            stop_index: stop_index.clone(),
             cancelling: cancelling.clone(),
             photos: vec![],
             card_revision: 0,
+            card_index: None,
             settings: BTreeMap::new(),
         };
         std::thread::spawn(move || loop {
@@ -1617,6 +1664,7 @@ impl Controller {
             stop,
             stop_shutter,
             stop_group,
+            stop_index,
             cancelling,
             frame,
         }
@@ -1634,6 +1682,13 @@ impl Controller {
         let Ok(r) = serde_json::from_str::<Value>(text) else {
             return "Invalid request".into();
         };
+        if r["action"] == "cancelCardScan" {
+            self.stop_index.store(true, Ordering::Release);
+            return String::new();
+        }
+        if r["action"] == "scanCard" {
+            self.stop_index.store(false, Ordering::Release);
+        }
         if r["action"] == "cancelGroup" {
             self.stop_group.store(true, Ordering::Release);
             return String::new();
