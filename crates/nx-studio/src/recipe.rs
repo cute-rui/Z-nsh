@@ -36,6 +36,9 @@ impl Recipe {
             "Choose JPEG quality from 1 to 5"
         );
         self.output.extension()?;
+        if let Some(mark) = &self.output.credit {
+            mark.validate()?;
+        }
         self.output.dimensions((1000, 500))?;
         ensure!(
             self.output.proof.is_empty()

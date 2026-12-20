@@ -48,3 +48,9 @@ A corpus directory contains one manifest each for `auto`, `standard`, `flat` and
 3. `nxcalib verify DIRECTORY standard` checks the frozen manifest, calculates the residuals and exits unsuccessfully if the gate fails. Repeat for the other styles.
 
 GitHub Actions verifies registered sets under `calibration/<camera>/` and uploads the residual reports. The synthetic CI set exercises all four mappings without a camera. Its numbers cannot certify a real camera style. Only cleared calibration material belongs in a repository. Never include a user's personal library, device secrets or provider credentials.
+
+## Credit on delivered copies
+
+Enable Watermark on an export or print page. Enter a single line of text or the library-relative path of a transparent PNG (up to 4 megapixels and 12 MiB). Choose the width as a percentage of the image, position and opacity. Preview watermark uses the first selection. Print preview also includes the mark. Very tall marks scale down to fit 32% of image height.
+
+Credits are off by default. The output recipe can contain your text or logo path. Supply the PNG separately on another device. Use a PNG for exact typography, complex scripts or text missing from installed fonts. The renderer composites the mark after developing the image and before output color conversion. Source pixels and sidecars stay unchanged.

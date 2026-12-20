@@ -349,6 +349,31 @@ impl Worker {
                     })?;
                 message = "Video export saved".into();
             }
+            "creditPreview" => {
+                let name = selected()?;
+                let (_, doc) = session.asset(name)?;
+                let output = Output {
+                    space: "sRGB".into(),
+                    keep_icc: false,
+                    size: "long".into(),
+                    length: 1024,
+                    credit: request.output.credit,
+                    ..Default::default()
+                };
+                let frame = imaging::render(
+                    &session.root,
+                    &relative(&session.root, name)?,
+                    &doc,
+                    &output,
+                )?;
+                use base64::{engine::general_purpose::STANDARD, Engine};
+                let src = format!(
+                    "data:image/jpeg;base64,{}",
+                    STANDARD.encode(frame.encode(&output)?)
+                );
+                self.send(json!({"creditPreview":src,"token":request.token}));
+                return Ok(());
+            }
             "estimate" => {
                 ensure!(!paths.is_empty(), "Select files to estimate");
                 let mut sum = 0;

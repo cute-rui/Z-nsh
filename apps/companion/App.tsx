@@ -1,6 +1,6 @@
 import { PhotoDialog, type PhotoFrame } from "./PhotoDialog";
 import process from "process";
-import { LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
+import { Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CameraLink, CloudSync, Gallery } from "companion-camera";
 import { cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, type ScrollRef, signal, Storage, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -52,6 +52,10 @@ function Companion() {
   let tap = [0,0];
   let acknowledged = 0;
   const state = signal<Data>({status: "Disconnected", cameras: {}, controls: [], files: [], presets: []});
+  const credit=signal<CreditMark|null>(null);
+  const sample=signal({token:"",src:""});
+  const stampToken=()=>JSON.stringify([page().root,page().revision,paths()[0],credit()]);
+  function requestStamp(){local("creditPreview",{output:{credit:credit()},token:stampToken()});}
   const trash=signal<{path:string,id:string,bytes:number,removed:number}[]>([]);
   const page = signal<Data>({files: [], total: 0, offset: 0, albums: []});
   const controls = signal<Data>({port: String(platform.port), interval: "2", count: "1", reserve: "512"});
@@ -242,9 +246,10 @@ function Companion() {
       if (event.jobs) exports.set(event.jobs);
       if (event.message) localMessage.set(event.message);
       if (event.preferences) language.set(event.preferences.language);
+      if(event.creditPreview) sample.set({token:event.token,src:event.creditPreview});
       if (event.trashRoot===page().root && event.localTrash) trash.set(event.localTrash);
       if (event.page) {
-        if (event.page.root!==page().root) trash.set([]);
+        if (event.page.root!==page().root) {trash.set([]);credit.set(null);sample.set({token:"",src:""});}
         page.set(event.page); thumbnails.set({});
         paths.set(paths().filter(s => page().files.some((f: Data) => f.path === s)));
       }
@@ -722,10 +727,11 @@ function Companion() {
             <Text style={title}>{t("Export")}</Text>
             {field("destination","Output directory · absolute path")}
             {field("filename","Template · {stem}, {date}, {seq}")}
+            <Watermark value={credit()} set={credit.set} request={requestStamp} preview={sample().token===stampToken()?sample().src:""}/>
             <Text style={note}>{t("JPEG quality")}</Text>
             <View style={row}>{[1,2,3,4,5].map(n => <Button text={String(n)} active={quality()===n} press={() => quality.set(n)} />)}</View>
             <Button text="Export selection" active press={() => {
-              local("export",{target:get("destination"), name:get("filename"), output:{format:"jpeg",quality:quality(),space:"sRGB",keep_icc:true}});
+              local("export",{target:get("destination"), name:get("filename"), output:{format:"jpeg",credit:credit(),quality:quality(),space:"sRGB",keep_icc:true}});
               switchTab("Tasks");
             }} />
             <Text style={note}>{localMessage()}</Text>

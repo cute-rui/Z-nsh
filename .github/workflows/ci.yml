@@ -12,6 +12,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Supply a system font for text watermark coverage
+        run: |
+          if ! test -s /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf; then
+            sudo apt-get update
+            sudo apt-get install -y fonts-dejavu-core
+          fi
       - run: cargo test --workspace --locked --no-fail-fast
         env:
           NX_CALIB_REPORT_DIR: ${{ github.workspace }}/reports/precision/synthetic

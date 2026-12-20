@@ -1,6 +1,6 @@
 import { DevelopCanvas, automatic, temperatures } from "./Develop";
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
-import { LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
+import { Watermark, type CreditMark, LocalTrash, Updates, UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CloudSync, Workstation } from "workstation-render";
 import { cleanup, Image, mount, openUrl, Scroll, signal, Storage, Text, Video, View, type VideoRef } from "nsh";
 import { Input } from "nsh/base";
@@ -74,6 +74,10 @@ function Histogram(props: { data: number[][] }) {
 }
 
 function Studio() {
+  const credit=signal<CreditMark|null>(null);
+  const sample=signal({token:"",src:""});
+  const stampToken=()=>JSON.stringify([page().root,page().revision,selected()[0],credit()]);
+  function requestStamp(){submit("creditPreview",{output:{credit:credit()},token:stampToken()});}
   const trash=signal<{path:string,id:string,bytes:number,removed:number}[]>([]);
   const page = signal<Page>({root: "", folders: [], albums: [], files: [], total: 0, offset: 0, cache: 0});
   const selected = signal<string[]>([]);
@@ -204,7 +208,7 @@ function Studio() {
   const sheet = signal<Fields>({paper: "A4", landscape: false, relative: false, sharpen: false});
   const proofPage = signal<Fields>({});
   function printSheet(action: string) {
-    submit(action, {target: lookup("pdf"), sheet: {...sheet(), profile: lookup("printer") || "sRGB", rows: Number(lookup("rows")),
+    submit(action, {target: lookup("pdf"), sheet: {...sheet(), credit:credit(),profile: lookup("printer") || "sRGB", rows: Number(lookup("rows")),
       columns: Number(lookup("columns")), margin: Number(lookup("margin")), gutter: Number(lookup("gutter")), dpi: Number(lookup("dpi"))}});
   }
   function videoExport(frame: boolean) {
@@ -360,9 +364,10 @@ function Studio() {
       if (event.recipe) recipe.set(event.recipe);
       if (event.preferences) preferences(event.preferences);
       if (event.metadata) metadata.set(event.metadata);
+      if(event.creditPreview) sample.set({token:event.token,src:event.creditPreview});
       if (event.trashRoot===page().root && event.localTrash) trash.set(event.localTrash);
       if (event.page) {
-        if (event.page.root!==page().root) trash.set([]);
+        if (event.page.root!==page().root) {trash.set([]);credit.set(null);sample.set({token:"",src:""});}
         if (event.page.root!==page().root) preparation.set({active:false,summary:""});
         page.set(event.page);
         thumbnail.set({});
@@ -459,11 +464,11 @@ function Studio() {
     });
   }
   function exportImages(action: string) {
-    submit(action, {name: lookup("exportName"), target: lookup("destination"), output: {...output(), length: Number(lookup("length"))}});
+    submit(action, {name: lookup("exportName"), target: lookup("destination"), output: {...output(), credit:credit(),length: Number(lookup("length"))}});
   }
   function batchRecipe(action:string) {
     submit(action,{name:lookup("recipe").trim(),pattern:lookup("exportName"),target:lookup("destination"),
-      scope:allMatches()?"Matching":"Selection",token:recipe()?.token||"",output:{...output(),length:Number(lookup("length"))}});
+      scope:allMatches()?"Matching":"Selection",token:recipe()?.token||"",output:{...output(),credit:credit(),length:Number(lookup("length"))}});
     recipe.set(null);
     if(action==="runRecipe")right.set("Tasks");
   }
@@ -915,6 +920,7 @@ function Studio() {
             {[["enlarge", "Allow enlargement"], ["keep_icc", "Embed ICC"], ["keep_xmp", "Include XMP"], ["keep_exif", "JPEG · keep EXIF and GPS"]].map(([key, label]) =>
               key !== "keep_exif" || output().format === "jpeg" ? <Button text={label} active={!!output()[key]} press={() => output.set({...output(), [key]: !output()[key]})} /> : null)}
             <Text style={small}>{t("Existing files are kept. XMP may include GPS coordinates and author details.")}</Text>
+            <Watermark value={credit()} set={credit.set} request={requestStamp} preview={sample().token===stampToken()?sample().src:""}/>
             <Button text="Estimate size" press={() => exportImages("estimate")} />
             <Button text="Export selection" active press={() => { exportImages("export"); right.set("Tasks"); }} />
             <Text style={title}>{t("Batch recipes")}</Text>
@@ -936,6 +942,7 @@ function Studio() {
               <Text style={small}>{recipe()!.target+" · "+recipe()!.template}</Text>
               <Text style={small}>{[recipe()!.style,...recipe()!.adjustments].filter(Boolean).join(", ")}</Text>
               <Text style={small}>{recipe()!.output.size+" · "+recipe()!.output.length+" · "+recipe()!.output.space+" · Q"+recipe()!.output.quality}</Text>
+              {recipe()!.output.credit?<Text style={small}>{t("Watermark")+" · "+recipe()!.output.credit.content+" · "+t(recipe()!.output.credit.position)}</Text>:null}
               {recipe()!.output.keep_exif||recipe()!.output.keep_xmp?<Text style={{color:"#963c21"}}>
                 {t("Metadata may include GPS and author details.")+" "+(recipe()!.output.keep_exif?"EXIF ":"")+(recipe()!.output.keep_xmp?"XMP":"")}
               </Text>:null}
@@ -972,6 +979,7 @@ function Studio() {
             {field("rows","Rows")}{field("columns","Columns")}{field("margin","Margin · mm")}{field("gutter","Gutter · mm")}{field("dpi","Resolution · 72–300 dpi")}
             {field("printer","RGB printer ICC path · default sRGB")}
             <Button text={sheet().relative ? "Relative colorimetric" : "Perceptual"} press={() => sheet.set({...sheet(),relative: !sheet().relative})} />
+            <Watermark value={credit()} set={credit.set} request={requestStamp} preview={sample().token===stampToken()?sample().src:""}/>
             <Button text="Output sharpening" active={sheet().sharpen} press={() => sheet.set({...sheet(), sharpen: !sheet().sharpen})} />
             <Button text="Preview first page" press={() => printSheet("sheet")} />
             {proofPage().src ? <Image src={proofPage().src} style={{width: 265,height: 350,objectFit: "contain",backgroundColor: "#dfebe9"}} /> : null}

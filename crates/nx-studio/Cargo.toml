@@ -23,3 +23,4 @@ anyhow = "1"
 moxcms = { version = "0.8.2", default-features = false }
 pdf-writer = "0.16"
 url = "2"
+ab_glyph = "0.2.32"

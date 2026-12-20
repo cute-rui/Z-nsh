@@ -17,6 +17,7 @@ use tiff::{
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Output {
+    pub credit: Option<crate::credit::Credit>,
     pub format: String,
     pub quality: u8,
     pub size: String,
@@ -32,6 +33,7 @@ pub struct Output {
 impl Default for Output {
     fn default() -> Self {
         Self {
+            credit: None,
             format: "jpeg".into(),
             quality: 4,
             size: "original".into(),
@@ -271,6 +273,9 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
     };
     grade(&mut pixels, &a, profile.as_ref())?;
     crate::color::layers(root, &mut pixels, &a)?;
+    if let Some(mark) = &settings.credit {
+        mark.draw(root, &mut pixels)?;
+    }
     let icc = crate::color::output(root, &mut pixels, source, &settings.space, &settings.proof)?;
     let icc = icc.filter(|_| settings.keep_icc);
     Ok(Rendered {

@@ -631,3 +631,31 @@ export function LocalTrash(props:{
     </View>:null}
   </View>;
 }
+
+export type CreditMark={content:string,image:boolean,width:number,opacity:number,position:string};
+const initialCredit:CreditMark={content:"",image:false,width:25,opacity:75,position:"Bottom right"};
+export function Watermark(props:{
+  value:CreditMark|null, set:(value:CreditMark|null)=>void, preview:string, request:()=>void
+}) {
+  const update=(patch:Partial<CreditMark>)=>props.set({...initialCredit,...props.value,...patch});
+  return <View style={{gap:7}}>
+    <Action text="Watermark" active={!!props.value} press={()=>props.set(props.value?null:{...initialCredit})}/>
+    {props.value?<View style={{gap:7}}>
+      <View style={row}>
+        <Action text="Credit text" active={!props.value.image} press={()=>{if(props.value?.image)update({image:false,content:""});}}/>
+        <Action text="PNG" active={props.value.image} press={()=>{if(!props.value?.image)update({image:true,content:""});}}/>
+      </View>
+      <Field label={props.value.image?"Library PNG path":"Credit text"} value={props.value.content} set={content=>update({content})}/>
+      <Text style={note}>{t("Width")}</Text>
+      <View style={row}>{[10,25,40,60].map(width=>
+        <Action text={width+"%"} active={props.value?.width===width} press={()=>update({width})}/>)}</View>
+      <Text style={note}>{t("Opacity")}</Text>
+      <View style={row}>{[25,50,75,100].map(opacity=>
+        <Action text={opacity+"%"} active={props.value?.opacity===opacity} press={()=>update({opacity})}/>)}</View>
+      <View style={row}>{["Top left","Top right","Center","Bottom left","Bottom right"].map(position=>
+        <Action text={position} active={props.value?.position===position} press={()=>update({position})}/>)}</View>
+      <Action text="Preview watermark" press={props.request}/>
+      {props.preview?<Image src={props.preview} style={{width:"100%",height:188,objectFit:"contain"}}/>:null}
+    </View>:null}
+  </View>;
+}

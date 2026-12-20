@@ -237,3 +237,60 @@ fn masks_replay_on_export_and_respect_bypass_and_boundaries() -> Result<()> {
     assert!(render(dir.path(), &path, &doc, &settings).is_err());
     Ok(())
 }
+
+#[test]
+fn text_and_logo_only_change_the_export_copy() -> Result<()> {
+    use nx_studio::credit::Credit;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let file = root.join("blank.tif");
+    let original = ImageBuffer::from_pixel(400, 200, Rgb([10000u16; 3]));
+    original.save(&file)?;
+    let before = std::fs::read(&file)?;
+    image::RgbaImage::from_pixel(80, 40, image::Rgba([255, 0, 0, 255]))
+        .save(root.join("stamp.png"))?;
+    let base = json!({"schema":2,"editor":"Z/2"});
+    let mark = Credit {
+        content: "stamp.png".into(),
+        image: true,
+        width: 20,
+        opacity: 50,
+        position: "Bottom right".into(),
+    };
+    let mut settings = Output {
+        format: "tiff16".into(),
+        credit: Some(mark.clone()),
+        ..Default::default()
+    };
+    let preview = render(root, &file, &base, &settings)?;
+    assert_eq!(preview.pixels[(380, 180)], Rgb([37768, 5000, 5000]));
+    for point in [(310, 180), (395, 180), (380, 154), (380, 195)] {
+        assert_eq!(preview.pixels[point], original[point]);
+    }
+    let out = root.join("stamped.tif");
+    export(root, &file, &base, &settings, &out)?;
+    assert_eq!(image::open(out)?.into_rgb16(), preview.pixels);
+    for name in ["../stamp.png", "/stamp.png", "blank.tif"] {
+        settings.credit = Some(Credit {
+            content: name.into(),
+            ..mark.clone()
+        });
+        assert!(render(root, &file, &base, &settings).is_err());
+    }
+    settings.credit = Some(Credit {
+        opacity: 0,
+        ..mark.clone()
+    });
+    assert_eq!(render(root, &file, &base, &settings)?.pixels, original);
+    settings.credit = Some(Credit {
+        content: "© Studio".into(),
+        image: false,
+        position: "Center".into(),
+        ..mark
+    });
+    let caption = render(root, &file, &base, &settings)?.pixels;
+    assert!(caption.pixels().any(|p| p[0] > 10000));
+    assert_eq!(caption[(380, 180)], original[(380, 180)]);
+    assert_eq!(std::fs::read(file)?, before);
+    Ok(())
+}

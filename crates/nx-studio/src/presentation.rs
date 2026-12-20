@@ -17,6 +17,7 @@ use std::{io::Write, path::Path};
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Sheet {
+    pub credit: Option<crate::credit::Credit>,
     pub paper: String,
     pub landscape: bool,
     pub margin: u32,
@@ -31,6 +32,7 @@ pub struct Sheet {
 impl Default for Sheet {
     fn default() -> Self {
         Self {
+            credit: None,
             paper: "A4".into(),
             landscape: false,
             margin: 10,
@@ -153,6 +155,9 @@ impl Sheet {
                 );
                 if self.sharpen {
                     image = imageops::unsharpen(&image, 1., 257);
+                }
+                if let Some(mark) = &self.credit {
+                    mark.draw(&library.root, &mut image)?;
                 }
                 let x = layout.border
                     + j as u32 % self.columns * (layout.cell_w + layout.gap)

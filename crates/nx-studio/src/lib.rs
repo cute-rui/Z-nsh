@@ -4,6 +4,7 @@ pub mod calibration;
 mod background;
 pub use background::run_helper;
 mod color;
+pub mod credit;
 mod chroma;
 mod local;
 mod develop;
