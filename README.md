@@ -88,7 +88,7 @@ For a provider with public OAuth clients, enter the HTTPS upload URL first. Choo
 
 A single upload account per app is bound to the reviewed HTTPS origin. Tokens stay in the system keyring. A provider-issued refresh token can renew expiring access before a transfer. Sign out clears the local account. Stop active uploads first, since requests already in flight can still finish. For remote revocation, use the provider's account controls.
 
-HTTPS delivery accepts an optional proxy address such as `http://proxy.example:3128` or `socks5://127.0.0.1:1080`. Use a host name or IPv4 address and port without credentials. This setting applies only to HTTPS upload tasks.
+HTTPS, SFTP and explicit FTPS delivery accept an optional proxy address such as `http://proxy.example:3128` or `socks5://127.0.0.1:1080`. Use a host name or IPv4 address and port without credentials. The proxy can see destination names, ports and traffic volume. Verify the SFTP fingerprint again after a route change. FTPS uses the proxy for both control and passive data connections. The proxy must allow the server’s passive port range. A rejected tunnel stops the upload. Private sync and login flows have independent networking settings.
 
 For HTTPS delivery or explicit FTPS you can require an exact certificate fingerprint in addition to [rustls certificate verification](https://docs.rs/rustls/latest/rustls/client/struct.WebPkiServerVerifier.html). Request the SHA-256 digest of the server's DER leaf certificate from its administrator and enter 64 hexadecimal digits. A second fingerprint separated by a comma allows planned rotation. A renewed certificate with a different digest needs a matching entry before upload.
 

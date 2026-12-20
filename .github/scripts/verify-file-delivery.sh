@@ -27,6 +27,7 @@ folder = sys.argv[1]
 auth = DummyAuthorizer()
 auth.add_user("fixture","fixture-secret",folder+"/ftps",perm="elradfmwMT")
 TLS_FTPHandler.authorizer = auth
+TLS_FTPHandler.passive_ports = range(17951, 17961)
 TLS_FTPHandler.certfile = folder+"/server.pem"
 TLS_FTPHandler.keyfile = folder+"/server.key"
 TLS_FTPHandler.tls_control_required = True

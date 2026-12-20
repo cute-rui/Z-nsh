@@ -315,7 +315,7 @@ fn real_file_delivery() -> Result<()> {
     }
     assert!(root.join("rejected").exists());
     let url = "sftp://127.0.0.1:17943";
-    let (_, fingerprint) = files::probe(url)?;
+    let (_, fingerprint) = files::probe(url, "")?;
     assert_eq!(fingerprint, std::env::var("NX_SFTP_PIN").unwrap());
     let mut bad = file_target(Mode::Sftp, url);
     bad.pin = format!("SHA256:{}", "A".repeat(43));
@@ -329,23 +329,38 @@ fn real_file_delivery() -> Result<()> {
         (Mode::Sftp, url, "sftp"),
         (Mode::Ftps, "ftps://127.0.0.1:17944", "ftps"),
     ] {
-        let mut t = file_target(mode, endpoint);
-        if mode == Mode::Sftp {
-            t.pin = fingerprint.clone()
-        } else {
-            t.certificates = pin.clone();
+        for (index, scheme) in ["", "http", "socks5"].into_iter().enumerate() {
+            let mut t = file_target(mode, endpoint);
+            if !scheme.is_empty() {
+                t.proxy = format!("{scheme}://127.0.0.1:17945");
+            }
+            if mode == Mode::Sftp {
+                assert_eq!(files::probe(url, &t.proxy)?.1, fingerprint);
+                t.pin = fingerprint.clone()
+            } else {
+                t.certificates = pin.clone();
+            }
+            q.enqueue(&["shot.nef".into()], t)?;
+            drive(&mut q)?;
+            let job = &q.jobs[0];
+            assert_eq!(job.state, State::Done, "{name} {}", job.error);
+            let folder = root.join(name).join("drop/Z9/2026-01-02/shot");
+            assert_eq!(
+                fs::read(folder.join(format!("shot-{}.nef", job.id)))?,
+                pixels
+            );
+            assert_eq!(fs::read_dir(folder)?.count(), index + 1);
+            if !scheme.is_empty() {
+                let connections = fs::read(root.join(format!("{scheme}-{name}")))?.len();
+                if mode == Mode::Sftp {
+                    assert_eq!(connections, 2);
+                } else {
+                    assert_eq!(connections, 1);
+                    assert!(root.join(format!("{scheme}-passive")).exists());
+                }
+            }
+            command(&mut q, "clear", 0)?;
         }
-        q.enqueue(&["shot.nef".into()], t)?;
-        drive(&mut q)?;
-        let job = &q.jobs[0];
-        assert_eq!(job.state, State::Done, "{name} {}", job.error);
-        let folder = root.join(name).join("drop/Z9/2026-01-02/shot");
-        assert_eq!(
-            fs::read(folder.join(format!("shot-{}.nef", job.id)))?,
-            pixels
-        );
-        assert_eq!(fs::read_dir(folder)?.count(), 1);
-        command(&mut q, "clear", 0)?;
     }
     Ok(())
 }
@@ -386,6 +401,8 @@ fn network_settings_reject_ambiguous_and_credential_bearing_routes() {
     }
     let mut t = file_target(Mode::Ftps, "ftps://127.0.0.1:123");
     t.proxy = "http://host:1".to_owned();
+    assert!(validate(&t).is_ok());
+    t.proxy = "http://host:0".to_owned();
     assert!(validate(&t).is_err());
 }
 

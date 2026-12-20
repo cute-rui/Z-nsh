@@ -1,4 +1,6 @@
 """Loopback tunnel fixture. Terminate TLS locally and never dial a client address."""
+import select
+import socket
 import socketserver
 import ssl
 import sys
@@ -10,11 +12,32 @@ tls.load_cert_chain(root / "server.pem", root / "server.key")
 
 
 class Tunnel(socketserver.StreamRequestHandler):
+
+    def relay(self, route, port):
+        # Restrict forwarding to the file servers created by verify-file-delivery.
+        assert port in (17943, 17944) or port in range(17951, 17961)
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as backend:
+            kind = {17943: "sftp", 17944: "ftps"}.get(port, "passive")
+            with (root / f"{route}-{kind}").open("ab") as log:
+                log.write(b"+")
+            sockets = (self.request, backend)
+            while True:
+                ready, _, _ = select.select(sockets, [], [], 15)
+                if not ready:
+                    return
+                for source in ready:
+                    data = source.recv(65536)
+                    if not data:
+                        return
+                    (backend if source is self.request else self.request).sendall(data)
+
     def handle(self):
         self.request.settimeout(10)
         first = self.rfile.read(1)
         if first == b"C":
-            assert self.rfile.readline().startswith(b"ONNECT 127.0.0.1:17946 HTTP/")
+            verb, server, version = self.rfile.readline().split()
+            assert verb == b"ONNECT" and server.startswith(b"127.0.0.1:") and version.startswith(b"HTTP/")
+            port = int(server.split(b":")[1])
             while (line := self.rfile.readline()) not in (b"", b"\r\n"):
                 assert b"secret" not in line
             self.wfile.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
@@ -30,11 +53,13 @@ class Tunnel(socketserver.StreamRequestHandler):
             else:
                 assert address_type == b"\x03"
                 assert self.rfile.read(self.rfile.read(1)[0]) == b"127.0.0.1"
-            assert int.from_bytes(self.rfile.read(2), "big") == 17946
+            port = int.from_bytes(self.rfile.read(2), "big")
             self.wfile.write(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x46\x1a")
             route = "socks5"
         else:
             return
+        if port != 17946:
+            return self.relay(route, port)
         try:
             with tls.wrap_socket(self.request, server_side=True) as secure:
                 with secure.makefile("rb") as stream:

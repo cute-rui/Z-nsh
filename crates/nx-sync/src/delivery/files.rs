@@ -11,7 +11,6 @@ use russh_sftp::{client::SftpSession, protocol::OpenFlags};
 use std::{
     fs::File,
     io::Read,
-    net::{SocketAddr, TcpStream, ToSocketAddrs},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -45,7 +44,13 @@ fn endpoint(mode: Mode, url: &str) -> Result<Endpoint> {
         return Err(Error::InvalidConfig);
     }
     let host = match uri.host().ok_or(Error::InvalidConfig)? {
-        url::Host::Domain(name) if name.is_ascii() && !name.contains('%') => {
+        url::Host::Domain(name)
+            if !name.is_empty()
+                && name.len() <= 253
+                && name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b".-_".contains(&c)) =>
+        {
             name.to_ascii_lowercase()
         }
         url::Host::Ipv4(ip) => ip.to_string(),
@@ -66,9 +71,9 @@ fn endpoint(mode: Mode, url: &str) -> Result<Endpoint> {
 }
 pub(super) fn validate(t: &Target) -> Result<String> {
     let ep = endpoint(t.mode, &t.url)?;
+    super::route::proxy(&t.proxy)?;
     super::route::fingerprints(&t.certificates)?;
     if !t.account.is_empty()
-        || !t.proxy.is_empty()
         || (t.mode == Mode::Sftp && !t.certificates.is_empty())
         || t.auth.is_empty()
         || t.user.is_empty()
@@ -136,24 +141,35 @@ impl client::Handler for Verify {
 fn runtime() -> Result<tokio::runtime::Runtime> {
     Ok(Builder::new_current_thread().enable_all().build()?)
 }
-async fn connect(ep: &Endpoint, handler: Verify) -> Result<client::Handle<Verify>> {
+async fn connect(ep: &Endpoint, proxy: &str, handler: Verify) -> Result<client::Handle<Verify>> {
     let cfg = client::Config {
         inactivity_timeout: Some(Duration::from_secs(60)),
         ..Default::default()
     };
-    timeout(
-        WAIT,
-        client::connect(Arc::new(cfg), (ep.host.as_str(), ep.port), handler),
-    )
+    timeout(WAIT, async {
+        if proxy.is_empty() {
+            return client::connect(Arc::new(cfg), (ep.host.as_str(), ep.port), handler)
+                .await
+                .map_err(|_| Error::Network);
+        }
+        let socket = super::tunnel::dial(proxy, &ep.host, ep.port).map_err(|_| Error::Network)?;
+        socket.set_nonblocking(true)?;
+        let socket = tokio::net::TcpStream::from_std(socket)?;
+        client::connect_stream(Arc::new(cfg), socket, handler)
+            .await
+            .map_err(|_| Error::Network)
+    })
     .await
     .map_err(|_| Error::Network)?
     .map_err(|_| Error::Network)
 }
-pub(super) fn probe(url: &str) -> Result<(String, String)> {
+pub(super) fn probe(url: &str, proxy: &str) -> Result<(String, String)> {
     let ep = endpoint(Mode::Sftp, url)?;
+    super::route::proxy(proxy)?;
     let seen = Arc::new(Mutex::new(None));
     let _ = runtime()?.block_on(connect(
         &ep,
+        proxy,
         Verify {
             expected: None,
             seen: seen.clone(),
@@ -168,6 +184,7 @@ async fn sftp(t: &Target, data: &mut File, p: &Progress, dest: &str) -> Result<(
     let seen = Arc::new(Mutex::new(None));
     let mut session = connect(
         &ep,
+        &t.proxy,
         Verify {
             expected: Some(t.pin.clone()),
             seen: seen.clone(),
@@ -304,16 +321,6 @@ async fn sftp(t: &Target, data: &mut File, p: &Progress, dest: &str) -> Result<(
     result
 }
 
-fn stream(addr: SocketAddr) -> suppaftp::FtpResult<TcpStream> {
-    let socket = TcpStream::connect_timeout(&addr, WAIT).map_err(FtpError::ConnectionError)?;
-    socket
-        .set_read_timeout(Some(WAIT))
-        .map_err(FtpError::ConnectionError)?;
-    socket
-        .set_write_timeout(Some(WAIT))
-        .map_err(FtpError::ConnectionError)?;
-    Ok(socket)
-}
 fn failure(e: FtpError) -> Error {
     match e {
         FtpError::ConnectionError(_) => Error::Network,
@@ -323,24 +330,30 @@ fn failure(e: FtpError) -> Error {
 }
 fn ftps(t: &Target, data: &mut File, p: &Progress, dest: &str) -> Result<()> {
     let ep = endpoint(t.mode, &t.url)?;
-    let socket = (ep.host.as_str(), ep.port)
-        .to_socket_addrs()
-        .map_err(|_| Error::Network)?
-        .find_map(|a| stream(a).ok())
-        .ok_or(Error::Network)?;
+    let socket = super::tunnel::dial(&t.proxy, &ep.host, ep.port).map_err(|_| Error::Network)?;
     let peer = socket.peer_addr()?.ip();
+    let proxy = t.proxy.clone();
+    let host = ep.host.clone();
+    let direct = proxy.is_empty();
     let mut ftp = RustlsFtpStream::connect_with_stream(socket)
         .map_err(failure)?
-        .passive_stream_builder(move |mut addr| {
-            addr.set_ip(peer);
-            stream(addr)
+        .passive_stream_builder(move |addr| {
+            // Only accept the port. Never follow a server-provided PASV address.
+            let target = if direct {
+                peer.to_string()
+            } else {
+                host.clone()
+            };
+            super::tunnel::dial(&proxy, &target, addr.port()).map_err(FtpError::ConnectionError)
         });
     ftp.set_passive_nat_workaround(true);
-    ftp.set_mode(if peer.is_ipv6() {
-        suppaftp::Mode::ExtendedPassive
-    } else {
-        suppaftp::Mode::Passive
-    });
+    ftp.set_mode(
+        if (direct && peer.is_ipv6()) || (!direct && ep.host.contains(':')) {
+            suppaftp::Mode::ExtendedPassive
+        } else {
+            suppaftp::Mode::Passive
+        },
+    );
     let config = super::route::tls(t)?;
     let mut ftp = ftp
         .into_secure(RustlsConnector::from(config), &ep.host)

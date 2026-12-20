@@ -581,7 +581,7 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
 }
 
 type Upload = { completed?:number,uploaded_sha256?:string,page?:string,id:string, path:string, host:string, bytes:number, sent:number, state:string, error:string, retries:number };
-type Outbox = { probe?:{error?:string,pin?:string,url?:string,busy?:boolean,trusted?:boolean}, root?:string, jobs?:Upload[], active?:string[], workers?:number, limit?:number, error?:string, state?:string, host?:string, accepted?:boolean };
+type Outbox = { probe?:{proxy?:string,error?:string,pin?:string,url?:string,busy?:boolean,trusted?:boolean}, root?:string, jobs?:Upload[], active?:string[], workers?:number, limit?:number, error?:string, state?:string, host?:string, accepted?:boolean };
 export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobile?:boolean,library?:(action:string,options:Record<string,any>)=>void}) {
   const cleanupId=signal("");
   const eligible=(job:Upload)=>!!props.library && status().root===props.root &&
@@ -605,7 +605,7 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
   const proxy=signal("");
   const certificates=signal("");
   const files=()=>mode()==="Sftp" || mode()==="Ftps";
-  const observed=()=>status().probe?.url===url()?status().probe?.pin||"":"";
+  const observed=()=>status().probe?.url===url() && status().probe?.proxy===proxy().trim()?status().probe?.pin||"":"";
   const verify=()=>mode()==="Sftp" && (!pin() || pin()!==observed());
   const url=signal("");
   const auth=signal("");
@@ -709,10 +709,14 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
       </View> : <View style={{gap:7}}>
         <View style={row}>{[["Put","Presigned PUT"],["Form","Multipart POST"],["Tus","Resumable · tus"],["Cloud","Cloud delivery"],["Sftp","SFTP"],["Ftps","Explicit FTPS"]].map(([id,label])=>
           <Action text={label} active={mode()===id} press={()=>{clear();mode.set(id);}}/>)}</View>
+        <View style={{gap:3}}>
+          <Field label="Proxy · optional" value={proxy()} set={v=>{proxy.set(v);pin.set("");}}/>
+          <Text style={note()}>{"http://host:port · socks5://host:port"}</Text>
+        </View>
         {files()?<View style={{gap:7}}>
           <Field label={mode()==="Sftp"?"sftp://host:22":"ftps://host:21"} value={url()} set={v=>{url.set(v);pin.set("");}}/>
           {mode()==="Sftp"?<View style={{gap:6}}>
-            <Action text={status().probe?.busy?"Checking server…":"Read host fingerprint"} press={()=>{pin.set("");send("probe",{endpoint:url()});}}/>
+            <Action text={status().probe?.busy?"Checking server…":"Read host fingerprint"} press={()=>{pin.set("");send("probe",{endpoint:url(),proxy:proxy().trim()});}}/>
             {status().probe?.error?<Text style={{fontSize:14,color:palette().danger}}>{t(messages[status().probe?.error||""]||status().probe?.error||"")}</Text>:null}
             {observed()?<View style={{gap:7}}>
               <Text style={note()}>{t(status().probe?.trusted?"Matches saved fingerprint":"Verify this SHA-256 fingerprint with the server owner before trusting it.")}</Text>
@@ -777,10 +781,6 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
         <Field label="Header value" value={value()} set={value.set} secret/>
         {mode()!=="Tus"?<Field label="Content-Type · optional" value={mime()} set={mime.set}/>:null}
         </View>}
-        {!files()?<View style={{gap:3}}>
-          <Field label="Proxy · optional" value={proxy()} set={proxy.set}/>
-          <Text style={note()}>{"http://host:port · socks5://host:port"}</Text>
-        </View>:null}
         {mode()!=="Sftp"?<View style={{gap:3}}>
           <Field label="TLS certificate SHA-256 · optional" value={certificates()} set={certificates.set}/>
           <Text style={note()}>{t("Enter the server certificate fingerprint from its owner. Use a comma to add a backup fingerprint.")}</Text>

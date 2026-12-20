@@ -5,6 +5,7 @@ mod files;
 mod http;
 mod parts;
 mod route;
+mod tunnel;
 use crate::{
     atomic,
     engine::{guard_link, is_media, opaque, relative},
@@ -120,6 +121,7 @@ struct Job {
 struct Command {
     action: String,
     endpoint: String,
+    proxy: String,
     root: PathBuf,
     paths: Vec<String>,
     id: String,
@@ -773,9 +775,9 @@ impl Delivery {
                 *result = json!({"busy":true});
             }
             std::thread::spawn(move || {
-                let result = files::probe(&cmd.endpoint).and_then(|(host, actual)| {
+                let result = files::probe(&cmd.endpoint, &cmd.proxy).and_then(|(host, actual)| {
                     let trusted = pin(app, &host, &actual, false)?;
-                    Ok(json!({"url":cmd.endpoint,"host":host,"pin":actual,"trusted":trusted}))
+                    Ok(json!({"url":cmd.endpoint,"proxy":cmd.proxy,"host":host,"pin":actual,"trusted":trusted}))
                 });
                 *probe.lock().unwrap() = result.unwrap_or_else(|e| json!({"error":e.to_string()}));
             });
@@ -784,7 +786,11 @@ impl Delivery {
         if matches!(cmd.action.as_str(), "delivery.add" | "delivery.review") {
             if let Some(t) = cmd.target.as_ref().filter(|t| t.mode == Mode::Sftp) {
                 let proof = self.probe.lock().unwrap();
-                if proof["url"] != t.url || proof["pin"] != t.pin || proof["host"] != validate(t)? {
+                if proof["url"] != t.url
+                    || proof["proxy"] != t.proxy
+                    || proof["pin"] != t.pin
+                    || proof["host"] != validate(t)?
+                {
                     return Err(Error::HostKey);
                 }
             }
