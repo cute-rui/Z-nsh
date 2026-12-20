@@ -18,7 +18,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        mpsc, Arc, Mutex,
     },
     time::{Duration, Instant},
 };
@@ -90,6 +90,12 @@ struct Worker<P: Platform> {
     link: Option<Camera<PtpIp>>,
     queue: Queue,
     timer: Option<Timer>,
+    live: bool,
+    restore_view: bool,
+    next_frame: Instant,
+    focus_area: Option<crate::live::Area>,
+    bad_frames: usize,
+    movie_ack: bool,
     candidates: VecDeque<u32>,
     busy_until: Instant,
     busy: u8,
@@ -98,6 +104,7 @@ struct Worker<P: Platform> {
     events: mpsc::SyncSender<String>,
     stop: Arc<AtomicBool>,
     cancelling: Arc<AtomicBool>,
+    frame: Arc<Mutex<Option<String>>>,
     photos: Vec<Photo>,
     settings: BTreeMap<u16, i64>,
 }
@@ -144,6 +151,15 @@ impl<P: Platform> Worker<P> {
         Ok(())
     }
     fn close(&mut self) {
+        if self.live && !self.movie_ack {
+            if let Some(link) = self.link.as_mut() {
+                let _ = link.live_view(false);
+            }
+        }
+        self.live = false;
+        self.movie_ack = false;
+        self.restore_view = false;
+        self.reset_frame();
         self.timer = None;
         self.target = None;
         self.photos.clear();
@@ -190,11 +206,15 @@ impl<P: Platform> Worker<P> {
         self.registry.cameras.insert(id.clone(), target.clone());
         self.registry()?;
         self.queue()?;
-        self.send(json!({"connected":true,"id":id,"info":link.info,"status":"Connected","address":target.address,"connect_ms":began.elapsed().as_millis()}));
+        self.send(json!({"connected":true,"id":id,"liveControls":link.info.live_controls(),"info":link.info,"status":"Connected","address":target.address,"connect_ms":began.elapsed().as_millis()}));
         self.retry = 0;
         self.target = Some(target);
         self.link = Some(link);
         self.settings()?;
+        if self.restore_view {
+            self.restore_view = false;
+            self.preview(true)?;
+        }
         self.start_rules()
     }
     fn link(&mut self) -> Result<&mut Camera<PtpIp>> {
@@ -317,10 +337,67 @@ impl<P: Platform> Worker<P> {
         self.queue.pending.push_back(photo);
         self.queue()
     }
+    fn reset_frame(&mut self) {
+        self.focus_area = None;
+        self.frame.lock().unwrap().take();
+        self.bad_frames = 0;
+    }
+    fn preview(&mut self, on: bool) -> Result<()> {
+        ensure!(
+            on || !self.movie_ack,
+            "Stop camera recording before closing live view"
+        );
+        self.link()?.live_view(on)?;
+        self.reset_frame();
+        self.live = on;
+        self.restore_view = false;
+        self.next_frame = Instant::now();
+        self.send(json!({"live":on,"recording":self.movie_ack}));
+        Ok(())
+    }
+    fn refresh_frame(&mut self) -> Result<()> {
+        if Instant::now() < self.next_frame {
+            return Ok(());
+        }
+        self.next_frame = Instant::now() + Duration::from_micros(33333);
+        match self.link()?.live_frame() {
+            Ok(frame) => {
+                self.bad_frames = 0;
+                self.focus_area = frame.area;
+                let frame = json!({"src":format!("data:image/jpeg;base64,{}",STANDARD.encode(frame.jpeg)),
+                    "width":frame.width,"height":frame.height,"position":frame.area.is_some()});
+                *self.frame.lock().unwrap() = Some(frame.to_string());
+                Ok(())
+            }
+            Err(e) if network_error(&e) => Err(e),
+            Err(e) => {
+                self.bad_frames += 1;
+                self.next_frame = Instant::now() + Duration::from_millis(150);
+                if self.bad_frames < 12 {
+                    return Ok(());
+                }
+                self.reset_frame();
+                if !self.movie_ack {
+                    let _ = self.link()?.live_view(false);
+                    self.live = false;
+                    self.send(json!({"live":false}));
+                }
+                Err(e)
+            }
+        }
+    }
     fn execute(&mut self, r: &Value) -> Result<()> {
         let text = |k: &str| r[k].as_str().unwrap_or("");
         let number = |k: &str| r[k].as_u64().context("Enter a nonnegative number");
         let id = text("id");
+        if self.movie_ack
+            && matches!(
+                text("action"),
+                "init" | "disconnect" | "forget" | "connect" | "capture"
+            )
+        {
+            bail!("Stop camera recording first");
+        }
         match text("action") {
             "radio" => {
                 let response = self.platform.radio(r)?;
@@ -398,6 +475,34 @@ impl<P: Platform> Worker<P> {
                     .context("Unknown camera")?
                     .alias = text("name").into();
                 self.registry()?;
+            }
+            "live" => self.preview(r["on"].as_bool().context("Expected a preview state")?)?,
+            "focus" => {
+                ensure!(self.live, "Start live view first");
+                let point = if r.get("x").is_some() || r.get("y").is_some() {
+                    Some(
+                        self.focus_area
+                            .context("Position data unavailable")?
+                            .coordinates(
+                                r["x"].as_f64().context("Choose a point")?,
+                                r["y"].as_f64().context("Choose a point")?,
+                            )?,
+                    )
+                } else {
+                    None
+                };
+                self.link()?.autofocus(point)?;
+                self.status("Focus requested");
+            }
+            "movie" => {
+                let record = r["on"].as_bool().context("Expected a recording state")?;
+                ensure!(
+                    !record || self.live && self.timer.is_none() && !self.movie_ack,
+                    "Check the camera recording mode"
+                );
+                self.link()?.movie(record)?;
+                self.movie_ack = record;
+                self.send(json!({"recording":record,"status":if record{"Recording start acknowledged"}else{"Recording stop acknowledged"}}));
             }
             "capture" => {
                 let count = number("count")?;
@@ -559,6 +664,9 @@ impl<P: Platform> Worker<P> {
                 self.timer = Some(timer);
             }
         }
+        if self.live {
+            return self.refresh_frame();
+        }
         if self.timer.is_some() || self.queue.paused || self.stop.load(Ordering::Acquire) {
             return Ok(());
         }
@@ -689,10 +797,15 @@ impl<P: Platform> Worker<P> {
     }
     fn error(&mut self, error: anyhow::Error) {
         if self.link.is_some() && network_error(&error) {
+            self.restore_view = self.live && !self.movie_ack;
+            let recording_unknown = self.movie_ack;
+            self.movie_ack = false;
+            self.live = false;
+            self.reset_frame();
             self.link = None;
             self.timer = None;
             self.next = Instant::now() + Duration::from_secs(1);
-            self.send(json!({"connected":false,"status":"Camera disconnected. Retrying…"}));
+            self.send(json!({"connected":false,"unknownRecording":recording_unknown,"status":"Camera disconnected. Retrying…"}));
         }
         self.send(json!({"error":error.to_string()}));
     }
@@ -721,6 +834,7 @@ pub struct Controller {
     events: mpsc::Receiver<String>,
     stop: Arc<AtomicBool>,
     cancelling: Arc<AtomicBool>,
+    frame: Arc<Mutex<Option<String>>>,
 }
 impl Controller {
     pub fn start(platform: impl Platform) -> Self {
@@ -728,6 +842,7 @@ impl Controller {
         let (tx, events) = mpsc::sync_channel(128);
         let stop = Arc::new(AtomicBool::new(false));
         let cancelling = Arc::new(AtomicBool::new(false));
+        let frame = Arc::new(Mutex::new(None));
         let mut worker = Worker {
             platform,
             dir: PathBuf::new(),
@@ -737,6 +852,13 @@ impl Controller {
             link: None,
             queue: Queue::default(),
             timer: None,
+            live: false,
+            restore_view: false,
+            next_frame: Instant::now(),
+            frame: frame.clone(),
+            focus_area: None,
+            bad_frames: 0,
+            movie_ack: false,
             candidates: VecDeque::new(),
             busy_until: Instant::now(),
             busy: 0,
@@ -749,7 +871,15 @@ impl Controller {
             settings: BTreeMap::new(),
         };
         std::thread::spawn(move || loop {
-            match rx.recv_timeout(Duration::from_millis(60)) {
+            let wait = if worker.live {
+                worker
+                    .next_frame
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(34))
+            } else {
+                Duration::from_millis(60)
+            };
+            match rx.recv_timeout(wait) {
                 Ok(r) => {
                     if matches!(
                         r["action"].as_str(),
@@ -789,11 +919,15 @@ impl Controller {
             events,
             stop,
             cancelling,
+            frame,
         }
     }
     pub fn command(&self, text: &str) -> String {
         if text == "poll" {
             return self.events.try_recv().unwrap_or_default();
+        }
+        if text == "frame" {
+            return self.frame.lock().unwrap().take().unwrap_or_default();
         }
         if text == "config" {
             return json!({"port":nx_contract::DEFAULT_PTP_PORT,"android":cfg!(target_os="android")}).to_string();

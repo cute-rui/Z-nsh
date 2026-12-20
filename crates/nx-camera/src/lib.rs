@@ -22,6 +22,7 @@ pub use pairing::{PairError, Paired, Pairing, PairingStore, RenameError};
 pub use session::{LinkMode, PtpSession, SessionConfig, RECONNECT_LIMIT};
 
 pub mod ptp;
+pub mod live;
 pub mod ptpip;
 
 pub mod transfer;

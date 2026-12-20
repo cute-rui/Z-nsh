@@ -2364,6 +2364,7 @@ dependencies = [
  "base64 0.22.1",
  "fs2",
  "getrandom 0.4.4",
+ "image",
  "nx-contract",
  "nx-core",
  "serde",

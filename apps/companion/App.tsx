@@ -1,3 +1,4 @@
+import { PhotoDialog, type PhotoFrame } from "./PhotoDialog";
 import process from "process";
 import { SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CameraLink, CloudSync, Gallery } from "companion-camera";
@@ -42,6 +43,12 @@ function toggle<T>(list: T[], value: T) { return list.includes(value) ? list.fil
 
 function Companion() {
   const tab = signal("Cameras");
+  const frame = signal<Data|null>(null);
+  const grid = signal(false);
+  const frameWidth = signal(240);
+  const elapsed = signal(0);
+  let tap = [0,0];
+  let acknowledged = 0;
   const state = signal<Data>({status: "Disconnected", cameras: {}, controls: [], files: [], presets: []});
   const page = signal<Data>({files: [], total: 0, offset: 0, albums: []});
   const controls = signal<Data>({port: String(platform.port), interval: "2", count: "1", reserve: "512"});
@@ -62,7 +69,15 @@ function Companion() {
   }
   const paths = signal<string[]>([]);
   const handles = signal<number[]>([]);
-  const viewer = signal<Data[]>([]);
+  const viewer = signal<PhotoFrame[]>([]);
+  const enlarged = signal(false);
+  function movePhoto(step:number) {
+    const images=page().files.filter((a: Data) => ["JPEG","PNG","TIFF","WebP","BMP"].includes(a.format));
+    const next=images[images.findIndex((a:Data)=>a.path===viewer()[0]?.name)+step];
+    if (next) {
+      paths.set([next.path]);view(false);
+    }
+  }
   const full = signal(false);
   const thumbnails = signal<Data>({});
   const template = signal<Data>({});
@@ -137,8 +152,14 @@ function Companion() {
         doCamera("retry", {id:requestedRetry});
         requestedRetry = "";
       }
+      if (event.recording != null) {
+        acknowledged = event.recording ? Date.now() : 0; elapsed.set(0);
+        if (!event.recording) state.set({...state(),unknownRecording:false});
+      }
+      if (event.live === false || event.connected === false) frame.set(null);
+      if (event.live && tab() !== "Remote" && !event.recording) doCamera("live",{on:false});
       if (event.connected === false) {
-        state.set({...state(), files: [], controls: [], info: null, queue: null, remaining: 0});
+        state.set({...state(), live:false,recording:false, liveControls:null, files: [], controls: [], info: null, queue: null, remaining: 0});
         remote.set({}); handles.set([]);
       }
       if (event.preview) remote.set({...remote(), [event.handle]: event.preview});
@@ -174,6 +195,13 @@ function Companion() {
       if (event.error) error.set(event.error);
     }
   }
+  const viewTimer = setInterval(() => {
+    if (state().live && tab()==="Remote") {
+      const packet=camera.command("frame");
+      if (packet) frame.set(JSON.parse(packet));
+      if (state().recording) elapsed.set(Math.max(0,Math.floor((Date.now()-acknowledged)/1000)));
+    }
+  },33);
   const timer = setInterval(update, 95);
   const discovery = setInterval(() => {
     if (platform.android && !progress()) {
@@ -181,7 +209,7 @@ function Companion() {
       if (tab() === "Nearby") radio("status");
     }
   }, 1500);
-  cleanup(() => {clearInterval(timer); clearInterval(discovery);});
+  cleanup(() => {clearInterval(viewTimer); clearInterval(timer); clearInterval(discovery);});
   async function start() {
     if (platform.android) {
       try {
@@ -195,6 +223,8 @@ function Companion() {
   }
   start();
   function switchTab(name: string) {
+    if (state().recording && name!=="Remote") {error.set(t("Stop recording before leaving Remote"));return;}
+    if (name!=="Remote" && state().live) doCamera("live",{on:false});
     error.set(""); tab.set(name); confirm.set(""); password.set("");
     if (name === "Library" && currentRoot()) local("scan");
     if (name === "Card" && state().connected) browse(0);
@@ -214,6 +244,9 @@ function Companion() {
     local("view", {original});
   }
   return <View style={{flex: 1, paddingHorizontal: 12, gap: 9}}>
+    {enlarged() && viewer().length===1 ? <PhotoDialog image={viewer()[0]}
+      metadata={page().files.find((file:Data)=>file.path===viewer()[0].name)?.exif || {}}
+      close={()=>enlarged.set(false)} move={movePhoto} /> : null}
     <View style={{...row, justifyContent: "space-between"}}>
       <Text style={title}>{state().info?.model || t("Camera companion")}</Text>
       <Text style={note}>{progress() || t(state().status)}</Text>
@@ -293,6 +326,44 @@ function Companion() {
           <Button text="Choose camera" active press={() => switchTab("Cameras")} />
         </View> : null}
         {tab() === "Remote" && state().connected ? <View style={{gap: 10}}>
+          {state().unknownRecording ? <View style={card}>
+            <Text style={note}>{t("Recording state unknown. Check the camera before continuing.")}</Text>
+            {state().liveControls?.record ? <Button text="Stop recording" press={() => doCamera("movie",{on:false})} /> : null}
+            <Button text="Checked on camera" press={() => state.set({...state(),unknownRecording:false})} />
+          </View> : null}
+          {state().liveControls?.view ? <View style={card}>
+            <View style={row}>
+              <Button text={state().live ? "Stop live view" : "Start live view"} active={!!state().live}
+                press={() => doCamera("live",{on:!state().live})} />
+              {state().live ? <Button text="Grid" active={grid()} press={() => grid.set(!grid())} /> : null}
+            </View>
+            {state().live ? <View style={{gap:7}}>
+              <Text style={note}>{t("Downloads wait while live view is active.")}</Text>
+              {frame()?.src ? <View style={{width:"100%",height:frameWidth()*frame()!.height/frame()!.width,backgroundColor:"#101817"}}
+                onLayout={({bounds}) => {if (bounds.size.width>0) frameWidth.set(bounds.size.width);}}
+                onTouchStart={e => {tap = [e.locationX,e.locationY];}}
+                onPress={() => {
+                  if (frame()?.position && state().liveControls.position) doCamera("focus",{
+                    x:tap[0]/frameWidth(), y:tap[1]/(frameWidth()*frame()!.height/frame()!.width)
+                  });
+                }}>
+                <Image src={frame()!.src} style={{width:"100%",height:"100%",objectFit:"contain"}} />
+                {grid() ? [1,2].map(n => <View style={{pointerEvents:"none",position:"absolute",left:n*frameWidth()/3,
+                  top:0,width:1,height:"100%",backgroundColor:"#ffffff",opacity:0.6}} />) : null}
+                {grid() ? [1,2].map(n => <View style={{pointerEvents:"none",position:"absolute",left:0,
+                  top:n*frameWidth()*frame()!.height/frame()!.width/3,width:"100%",height:1,backgroundColor:"#ffffff",opacity:0.6}} />) : null}
+              </View> : <Text style={note}>{t("Waiting for preview")}</Text>}
+              {frame() ? <Text style={note}>{frame()!.width + " × " + frame()!.height +
+                (frame()!.position && state().liveControls.position ? " · " + t("Tap to focus") : "")}</Text> : null}
+              <View style={row}>
+                {state().liveControls.autofocus ? <Button text="Autofocus" press={() => doCamera("focus")} /> : null}
+                {state().liveControls.record && !state().unknownRecording ?
+                  <Button text={state().recording ? "Stop recording" : "Record on card"} active={!!state().recording}
+                    press={() => doCamera("movie",{on:!state().recording})} /> : null}
+              </View>
+              {state().recording ? <Text style={note}>{t("Time since camera acknowledgement") + " · " + elapsed() + " s"}</Text> : null}
+            </View> : null}
+          </View> : null}
           {state().info.operations.includes(0x100e) ? <View style={card}>
             <Text style={title}>{t("Shutter")}</Text>
             <View style={row}>{[0, 2, 5, 10].map(n => <Button text={n ? n + " s" : "Now"} active={delay() === n} press={() => delay.set(n)} />)}</View>
@@ -382,6 +453,7 @@ function Companion() {
             </View>
             {viewer().length ? <View style={{gap: 7}}>
               <View style={row}>
+                {viewer().length===1 ? <Button text="Full screen" press={()=>enlarged.set(true)} /> : null}
                 <Button text="Back to grid" press={() => viewer.set([])} />
                 <Button text={full() ? "Fit" : "100%"} press={() => view(!full())} />
                 <Button text="Before" press={() => local("view", {before: true, original: full()})} />
