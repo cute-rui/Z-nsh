@@ -1,5 +1,6 @@
 import { cellLayout,limitShift } from "sync-panel";
 import { dimensions,stroke } from "./Develop";
+import { reveal, gain } from "./Show";
 import { bindings } from "./Shortcuts";
 import { expect, open, test } from "nsh/test";
 
@@ -17,6 +18,11 @@ test("starts empty and exposes library workflows", async () => {
     await app.press("text:" + tab);
     expect(app.texts()).toContain(label);
   }
+  for (const label of ["Standard","Dissolve","Wipe","Random","Soundtrack","Tide","Morning","Custom"]){
+    expect(app.texts()).toContain(label);
+  }
+  await app.press("text:Custom");
+  expect(app.texts()).toContain("Audio path inside the library");
 });
 
 test("private sync exposes storage choices and the linked editing notice", async () => {
@@ -131,4 +137,15 @@ test("the empty catalog has a map, location controls, credits and display select
   expect(app.texts()).toContain("Library PNG path");
   await app.press("text:Show");
   expect(app.texts()).toContain("Current display");
+});
+
+test("show keeps the previous pixels underneath each transition and fades audio both ways",()=>{
+  expect(reveal("Dissolve",0).opacity).toBe(0);
+  expect(reveal("Dissolve",325).opacity).toBe(0.5);
+  expect(reveal("Dissolve",325).width).toBe(1);
+  expect(reveal("Wipe",325).width).toBe(0.5);
+  expect(reveal("Wipe",700).width).toBe(1);
+  expect(reveal("Standard",0).opacity).toBe(1);
+  expect(gain(0,1250,true)).toBe(0.55);
+  expect(gain(0.3,2000,false)).toBe(0);
 });

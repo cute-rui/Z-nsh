@@ -388,6 +388,11 @@ impl Worker {
                 self.send(json!({"message":"Program launched"}));
                 return Ok(());
             }
+            "soundtrack" => {
+                let result = crate::soundtrack::track(session, name, &request.pattern);
+                self.send(json!({"soundtrack":result.unwrap_or_default(),"token":request.token}));
+                return Ok(());
+            }
             "play" => {
                 let url = crate::presentation::playable(session, selected()?)?;
                 self.send(json!({"video":url}));

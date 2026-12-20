@@ -1,4 +1,5 @@
 import { palette, focusRing, highContrast, toggleContrast, byteSize } from "sync-panel";
+import { Projection, soundtrack, tracks, transitions } from "./Show";
 import { Places, degrees, type PlacesPage } from "./Places";
 import { DevelopCanvas, automatic, temperatures } from "./Develop";
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
@@ -136,7 +137,7 @@ function Studio() {
   let viewId=0;
   function closeScreen(){
     projecting.set(false);
-    playing.set(false);
+    endShow();
     expanded.set(false);
   }
   function fullScreen(){
@@ -243,6 +244,26 @@ function Studio() {
   const time = signal(0);
   const duration = signal(0);
   const playing = signal(false);
+  const transition=signal("Standard");
+  const music=signal("Silent");
+  const score=soundtrack(()=>failure.set(t("Unable to play this soundtrack")));
+  let showId=0;
+  function endShow(){
+    if(!playing())return;
+    showId++;playing.set(false);expanded.set(false);projecting.set(false);
+    score.stop();
+  }
+  function startShow(){
+    if(playing()){endShow();return;}
+    if(!page().root){failure.set("Open a library first");return;}
+    showId++;
+    playing.set(true);paired.set(false);expanded.set(true);
+    selected.set([]);before.set(false);zoom.set("Fit");slide();
+    if(playing()&&music()!=="Silent"){
+      submit("soundtrack",{token:String(showId),name:music(),pattern:lookup("track")});
+    }
+  }
+  cleanup(score.dispose);
   let lastSlide = 0;
   const sheet = signal<Fields>({paper: "A4", landscape: false, relative: false, sharpen: false});
   const proofPage = signal<Fields>({});
@@ -256,13 +277,13 @@ function Studio() {
   }
   function stopViewing() {
     mark.set("");
-    viewId++;projecting.set(false);paired.set(false);playing.set(false); media.set(""); viewer.set([]);
+    viewId++;projecting.set(false);paired.set(false);endShow(); media.set(""); viewer.set([]);
   }
   function slide() {
     const photos = page().files.filter(a => editable.includes(a.format) || a.format === "RAW" && page().raw);
-    if (!photos.length) {playing.set(false); return;}
+    if (!photos.length) {endShow(); failure.set("Select one to four images"); return;}
     const i = photos.findIndex(a => a.path === selected()[0]);
-    if (i === photos.length - 1 && !sheet().loop) {playing.set(false); return;}
+    if (i === photos.length - 1 && !sheet().loop) {endShow(); return;}
     selected.set([photos[(i + 1) % photos.length].path]);
     lastSlide = Date.now(); view();
   }
@@ -367,7 +388,7 @@ function Studio() {
       if (event.cacheBytes!=null) page.set({...page(),cache:event.cacheBytes});
       if (event.preparing!=null) preparation.set({active:event.preparing,
         summary:event.total!=null?event.done+" / "+event.total+"  ·  "+t("Skipped")+" "+event.skipped:""});
-      if (event.error) {failure.set(event.error); playing.set(false); watch.set(false);}
+      if (event.error) {failure.set(event.error); endShow(); watch.set(false);}
       if (event.video) {viewer.set([]); paused.set(false); media.set(event.video); right.set("Video");}
       if (event.sheet) {
         proofPage.set(event.sheet);
@@ -377,7 +398,11 @@ function Studio() {
       if (event.progress) progress.set(event.progress + "  " + event.done + (event.total ? " / " + event.total : ""));
       if (event.message) notice.set(event.message);
       if (event.tool) reviewed.set(event.tool);
-      if (event.viewer && event.token===String(viewId)) {viewer.set(event.viewer); lastSlide = Date.now();}
+      if (event.viewer && event.token===String(viewId)) {
+        viewer.set(event.viewer); lastSlide=Date.now();
+        if(playing())projecting.set(true);
+      }
+      if(event.soundtrack!==undefined&&playing()&&event.token===String(showId))score.start(event.soundtrack);
       if (event.exportRoot && event.exporting!=null){
         const rate=event.elapsed?Math.round(event.done*60/event.elapsed):0;
         batch.set({root:event.exportRoot,active:event.exporting,
@@ -469,7 +494,7 @@ function Studio() {
   }
   function view() {
     if (selected().length === 1 && ["Video","Audio"].includes(active()?.format || "")) {
-      playing.set(false); submit("play"); return;
+      endShow(); submit("play"); return;
     }
     media.set("");
     if (!selected().length || selected().length > 4) { failure.set("Select one to four images"); return; }
@@ -538,7 +563,9 @@ function Studio() {
         if(key==="escape"){closeScreen();return;}
         bindings(commands,custom()).get(key)?.run();
       }}>
-        <Comparison items={viewer()} zoom={zoom()} plain/>
+        {playing()?<Projection src={viewer()[0].frame.src} mode={transition()} failed={()=>{
+          endShow();failure.set(t("Unable to show this image"));
+        }}/>:<Comparison items={viewer()} zoom={zoom()} plain/>}
       </View>
     </Window>:null}
     <View style={{flex: 1, flexDirection: "row", gap: 1}}>
@@ -703,10 +730,7 @@ function Studio() {
             if(v==="Map"){places.set(null);regions();}
           }} />
           <Button text="View / Compare" active={!!viewer().length} press={view} />
-          <Button text={playing() ? "Stop show" : "Slideshow"} active={playing()} press={() => {
-            if (playing()) {playing.set(false); expanded.set(false);}
-            else {playing.set(true); paired.set(false);expanded.set(true); selected.set([]); before.set(false); zoom.set("Fit"); slide();}
-          }} />
+          <Button text={playing() ? "Stop show" : "Slideshow"} active={playing()} press={startShow}/>
           <Button text="Full screen" active={projecting()} press={fullScreen}/>
           <Button text={expanded() ? "Show panels" : "Focus"} press={() => expanded.set(!expanded())} />
         </View>
@@ -1075,6 +1099,12 @@ function Studio() {
             <Text style={title()}>{t("Slideshow")}</Text>
             <Text style={small()}>{t("Show developed photos on this page, in the current sort order.")}</Text>
             {field("seconds", "Seconds per photo")}
+            <Text style={small()}>{t("Transition")}</Text>
+            <View style={row}>{transitions.map(mode=><Button text={mode} active={transition()===mode} press={()=>transition.set(mode)}/>)}</View>
+            <Text style={small()}>{t("Soundtrack")}</Text>
+            <View style={row}>{tracks.map(track=><Button text={track} active={music()===track} press={()=>music.set(track)}/>)}</View>
+            {music()==="Custom"?field("track","Audio path inside the library"):null}
+            <Button text="Start show" active press={startShow}/>
             <Button text="Loop" active={sheet().loop} press={() => sheet.set({...sheet(), loop: !sheet().loop})} />
           </View> : null}
           {right() === "Video" ? <View style={{gap: 9}}>

@@ -73,6 +73,7 @@ mod recipe;
 mod volumes;
 mod trash;
 mod rename;
+mod soundtrack;
 pub use worker::Studio;
 
 pub mod presentation;
