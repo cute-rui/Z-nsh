@@ -784,6 +784,111 @@ fn credential_service_round_trip() -> Result<()> {
     service_command(&mut second, json!({"action":"resume"}));
     let resumed = wait(&mut second, "Synced", &Value::Null);
     assert_eq!(resumed["root"], json!(root.path()));
+    // Publish an original from another device. The receiving folder is
+    // online-only, so the explicit download must survive both interruptions.
+    let remote = tempfile::tempdir()?;
+    let movie = "clip.mp4";
+    let bytes = (0..262144).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+    fs::write(remote.path().join(movie), &bytes)?;
+    let media = Media::default();
+    let mut writer = LibrarySync::open(remote.path(), Recovery::import(&key)?)?;
+    let mut git = GitStore::new(&url, "znsh-sync", "user", "token")?;
+    writer.policy("", Policy::OnDemand)?;
+    writer.sync(&mut git, Some(&media), false)?;
+    let object = media.0.borrow().keys().next().unwrap().clone();
+    let partial = root.path().join(".znsh").join(format!("{object}.part"));
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let endpoint = format!("http://{}/", listener.local_addr()?);
+    second.wifi_only = true;
+    service_command(
+        &mut second,
+        json!({"action":"connect","wifi":true,"profile":{
+        "root":root.path(),"git":url,"user":"user","branch":"znsh-sync",
+        "media":"WebDAV","endpoint":endpoint,"account":"fixture",
+        "credentials":{"git_token":"token","media_secret":"pass","recovery":key.as_str()}}}),
+    );
+    let connected = wait(&mut second, "Synced", &resumed);
+    assert_eq!(connected["report"]["online"], json!([movie]));
+    service_command(
+        &mut second,
+        json!({"action":"download","path":movie,"wifi":true}),
+    );
+    let mut start = 0;
+    for attempt in 0..3 {
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((s, _)) => break s,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < until, "No download on attempt {attempt}");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        };
+        stream.set_nonblocking(false)?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        let mut reader = BufReader::new(&stream);
+        let mut head = String::new();
+        while !head.ends_with("\r\n\r\n") {
+            assert_ne!(reader.read_line(&mut head)?, 0);
+        }
+        assert!(head.starts_with(&format!("GET /znsh/{object} ")));
+        if start == 0 {
+            write!(stream, "HTTP/1.1 200 OK\r\n")?;
+        } else {
+            assert!(head
+                .to_lowercase()
+                .contains(&format!("range: bytes={start}-\r\n")));
+            write!(
+                stream,
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{}/{}\r\n",
+                bytes.len() - 1,
+                bytes.len()
+            )?;
+        }
+        write!(
+            stream,
+            "Connection: close\r\nContent-Length: {}\r\n\r\n",
+            bytes.len() - start
+        )?;
+        if attempt == 2 {
+            stream.write_all(&bytes[start..])?;
+            drop(stream);
+            let done = wait(&mut second, "Synced", &connected);
+            assert_eq!(done["report"]["downloaded"], 1);
+            assert_eq!(fs::read(root.path().join(movie))?, bytes);
+            assert!(!partial.exists());
+            break;
+        }
+        stream.write_all(&bytes[start..start + 65536])?;
+        while fs::metadata(&partial).map(|m| m.len()).unwrap_or(0) <= start as u64 {
+            assert!(Instant::now() < until, "No progress on attempt {attempt}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let pause = attempt == 0;
+        let action = if pause { "pause" } else { "poll" };
+        service_command(&mut second, json!({"action":action,"wifi":pause}));
+        // Let an outstanding socket read return after the policy changed.
+        let _ = stream.write_all(&bytes[start + 65536..]);
+        drop(stream);
+        let state = wait(
+            &mut second,
+            if pause { "Paused" } else { "WaitingForWifi" },
+            &connected,
+        );
+        assert!(!root.path().join(movie).exists());
+        let offset = partial.metadata()?.len() as usize;
+        assert!(offset > start && offset <= start + 65536);
+        start = offset;
+        if pause {
+            service_command(&mut second, json!({"action":"resume","wifi":true}));
+        } else {
+            assert_eq!(state["report"]["downloaded"], 0);
+            service_command(&mut second, json!({"action":"poll","wifi":true}));
+        }
+    }
     service_command(&mut second, json!({"action":"disconnect"}));
     wait(&mut second, "Disconnected", &resumed);
     assert!(crate::service::keyring("fixture-keyring")?

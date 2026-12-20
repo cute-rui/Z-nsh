@@ -142,6 +142,9 @@ struct State {
     pending: Records,
     folders: BTreeMap<String, Policy>,
     uploads: BTreeMap<String, Asset>,
+    // Local intent, bound to the exact object selected by the user.
+    #[serde(default)]
+    requested: BTreeMap<String, String>,
     cleanup: BTreeSet<String>,
     // The remote original was purged while this device excluded the folder.
     // Remember its last hash without reading or moving an excluded local file.
@@ -342,6 +345,7 @@ fn reconcile(base: &Records, local: &Records, remote: &Records) -> Result<Record
 }
 
 pub struct LibrarySync {
+    pub(super) control: crate::media::TransferControl,
     root: PathBuf,
     work: PathBuf,
     key: Recovery,
@@ -371,6 +375,7 @@ impl LibrarySync {
             State::default()
         };
         Ok(Self {
+            control: Default::default(),
             root,
             work,
             key,
@@ -398,6 +403,18 @@ impl LibrarySync {
             self.path(folder)?;
         }
         self.state.folders.insert(folder.to_owned(), policy);
+        if policy == Policy::Off {
+            for path in self.state.requested.keys().cloned().collect::<Vec<_>>() {
+                if (folder.is_empty()
+                    || path
+                        .strip_prefix(folder)
+                        .is_some_and(|rest| rest.starts_with('/')))
+                    && self.mode(&path) == Policy::Off
+                {
+                    self.state.requested.remove(&path);
+                }
+            }
+        }
         self.save()
     }
     fn mode(&self, path: &str) -> Policy {
@@ -537,6 +554,7 @@ impl LibrarySync {
         let mut bytes = 0u64;
         let mut count = 0;
         for path in paths.iter().take(128) {
+            self.control.running()?;
             count += 1;
             if kind(path) != Some(Kind::Media) || self.mode(path) == Policy::Off {
                 continue;
@@ -599,6 +617,7 @@ impl LibrarySync {
             let (paths, rest) = remaining.split_at(batch);
             remaining = rest;
             for path in paths.iter().cloned() {
+                self.control.running()?;
                 let p = self.path(&path)?;
                 let mut item = local
                     .get(&path)
@@ -643,6 +662,7 @@ impl LibrarySync {
                                 }
                                 Err(
                                     error @ (Error::Network
+                                    | Error::NeedsMedia
                                     | Error::Auth
                                     | Error::Quota
                                     | Error::RateLimit
@@ -752,6 +772,7 @@ impl LibrarySync {
         let mut report = Report::default();
         let mut local = None;
         for _ in 0..3 {
+            self.control.running()?;
             let checkout = git.pull()?;
             let fresh = checkout.is_none();
             let mut files = checkout.unwrap_or_default();
@@ -784,6 +805,7 @@ impl LibrarySync {
                     return Err(Error::Conflict);
                 }
             }
+            self.control.running()?;
             if merged != remote || fresh {
                 for (name, item) in &merged {
                     item.validate()?;
@@ -792,6 +814,7 @@ impl LibrarySync {
                         files.insert(item.file(), self.key.seal(&data)?);
                     }
                 }
+                self.control.running()?;
                 match git.publish(&files) {
                     Err(Error::RemoteChanged) => continue,
                     result => result?,
@@ -880,7 +903,9 @@ impl LibrarySync {
                 .uploads
                 .retain(|path, _| report.deferred.contains_key(path) || media.is_none());
             self.save()?;
+            let mut outstanding = BTreeMap::new();
             for (path, item) in &self.state.base {
+                self.control.running()?;
                 if item.deleted.is_some() {
                     if !item.purged() {
                         report.trash.push(path.clone());
@@ -891,22 +916,37 @@ impl LibrarySync {
                 if item.conflict.is_some() {
                     report.conflicts.push(path.clone());
                 }
-                if item.media.is_some() && !self.path(path)?.exists() {
-                    fs::create_dir_all(self.path(path)?.parent().ok_or(Error::InvalidPath)?)?;
-                    if self.mode(path) == Policy::Offline && media.is_some() {
-                        match self.download(path, media.ok_or(Error::NeedsMedia)?) {
-                            Ok(()) => report.downloaded += 1,
-                            Err(error) => {
-                                report.deferred.insert(path.clone(), error.to_string());
-                                report.online.push(path.clone());
-                            }
+                let Some(asset) = &item.media else { continue };
+                let target = self.path(path)?;
+                if target.try_exists()? {
+                    continue;
+                }
+                fs::create_dir_all(target.parent().ok_or(Error::InvalidPath)?)?;
+                let requested = self.state.requested.get(path) == Some(&asset.object);
+                if let Some(store) =
+                    media.filter(|_| requested || self.mode(path) == Policy::Offline)
+                {
+                    match self.download(path, store) {
+                        Ok(()) => {
+                            report.downloaded += 1;
+                            continue;
                         }
-                    } else {
-                        report.online.push(path.clone());
+                        Err(Error::Paused) => return Err(Error::Paused),
+                        Err(error) => {
+                            report.deferred.insert(path.clone(), error.to_string());
+                        }
                     }
                 }
+                if requested {
+                    outstanding.insert(path.clone(), asset.object.clone());
+                }
+                report.online.push(path.clone());
             }
-            if let Some(backend) = media {
+            if outstanding != self.state.requested {
+                self.state.requested = outstanding;
+                self.save()?;
+            }
+            if let Some(backend) = media.filter(|_| !self.control.no_wifi()) {
                 for object in self.state.cleanup.clone() {
                     if !self
                         .state
@@ -931,6 +971,14 @@ impl LibrarySync {
             .filter(|r| r.deleted.is_none())
             .and_then(|r| r.media.as_ref())
             .ok_or(Error::NotFound)
+    }
+    pub(super) fn request_download(&mut self, path: &str) -> Result<()> {
+        let object = self.asset(path)?.object.clone();
+        if self.path(path)?.try_exists()? {
+            return Err(Error::Conflict);
+        }
+        self.state.requested.insert(path.into(), object);
+        self.save()
     }
     pub fn download(&self, path: &str, media: &dyn MediaStore) -> Result<()> {
         let asset = self.asset(path)?;
@@ -988,7 +1036,7 @@ impl LibrarySync {
         })?;
         Ok(())
     }
-    pub fn evict(&self, path: &str, media: &dyn MediaStore) -> Result<()> {
+    pub fn evict(&mut self, path: &str, media: &dyn MediaStore) -> Result<()> {
         let asset = self.asset(path)?;
         if self.mode(path) == Policy::Offline {
             return Err(Error::Conflict);
@@ -1005,6 +1053,10 @@ impl LibrarySync {
         if digest(&p)? != asset.sha {
             return Err(Error::Conflict);
         }
+        if self.state.requested.remove(path).is_some() {
+            self.save()?;
+        }
+        self.control.allowed()?;
         fs::remove_file(p)?;
         Ok(())
     }

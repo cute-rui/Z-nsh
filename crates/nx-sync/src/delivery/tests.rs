@@ -522,7 +522,9 @@ fn concurrent_upload_budget() -> Result<()> {
     };
     let dir = tempfile::tempdir()?;
     let vault = Arc::new(MockVault::default());
-    const SIZE: usize = 256 * 1024;
+    // Include connection setup, queue persistence and teardown. Measure
+    // for eight seconds so a single slow fsync cannot dominate the rate.
+    const SIZE: usize = 1024 * 1024;
     for shared in [false, true] {
         let mut q = Queue::open(dir.path(), vault.clone())?;
         let limit = if shared { 256 } else { 128 };

@@ -90,6 +90,8 @@ impl Profile {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct Request {
+    #[serde(skip)]
+    control: crate::media::TransferControl,
     action: String,
     known: String,
     profile: Option<Profile>,
@@ -238,6 +240,9 @@ fn run(
             .map_err(|_| Error::Keyring)?;
         return Ok(json!({"state":"Disconnected"}));
     }
+    if request.action != "pause" {
+        request.control.running()?;
+    }
     let setup = matches!(request.action.as_str(), "create" | "connect");
     let mut profile = if setup {
         request.profile.ok_or(Error::InvalidConfig)?
@@ -266,8 +271,11 @@ fn run(
         *cache = Some(connection)
     }
     let git = cache.as_mut().ok_or(Error::InvalidConfig)?;
-    let backend = profile.backend()?;
-    let wifi_wait = app == "companion" && !request.wifi && backend.is_some();
+    let mut backend = profile.backend()?;
+    if let Some(store) = &mut backend {
+        store.control = request.control.clone();
+    }
+    let wifi_wait = request.control.no_wifi() && backend.is_some();
     let media = backend
         .as_ref()
         .filter(|_| !wifi_wait)
@@ -290,6 +298,8 @@ fn run(
         None
     };
     let mut library = LibrarySync::open(&profile.root, key)?;
+    library.control = request.control.clone();
+    request.control.running()?;
     if setup {
         library.check_setup(candidate.as_ref(), create)?;
         profile.store(app)?;
@@ -339,7 +349,12 @@ fn run(
             }
             library.policy(path, request.policy)?;
         }
-        "download" => library.download(path, media.ok_or(Error::NeedsMedia)?)?,
+        "download" => {
+            if backend.is_none() {
+                return Err(Error::NeedsMedia);
+            }
+            library.request_download(path)?;
+        }
         "evict" => library.evict(path, media.ok_or(Error::NeedsMedia)?)?,
         "trash" => library.trash(path)?,
         "restore" => library.restore(path)?,
@@ -359,18 +374,20 @@ fn run(
     }
     *status.lock().unwrap() = json!({"state":"Syncing","root":profile.root});
     let mut report = library.sync(git, media, create)?;
+    let wifi_wait = wifi_wait || (backend.is_some() && request.control.no_wifi());
     let shares = if profile.media == "S3" {
         library.shares(backend.as_ref().ok_or(Error::NeedsMedia)?, !wifi_wait)?
     } else {
         vec![]
     };
-    match request.action.as_str() {
-        "download" => report.downloaded += 1,
-        "save" | "label" | "rating" | "adjust" | "evict" => report.applied += 1,
-        _ => (),
+    if matches!(
+        request.action.as_str(),
+        "save" | "label" | "rating" | "adjust" | "evict"
+    ) {
+        report.applied += 1;
     }
     Ok(
-        json!({"state":if !report.deferred.is_empty(){"Deferred"}else if wifi_wait{"WaitingForWifi"}else{"Synced"},"root":profile.root,"media":profile.media,
+        json!({"state":if wifi_wait{"WaitingForWifi"}else if !report.deferred.is_empty(){"Deferred"}else{"Synced"},"root":profile.root,"media":profile.media,
         "git":profile.git,"shares":shares,"report":report,"revision":crate::id(),"folders":library.policies(),"time":crate::now()}),
     )
 }
@@ -393,6 +410,8 @@ impl SessionCounts {
 /// A single background worker serializes all mutations. Requests made during a
 /// transfer are queued. A large file never blocks a UI callback.
 pub struct SyncService {
+    control: crate::media::TransferControl,
+    pub(super) wifi_only: bool,
     delivery: crate::delivery::Delivery,
     releases: crate::releases::Releases,
     tx: mpsc::SyncSender<Request>,
@@ -462,6 +481,8 @@ impl SyncService {
             }
         });
         Self {
+            control: Default::default(),
+            wifi_only: app == "companion",
             delivery: crate::delivery::Delivery::new(app),
             releases: crate::releases::Releases::new(meta, installer, installed),
             tx,
@@ -491,6 +512,15 @@ impl SyncService {
         }
         if request.action.starts_with("delivery.") || request.action.starts_with("account.") {
             return self.delivery.call(input);
+        }
+        request.control = self.control.clone();
+        if self.wifi_only
+            && !matches!(
+                request.action.as_str(),
+                "status" | "takeShare" | "reviewReport" | "diagnosticLevel" | "clearReport"
+            )
+        {
+            self.control.set_wifi(request.wifi);
         }
         match request.action.as_str() {
             "diagnosticLevel" | "clearReport" | "reviewReport" => {
@@ -575,7 +605,12 @@ impl SyncService {
             _ => (),
         }
         self.next = Instant::now() + Duration::from_secs(300);
+        let stop = matches!(request.action.as_str(), "pause" | "disconnect");
         self.tx.try_send(request).map_err(|_| Error::Locked)?;
+        if stop {
+            self.control.pause();
+            self.control = Default::default();
+        }
         Ok(json!({"state":"Connecting"}))
     }
 }
