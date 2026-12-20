@@ -102,3 +102,9 @@ CI covers chroma layout, frame validation, asynchronous preview, histogram and s
 Select photos and open Batch rename in either library. Combine literal text with `{date}`, `{camera}`, `{seq}` and `{stem}`. A sequence number identifies the entire group. A missing date or camera becomes `undated` or `unknown`. Review the paths, including linked media, WAV and NXS files, before confirmation. Manual album membership and undo history follow the new names. The operation requires a volume supporting hard links. All new names are reserved before the old names are removed. Interruption during cleanup may leave duplicates. Refresh before retrying.
 
 The local action does not remove existing remote copies. Synced folders may receive a copy with the previous name. Review remote items before explicitly sending old entries to sync trash.
+
+## Optical controls and lighting
+
+Geometry uses horizontal and vertical perspective with an automatic inset. Fisheye correction appears when the EXIF lens model identifies a fisheye. Its projection assumes an equidistant lens. Use Detail for edge-local purple fringe suppression, a black-level estimate for veiling flare and bounded detail recovery for mild diffraction. These general corrections require visual review.
+
+Under Light, HS lifts shadows according to pixel brightness. HQ also interpolates a low-resolution map of the surrounding light. The camera's Active D-Lighting response remains uncalibrated. Noise mode B attenuates smoothing at lower contrast than A. The camera setting uses an intermediate radius pending model-specific references.

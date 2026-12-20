@@ -376,3 +376,52 @@ fn texture_corrections_retain_luma_and_avoid_crossing_strong_edges() -> Result<(
     assert_eq!(skin.pixels[(11, 10)], data[(11, 10)]);
     Ok(())
 }
+
+#[test]
+fn projective_light_and_optical_controls_preserve_the_original() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let path = root.join("edge.tif");
+    let mut frame = ImageBuffer::from_fn(65, 65, |x, y| {
+        let c = if x == 0 && y == 0 {
+            0
+        } else if x < 32 {
+            7000
+        } else if x == 64 {
+            65535
+        } else {
+            48000 + y as u16 * 110
+        };
+        Rgb([c; 3])
+    });
+    frame[(31, 31)] = Rgb([39000, 5500, 34000]);
+    frame[(10, 10)] = Rgb([37000, 6100, 40000]);
+    frame.save(&path)?;
+    let bytes = std::fs::read(&path)?;
+    let apply = |adjust| {
+        render(
+            root,
+            &path,
+            &json!({"schema":2,"editor":"CI","adjust":adjust}),
+            &Output::default(),
+        )
+    };
+    let original = apply(json!({}))?.pixels;
+    let quick = apply(json!({"dynamicLight":75,"lightQuality":"HS"}))?.pixels;
+    let local = apply(json!({"dynamicLight":75,"lightQuality":"HQ"}))?.pixels;
+    assert!(quick[(20, 20)][0] > original[(20, 20)][0]);
+    assert_ne!(quick[(31, 24)], local[(31, 24)]);
+    assert_eq!(local[(0, 0)], original[(0, 0)]);
+    assert_eq!(local[(64, 0)], original[(64, 0)]);
+    let corrected = apply(json!({"purpleFringe":100}))?.pixels;
+    assert!(corrected[(31, 31)][0] < original[(31, 31)][0]);
+    assert_eq!(corrected[(21, 21)], original[(21, 21)]);
+    let perspective = apply(json!({"perspectiveX":40,"perspectiveY":-60}))?.pixels;
+    assert_eq!(perspective.dimensions(), original.dimensions());
+    assert_ne!(perspective[(60, 10)], original[(60, 10)]);
+    assert!(apply(json!({"lens":{"fisheye":50}})).is_err());
+    let restored = apply(json!({"diffraction":50,"flare":50}))?.pixels;
+    assert!(restored[(18, 18)][0] < original[(18, 18)][0]);
+    assert_eq!(std::fs::read(&path)?, bytes);
+    Ok(())
+}

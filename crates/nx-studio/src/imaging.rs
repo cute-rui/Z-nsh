@@ -168,6 +168,7 @@ impl Rendered {
 }
 
 pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> Result<Rendered> {
+    let original_path = path;
     let raw = if crate::catalog::format(path) == Some("RAW") {
         Some(crate::develop::decode(path)?)
     } else {
@@ -237,7 +238,7 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
         )
         .to_image();
         if crop.angle != 0. {
-            pixels = transform(&pixels, crop.angle, 0., 0.);
+            pixels = transform(&pixels, crop.angle, 0., 0., [0.; 3]);
         }
     }
     pixels = match Orientation::from_json(&document.to_string())? {
@@ -252,12 +253,30 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
     if pixels.dimensions() != (width, height) {
         pixels = imageops::resize(&pixels, width, height, imageops::FilterType::Triangle);
     }
-    if let Some(lens) = &a.lens {
-        let d = lens.distortion.unwrap_or(0.);
-        let ca = lens.ca.unwrap_or(0.);
-        if d != 0. || ca != 0. {
-            pixels = transform(&pixels, 0., d, ca);
-        }
+    let lens = a.lens.as_ref();
+    let d = lens.and_then(|l| l.distortion).unwrap_or_default();
+    let ca = lens.and_then(|l| l.ca).unwrap_or_default();
+    let eye = lens
+        .and_then(|l| l.fisheye)
+        .unwrap_or_default()
+        .clamp(0., 100.)
+        / 100.;
+    if eye > 0. {
+        let data = crate::catalog::metadata(original_path)?;
+        ensure!(
+            data["lens"]
+                .as_str()
+                .is_some_and(crate::optics::fisheye_model),
+            "Fisheye correction requires a fisheye lens in EXIF"
+        );
+    }
+    let plane = [
+        crate::optics::control(&a, "perspectiveX"),
+        crate::optics::control(&a, "perspectiveY"),
+        eye,
+    ];
+    if d != 0. || ca != 0. || plane != [0.; 3] {
+        pixels = transform(&pixels, 0., d, ca, plane);
     }
     let assigned = a
         .extra
@@ -276,6 +295,7 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
     } else {
         None
     };
+    crate::optics::correct(&mut pixels, &a);
     crate::detail::texture(&mut pixels, &a)?;
     grade(&mut pixels, &a, profile.as_ref())?;
     crate::color::layers(root, &mut pixels, &a)?;
@@ -293,14 +313,33 @@ pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> 
     })
 }
 
-fn transform(frame: &Frame, angle: f64, distortion: f64, ca: f64) -> Frame {
+fn transform(
+    frame: &Frame,
+    angle: f64,
+    distortion: f64,
+    ca: f64,
+    [horizontal, vertical, eye]: [f64; 3],
+) -> Frame {
     let (w, h) = frame.dimensions();
     let (cx, cy) = ((w - 1) as f64 / 2., (h - 1) as f64 / 2.);
     let (s, c) = angle.to_radians().sin_cos();
-    let scale = 1. / (c.abs() + s.abs() * (w.max(h) as f64 / w.min(h) as f64));
+    let crop = 1. / (c.abs() + s.abs() * (w.max(h) as f64 / w.min(h) as f64));
+    // Inverse projective map. The nearest corner determines the safe inset.
+    let (hx, vy) = (horizontal * 0.32, vertical * 0.32);
+    let inset = 1. - hx.abs() - vy.abs();
+    let diagonal = (cx * cx + cy * cy).sqrt().max(1.);
     Frame::from_fn(w, h, |x, y| {
         let (dx, dy) = (x as f64 - cx, y as f64 - cy);
         let r = (dx * dx + dy * dy) / (cx * cx + cy * cy).max(1.);
+        let depth = 1. + hx * dx / cx.max(1.) + vy * dy / cy.max(1.);
+        let radius = (dx * dx + dy * dy).sqrt() / diagonal;
+        let projection = if eye > 0. && radius > 0. {
+            let tangent = radius * 2.;
+            1. + eye * (tangent.atan() / tangent - 1.)
+        } else {
+            1.
+        };
+        let scale = crop * inset * projection / depth;
         Rgb(std::array::from_fn(|ch| {
             let k = scale
                 * (1.
@@ -384,13 +423,16 @@ fn grade(pixels: &mut Frame, a: &Adjust, profile: Option<&ProfileLut>) -> Result
     });
     let [red, green, blue] = channels;
     let curves = [red?, green?, blue?];
+    let lighting = crate::optics::Lighting::new(pixels, a);
     let masks = crate::local::Masks::new(a, w, h)?;
     for (x, y, pixel) in pixels.enumerate_pixels_mut() {
         let mut input = profile.map_or(pixel.0, |p| p.sample16(pixel.0));
         let nx = (x as f64 + 0.5) / w as f64;
         let ny = (y as f64 + 0.5) / h as f64;
         let radius = 2. * ((nx - 0.5).powi(2) + (ny - 0.5).powi(2));
-        let gain = (1. + vignette * radius) * masks.apply(nx, ny, &mut input);
+        let gain = (1. + vignette * radius)
+            * lighting.gain(input, nx, ny)
+            * masks.apply(nx, ny, &mut input);
         let mut rgb = [0.; 3];
         for channel in 0..3 {
             let mut t =
@@ -417,13 +459,19 @@ fn grade(pixels: &mut Frame, a: &Adjust, profile: Option<&ProfileLut>) -> Result
             Some("fast") => 0.7,
             Some("hq") => 1.4,
             Some("hq2013") => 2.,
+            Some("camera") => 1.15,
             _ => 1.,
         };
         if l + c > 0. {
             crate::detail::blur(pixels, sigma, |pixel, soft| {
                 let delta: [f64; 3] = std::array::from_fn(|j| soft[j] as f64 - pixel[j] as f64);
                 let mean = delta.iter().sum::<f64>() / 3.;
-                let edge = 1. / (1. + (mean / 4096.).powi(2));
+                let threshold = if nr.mode.as_deref() == Some("B") {
+                    2200.
+                } else {
+                    4096.
+                };
+                let edge = 1. / (1. + (mean / threshold).powi(2));
                 for j in 0..3 {
                     pixel[j] = (pixel[j] as f64 + edge * (mean * l + (delta[j] - mean) * c)).round()
                         as u16;

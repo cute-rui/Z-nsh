@@ -870,11 +870,20 @@ function Studio() {
                   <Button text="+" press={() => adjust(k, +(value(k) + step(k)).toFixed(2))} />
                 </View>
               ) : null}
+              {section()==="Light"?<View style={{gap:7}}>
+                <Text style={title()}>{t("Adaptive lighting")}</Text>
+                <Text style={small()}>{t("HS uses pixel brightness. HQ also measures surrounding light.")}</Text>
+                <Choices values={["HS","HQ"]} value={edits().adjust?.lightQuality||"HS"}
+                  choose={lightQuality=>edit({adjust:{lightQuality}})}/>
+                <View style={row}>{[0,25,50,75,100].map(n=>
+                  <Button text={String(n)} active={value("dynamicLight")===n} press={()=>edit({adjust:{dynamicLight:n||null}})}/>)}</View>
+              </View>:null}
               {section()==="Detail"?<View style={{gap:8}}>
                 <Text style={title()}>{t("Noise reduction")}</Text>
-                <Choices values={["fast","hq","hq2013"]} value={edits().adjust?.nr?.method||""}
+                <Choices values={["fast","hq","hq2013","camera"]} value={edits().adjust?.nr?.method||""}
                   choose={method=>edit({adjust:{nr:{method}}})}/>
-                {["hotPixels","edgeNoise","moire","skin","grain"].map(key=><View style={{gap:4}}>
+                <Choices values={["A","B"]} value={edits().adjust?.nr?.mode||"A"} choose={mode=>edit({adjust:{nr:{mode}}})}/>
+                {["hotPixels","edgeNoise","moire","skin","grain","diffraction","purpleFringe","flare"].map(key=><View style={{gap:4}}>
                   <Text style={small()}>{t(key)}</Text>
                   <View style={row}>{[0,25,50,75,100].map(n=>
                     <Button text={String(n)} active={value(key)===n} press={()=>edit({adjust:{[key]:n||null}})}/>)}</View>
@@ -893,7 +902,18 @@ function Studio() {
                   choose={v => edit({orientation: v === edits().orientation ? null : v})} />
                 {field("crop", "Crop · x,y,width,height,angle")}
                 <Button text="Apply crop" press={() => edit({crop: lookup("crop") || null})} />
-                <Button text="Reset geometry" press={() => edit({crop: null, orientation: null})} />
+                {["perspectiveX","perspectiveY"].map(k=><View style={{gap:4}}>
+                  <Text style={small()}>{t(k)+"   "+value(k)}</Text>
+                  <View style={row}>{[-10,-1,0,1,10].map(n=>
+                    <Button text={n>0?"+"+n:String(n)} press={()=>adjust(k,n===0?0:Math.min(100,Math.max(-100,value(k)+n)))}/>)}</View>
+                </View>)}
+                {/fish[ -]?eye/i.test(active()?.exif.lens||"")?<View style={{gap:4}}>
+                  <Text style={small()}>{t("Fisheye correction")}</Text>
+                  <View style={row}>{[0,25,50,75,100].map(n=>
+                    <Button text={String(n)} active={value("lens.fisheye")===n} press={()=>adjust("lens.fisheye",n)}/>)}</View>
+                </View>:null}
+                <Button text="Reset geometry" press={() => edit({crop:null,orientation:null,
+                  adjust:{perspectiveX:null,perspectiveY:null,lens:{fisheye:null}}})} />
               </View> : null}
               {section()==="White balance"?<View style={{gap:8}}>
                 <View style={row}>

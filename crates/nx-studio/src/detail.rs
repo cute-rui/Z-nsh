@@ -7,7 +7,7 @@ use nx_contract::Adjust;
 use serde_json::Value;
 use std::path::Path;
 
-fn strips(
+pub(crate) fn strips(
     frame: &mut Frame,
     halo: u32,
     mut operation: impl FnMut(&Frame, u32, u32, u32, &mut Frame),

@@ -10,6 +10,7 @@ mod local;
 mod locations;
 mod memo;
 mod detail;
+mod optics;
 mod develop;
 pub use develop::register_still_decoder;
 
