@@ -21,6 +21,7 @@ struct Plan {
     sides: BTreeMap<String, String>,
     albums: BTreeMap<String, (Vec<u8>, Vec<u8>)>,
     digest: Sha256,
+    destination: Option<i64>,
 }
 
 fn stem(path: &str) -> Result<&str> {
@@ -52,8 +53,32 @@ fn valid(name: &str) -> bool {
                 .is_some_and(|v| v.len() == 1 && v.as_bytes()[0].is_ascii_digit())
         })
 }
+#[derive(Clone, Copy, serde::Serialize)]
+pub enum Placement<'a> {
+    Rename,
+    Move(&'a str),
+    Copy(&'a str),
+}
+impl Placement<'_> {
+    fn copy(self) -> bool {
+        matches!(self, Self::Copy(_))
+    }
+    fn to(self, old: &str, leaf: &str) -> String {
+        match self {
+            Self::Rename => folder_name(old, leaf),
+            Self::Move("") | Self::Copy("") => leaf.to_owned(),
+            Self::Move(dir) | Self::Copy(dir) => format!("{dir}/{leaf}"),
+        }
+    }
+}
+
 impl Catalog {
-    fn rename_plan(&self, paths: &[String], pattern: &str) -> Result<Plan> {
+    fn rename_plan(
+        &self,
+        paths: &[String],
+        pattern: &str,
+        placement: Placement<'_>,
+    ) -> Result<Plan> {
         ensure!(
             (1..=1000).contains(&paths.len()) && pattern.len() <= 256,
             "Choose 1–1000 files and a name template"
@@ -61,6 +86,38 @@ impl Catalog {
         let mut plan = Plan::default();
         let mut reserved = BTreeMap::<String, BTreeSet<String>>::new();
         let mut inventory = BTreeMap::<(String, String), Vec<String>>::new();
+        let mut destination = BTreeSet::new();
+        if let Placement::Move(folder) | Placement::Copy(folder) = placement {
+            let dir = if folder.is_empty() {
+                self.root.clone()
+            } else {
+                ensure!(
+                    folder.split('/').all(valid)
+                        && !matches!(
+                            folder
+                                .split('/')
+                                .next()
+                                .unwrap_or("")
+                                .to_ascii_lowercase()
+                                .as_str(),
+                            "albums" | "presets" | "settings" | "color-profiles" | "signed-updates"
+                        ),
+                    "Choose a media folder inside this library"
+                );
+                relative(&self.root, folder)?
+            };
+            ensure!(dir.is_dir(), "Choose an existing folder");
+            plan.destination = Some(
+                self.db
+                    .query_row("SELECT id FROM folder WHERE path=?", [folder], |r| r.get(0))
+                    .context("Refresh the target folder first")?,
+            );
+            for item in fs::read_dir(dir)? {
+                if let Some(stem) = item?.path().file_stem() {
+                    destination.insert(stem.to_string_lossy().to_lowercase());
+                }
+            }
+        }
         let mut seen = BTreeSet::new();
         for path in paths {
             let base = stem(path)?;
@@ -74,6 +131,10 @@ impl Catalog {
                 [path],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
+            ensure!(
+                !matches!(placement, Placement::Move(_)) || Some(id) != plan.destination,
+                "Choose a different folder for moving"
+            );
             let src = relative(&self.root, path)?;
             let date = date.get(..10).unwrap_or("undated").replace(':', "-");
             let camera = if camera.trim().is_empty() {
@@ -111,7 +172,11 @@ impl Catalog {
                 }
                 reserved.insert(folder.to_owned(), set);
             }
-            let used = reserved.get_mut(folder).unwrap();
+            let used = if plan.destination.is_some() {
+                &mut destination
+            } else {
+                reserved.get_mut(folder).unwrap()
+            };
             let new = (1..=100_000)
                 .map(|i| {
                     if i == 1 {
@@ -150,12 +215,12 @@ impl Catalog {
                     extensions.insert(ext.to_ascii_lowercase()),
                     "Ambiguous group. Resolve duplicate extensions first."
                 );
-                let target = folder_name(&old, &format!("{new}.{ext}"));
+                let target = placement.to(&old, &format!("{new}.{ext}"));
                 relative(&self.root, &target)?;
                 plan.digest
                     .update(serde_json::to_vec(&(&old, changed, size, doc))?);
                 plan.names.insert(old, target);
-                let next = folder_name(&side, &format!("{new}.nxs"));
+                let next = placement.to(&side, &format!("{new}.nxs"));
                 if relative(&self.root, &side)?.try_exists()? {
                     plan.names.insert(side.clone(), next.clone());
                 }
@@ -172,7 +237,7 @@ impl Catalog {
         ensure!(!plan.names.is_empty(), "Refresh the library first");
         let albums = relative(&self.root, "albums")?;
         let mut bytes = 0;
-        if albums.is_dir() {
+        if !placement.copy() && albums.is_dir() {
             for file in fs::read_dir(albums)? {
                 let file = file?;
                 if !file.file_type()?.is_file()
@@ -218,12 +283,21 @@ impl Catalog {
             paths,
             pattern,
             &plan.names,
+            placement,
         ))?);
         Ok(plan)
     }
 
     pub fn review_names(&self, paths: &[String], pattern: &str) -> Result<Value> {
-        let plan = self.rename_plan(paths, pattern)?;
+        self.review_files(paths, pattern, Placement::Rename)
+    }
+    pub fn review_files(
+        &self,
+        paths: &[String],
+        pattern: &str,
+        placement: Placement<'_>,
+    ) -> Result<Value> {
+        let plan = self.rename_plan(paths, pattern, placement)?;
         let changes = plan.names.iter().collect::<Vec<_>>();
         Ok(
             json!({"changes":changes,"albums":plan.albums.len(),"digest":format!("{:x}",plan.digest.finalize())}),
@@ -231,6 +305,16 @@ impl Catalog {
     }
 
     pub fn apply_names(&mut self, paths: &[String], pattern: &str, digest: &str) -> Result<usize> {
+        self.apply_files(paths, pattern, Placement::Rename, digest, |_, _| true)
+    }
+    pub fn apply_files(
+        &mut self,
+        paths: &[String],
+        pattern: &str,
+        placement: Placement<'_>,
+        digest: &str,
+        mut progress: impl FnMut(usize, usize) -> bool,
+    ) -> Result<usize> {
         let _export = crate::background::lease(&self.root)?;
         let sync = self.root.join(".znsh/sync.lock");
         ensure!(!sync.is_symlink(), "Invalid sync lock");
@@ -241,7 +325,7 @@ impl Catalog {
             .open(sync)?;
         sync.try_lock()
             .context("Sync in progress. Try again shortly.")?;
-        let plan = self.rename_plan(paths, pattern)?;
+        let plan = self.rename_plan(paths, pattern, placement)?;
         ensure!(
             format!("{:x}", plan.digest.finalize()) == digest,
             "The selection, an album or a filename changed. Review again."
@@ -251,6 +335,8 @@ impl Catalog {
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         ensure!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM pending) OR EXISTS(SELECT 1 FROM task WHERE state IN ('queued','running'))",
             [],|r|r.get::<_,bool>(0))?,"Finish pending edits and exports before renaming");
+        let total = plan.names.len();
+        let mut copies = Vec::new();
         let mut links = vec![];
         let mut albums = vec![];
         let update = (|| -> Result<()> {
@@ -263,6 +349,9 @@ impl Catalog {
                     )?,
                     "This name already has an edit history"
                 );
+                if placement.copy() {
+                    continue;
+                }
                 tx.execute(
                     "UPDATE history SET sidecar=? WHERE sidecar=?",
                     params![next, side],
@@ -273,16 +362,37 @@ impl Catalog {
                 )?;
             }
             for (old, next) in &plan.names {
+                ensure!(
+                    progress(links.len() + copies.len(), total),
+                    "Operation cancelled"
+                );
                 let source = relative(&self.root, old)?;
                 let target = relative(&self.root, next)?;
+                if placement.copy() {
+                    let tmp = crate::jobs::verified_stage(&source, &target)?;
+                    copies.push((tmp, target, source));
+                    continue;
+                }
                 let leaf = target.file_name().unwrap().to_str().unwrap();
                 tx.execute(
-                    "UPDATE file SET path=?,name=?,stem=? WHERE path=?",
-                    params![next, leaf, stem(next)?.to_ascii_lowercase(), old],
+                    "UPDATE file SET path=?,name=?,stem=?,folder_id=coalesce(?,folder_id) WHERE path=?",
+                    params![next, leaf, stem(next)?.to_ascii_lowercase(),plan.destination, old],
                 )?;
                 tx.execute("DELETE FROM cache WHERE path=?", [old])?;
                 fs::hard_link(&source,&target).context("Cannot reserve these names without overwriting files. Use storage that supports hard links.")?;
                 links.push((source, target));
+            }
+            ensure!(progress(total, total), "Operation cancelled");
+            // Keep every verified temporary file alive until the whole group
+            // is committed. Rollback may unlink only our own new names.
+            for (tmp, target, original) in &copies {
+                ensure!(
+                    crate::hash(original)? == crate::hash(tmp.path())?,
+                    "Source changed during copy"
+                );
+                fs::hard_link(tmp.path(), target)
+                    .context("Cannot publish this group without replacing files")?;
+                links.push((tmp.path().to_owned(), target.clone()));
             }
             for (name, (before, after)) in &plan.albums {
                 let path = relative(&self.root, name)?;
@@ -310,6 +420,11 @@ impl Catalog {
                 "Originals preserved. Check the album and duplicate names before trying again."
             );
             return Err(cause);
+        }
+        if placement.copy() {
+            drop(copies);
+            self.scan(|_| true)?;
+            return Ok(total);
         }
         let mut clean = true;
         for (source, target) in &links {

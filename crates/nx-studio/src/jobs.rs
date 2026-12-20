@@ -45,7 +45,7 @@ fn available(path: &Path) -> Result<PathBuf> {
     anyhow::bail!("Too many existing copies")
 }
 
-fn verified_stage(input: &Path, dest: &Path) -> Result<tempfile::NamedTempFile> {
+pub(crate) fn verified_stage(input: &Path, dest: &Path) -> Result<tempfile::NamedTempFile> {
     let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().context("Missing folder")?)?;
     let mut source = fs::File::open(input)?;
     std::io::copy(&mut source, &mut tmp)?;

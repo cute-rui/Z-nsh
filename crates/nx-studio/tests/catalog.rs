@@ -467,3 +467,81 @@ fn batched_pair_survives_restart_undo_and_external_changes() -> Result<()> {
     assert_eq!(page["files"][0]["edits"]["rating"], 4);
     Ok(())
 }
+
+#[test]
+fn copying_and_moving_preserve_the_group_and_do_not_retarget_bookmarks_on_copy() -> Result<()> {
+    use nx_studio::Placement;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    for folder in ["Roll", "Work", "Albums", "Archive"] {
+        fs::create_dir(root.join(folder))?;
+    }
+    image::RgbImage::new(24, 16).save(root.join("Roll/Moon.jpg"))?;
+    fs::write(root.join("Roll/moon.NEF"), b"sensor")?;
+    fs::write(root.join("Roll/moon.wav"), b"memo")?;
+    fs::write(root.join("Work/Moon.txt"), b"reserved")?;
+    let mut library = Catalog::open(root)?;
+    library.scan(|_| true)?;
+    let choice = vec![String::from("Roll/Moon.jpg")];
+    library.edit(&choice, &json!({"rating":4,"label":8}), "edit")?;
+    library.album("Keep", &choice, None)?;
+    let copy = Placement::Copy("Work");
+    for folder in ["../Archive", "Albums", ".znsh", "/Work", "Missing"] {
+        assert!(library
+            .review_files(&choice, "{stem}", Placement::Copy(folder))
+            .is_err());
+    }
+    let review = library.review_files(&choice, "{stem}", copy)?;
+    assert_eq!(review["albums"], 0);
+    let digest = review["digest"].as_str().unwrap();
+    assert!(library
+        .apply_files(
+            &choice,
+            "{stem}",
+            Placement::Move("Work"),
+            digest,
+            |_, _| true
+        )
+        .is_err());
+    assert!(library
+        .apply_files(&choice, "{stem}", copy, digest, |n, _| n < 2)
+        .is_err());
+    assert_eq!(fs::read_dir(root.join("Work"))?.count(), 1);
+    assert_eq!(
+        library.apply_files(&choice, "{stem}", copy, digest, |_, _| true)?,
+        4
+    );
+    fs::write(root.join("Work/Moon_2.NEF"), b"independent")?;
+    assert_eq!(fs::read(root.join("Roll/moon.NEF"))?, b"sensor");
+    assert_eq!(fs::read(root.join("Work/Moon_2.wav"))?, b"memo");
+    let side = root.join("Work/Moon_2.nxs");
+    assert_eq!(nx_core::sidecar_value(&fs::read(&side)?)?["label"], 8);
+    let relocate = Placement::Move("Archive");
+    let review = library.review_files(&choice, "{stem}", relocate)?;
+    assert_eq!(review["albums"], 1);
+    let digest = review["digest"].as_str().unwrap();
+    assert!(library
+        .apply_files(&choice, "{stem}", relocate, digest, |n, _| n < 2)
+        .is_err());
+    assert_eq!(fs::read_dir(root.join("Archive"))?.count(), 0);
+    assert_eq!(
+        library.apply_files(&choice, "{stem}", relocate, digest, |_, _| true)?,
+        4
+    );
+    assert_eq!(fs::read_dir(root.join("Roll"))?.count(), 0);
+    assert_eq!(fs::read(root.join("Archive/Moon.NEF"))?, b"sensor");
+    let page = library.page(&Filter {
+        album: "Keep".into(),
+        children: true,
+        ..Default::default()
+    })?;
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["files"][0]["path"], "Archive/Moon.jpg");
+    library.edit(&["Archive/Moon.NEF".into()], &Value::Null, "undo")?;
+    assert_ne!(
+        nx_core::sidecar_value(&fs::read(root.join("Archive/Moon.nxs"))?)?["label"],
+        8
+    );
+    assert_eq!(nx_core::sidecar_value(&fs::read(&side)?)?["rating"], 4);
+    Ok(())
+}

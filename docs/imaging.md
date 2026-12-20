@@ -109,9 +109,11 @@ Disconnect PTP, connect a USB video source, then request camera permission in Re
 
 CI covers chroma layout, frame validation, asynchronous preview, histogram and stop. Measure orientation, unplug behavior, frame loss, delay, power and thermal limits with each intended capture card and phone.
 
-## Renaming groups
+## Copying, moving and renaming groups
 
-Select photos and open Batch rename in either library. Combine literal text with `{date}`, `{camera}`, `{seq}` and `{stem}`. A sequence number identifies the entire group. A missing date or camera becomes `undated` or `unknown`. Review the paths, including linked media, WAV and NXS files, before confirmation. Manual album membership and undo history follow the new names. The operation requires a volume supporting hard links. All new names are reserved before the old names are removed. Interruption during cleanup may leave duplicates. Refresh before retrying.
+Select photos and open **Copy, move or rename** in either library. For a move or copy, enter the relative path of an existing indexed folder or leave it blank for the library root. Destination cloud settings apply to the new files, including uploads of unencrypted originals. Verified copies have independent bytes, history and album membership. Moves stay on one filesystem.
+
+Choose **Rename** to keep the current folders. Combine literal text with `{date}`, `{camera}`, `{seq}` and `{stem}`. A sequence number identifies the entire group. A missing date or camera becomes `undated` or `unknown`. Review the paths, including linked media, WAV and NXS files, before confirmation. Manual album membership and undo history follow moves and renames. The operation requires a volume supporting hard links. All new names are reserved before the old names are removed. Interruption during cleanup may leave duplicates. Refresh before retrying.
 
 The local action does not remove existing remote copies. Synced folders may receive a copy with the previous name. Review remote items before explicitly sending old entries to sync trash.
 

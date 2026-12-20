@@ -148,6 +148,7 @@ function Companion() {
   const exports = signal<Data[]>([]);
   const quality = signal(4);
   const localMessage = signal("");
+  const arranging=signal("");
   const remote = signal<Data>({});
   const delay = signal(0);
   const error = signal("");
@@ -365,6 +366,8 @@ function Companion() {
           error.set(event.ingest.errors[0]||t("Import stopped"));
         }else if(ingestId()===picked().id)discardPicker();
       }
+      if (event.progress?.startsWith("Organizing"))arranging.set(event.progress+"   "+event.done+" / "+event.total);
+      if (event.idle)arranging.set("");
       if (event.scores) scores.set(event.scores);
       if (event.metadata) template.set(event.metadata);
       if (event.exportRoot && event.exportRoot!==currentRoot()) continue;
@@ -486,6 +489,7 @@ function Companion() {
       {["Cameras", "Nearby", "Remote", "Card", "Library", "Tasks", "Settings"].map(s =>
         <Button text={s} active={tab() === s} press={() => switchTab(s)} />)}
     </View>
+    {arranging()?<View style={row}><Text style={note()}>{arranging()}</Text><Button text="Cancel" press={()=>gallery.command("cancel")}/></View>:null}
     {shared().length&&tab()!=="Library"?<Text style={note()}>{t("Shared files in Library")+" · "+shared().length}</Text>:null}
     {error() ? <Text style={{fontSize: 14, color: palette().danger}}>{error()}</Text> : null}
     </View>;

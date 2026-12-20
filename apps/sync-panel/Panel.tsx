@@ -890,10 +890,13 @@ export function LocalTrash(props:{
   const review=signal("");
   const page=signal(0);
   const token=()=>JSON.stringify([props.root,props.revision,props.paths]);
+  const placement=signal("Rename");
+  const folder=signal("");
   const pattern=signal("Trip-{date}-{seq}");
+  const changes=()=>({root:props.root,pattern:pattern(),placement:placement(),name:folder().trim()});
   const rename=signal(false);
   const start=signal(0);
-  const key=()=>JSON.stringify([token(),pattern()]);
+  const key=()=>JSON.stringify([token(),changes()]);
   const preview=()=>props.plan?.token===key()?props.plan:null;
   return <View style={{gap:8}}>
     <View style={row}>
@@ -901,31 +904,39 @@ export function LocalTrash(props:{
         open.set(!open());page.set(0);review.set("");
         if(open())props.send("localTrash",{root:props.root});
       }} />
-      {props.paths.length&&!props.protected?<Action text="Batch rename" active={rename()} press={()=>{
+      {props.paths.length&&!props.protected?<Action text="Copy, move or rename" active={rename()} press={()=>{
         rename.set(!rename());review.set("");start.set(0);
       }}/>:null}
       {props.paths.length===1&&!props.protected&&review()!==token()?
         <Action danger text="Move to local trash" press={()=>review.set(token())}/>:null}
     </View>
     {rename()&&props.paths.length>0&&!props.protected?<View style={{gap:7}}>
+      <View style={row}>{["Rename","Copy","Move"].map(mode=>
+        <Action text={mode} active={placement()===mode} press={()=>{
+          if(placement()!==mode){placement.set(mode);pattern.set(mode==="Rename"?"Trip-{date}-{seq}":"{stem}");start.set(0);}
+        }}/>)}</View>
+      {placement()!=="Rename"?<View style={{gap:6}}>
+        <Field label="Existing folder in this library" value={folder()} set={v=>{folder.set(v);start.set(0);}}/>
+        <Text style={note()}>{t("Leave blank for the library root. The destination folder may upload original files under its cloud settings.")}</Text>
+      </View>:null}
       <Field label="Name template" value={pattern()} set={value=>{pattern.set(value);start.set(0);}}/>
       <Text style={note()}>{"{date} · {camera} · {seq} · {stem}"}</Text>
-      <Text style={note()}>{t("Files with the same stem move together. Cloud copies keep their old names and may download again.")}</Text>
+      <Text style={note()}>{t(placement()==="Copy"?"Copy all same-stem files and edits. The new files have separate history and album membership.":"Files with the same stem move together. Cloud copies keep their old names and may download again.")}</Text>
       {preview()?<View style={{gap:6}}>
         <Text style={note()}>{preview()!.changes.length+" · "+t("Files")+"   "+preview()!.albums+" · "+t("Albums")}</Text>
         {preview()!.changes.slice(start(),start()+10).map(change=><Text style={note()}>{change[0]+" → "+change[1]}</Text>)}
         <View style={row}>
           {start()>0?<Action text="Previous" press={()=>start.set(start()-10)}/>:null}
           {start()+10<preview()!.changes.length?<Action text="Next" press={()=>start.set(start()+10)}/>:null}
-          <Action text="Confirm rename" active press={()=>{
+          <Action text={placement()==="Rename"?"Confirm rename":placement()==="Copy"?"Confirm copy":"Confirm move"} active press={()=>{
             const current=preview();if(!current)return;
-            props.send("applyNames",{root:props.root,pattern:pattern(),token:current.digest});
+            props.send("applyNames",{...changes(),token:current.digest});
             rename.set(false);
           }}/>
         </View>
       </View>:null}
       <View style={row}>
-        <Action text="Review names" press={()=>{start.set(0);props.send("reviewNames",{root:props.root,pattern:pattern(),token:key()});}}/>
+        <Action text="Review names" press={()=>{start.set(0);props.send("reviewNames",{...changes(),token:key()});}}/>
         <Action text="Cancel" press={()=>rename.set(false)}/>
       </View>
     </View>:null}

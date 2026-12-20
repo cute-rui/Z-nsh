@@ -4,6 +4,13 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Copy, move or rename":["复制、移动或重命名", "コピー・移動・名前変更"],
+  "Move":["移动", "移動"],
+  "Copy":["复制", "コピー"],
+  "Confirm copy":["确认复制", "コピーを確定"],
+  "Existing folder in this library":["图库内已有的文件夹", "ライブラリ内の既存フォルダー"],
+  "Leave blank for the library root. The destination folder may upload original files under its cloud settings.":["留空表示图库根目录。目标目录的云同步设置可能会上传原片。", "空欄の場合はライブラリ直下です。保存先のクラウド設定により原本がアップロードされる場合があります。"],
+  "Copy all same-stem files and edits. The new files have separate history and album membership.":["复制所有同名文件及编辑。副本的历史和相册归属独立。", "同名ファイルと編集内容をすべてコピーします。履歴とアルバムの所属は別になります。"],
   "Older Android versions require location to discover devices. Choose Only this time if offered. Discovery never tags photos.":["旧版 Android 查找设备需要定位权限。若有选项可选择“仅本次”。查找设备不会给照片添加位置。", "旧バージョンの Android では機器の検出に位置情報が必要です。「今回のみ」があれば選択できます。写真に位置情報は追加しません。"],
   "Check nearby device permissions. You can still enter a Wi-Fi address.":["请检查附近设备权限。仍可手动输入 Wi-Fi 地址。", "付近のデバイスの権限を確認してください。Wi-Fi アドレスを直接入力することもできます。"],
   "Known exits / crashes / ANRs / unknown":["已知退出 / 崩溃 / 无响应 / 未知", "確認済み終了 / クラッシュ / ANR / 不明"],

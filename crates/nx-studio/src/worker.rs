@@ -28,6 +28,7 @@ struct Request {
     paths: Vec<String>,
     scope: String,
     pattern: String,
+    placement: String,
     token: String,
     name: String,
     patch: Value,
@@ -142,13 +143,35 @@ impl Worker {
             }
             "reviewNames" | "applyNames" => {
                 ensure!(session.root == request.root, "Choose the original library");
+                use crate::Placement;
+                let action = match request.placement.as_str() {
+                    "" | "Rename" => Placement::Rename,
+                    "Copy" => Placement::Copy(name),
+                    "Move" => Placement::Move(name),
+                    _ => anyhow::bail!("Choose an organization action"),
+                };
                 if request.action == "reviewNames" {
-                    let review = session.review_names(paths, &request.pattern)?;
+                    let review = session.review_files(paths, &request.pattern, action)?;
                     self.send(json!({"names":review,"token":request.token}));
                     return Ok(());
                 }
-                let count = session.apply_names(paths, &request.pattern, &request.token)?;
-                message = format!("Updated {count} filenames");
+                let started = std::time::Instant::now();
+                let count = session.apply_files(
+                    paths,
+                    &request.pattern,
+                    action,
+                    &request.token,
+                    |n, total| {
+                        let elapsed = started.elapsed().as_secs_f64();
+                        let speed = if elapsed >= 1. {
+                            format!(" · {:.1}/min", 60. * n as f64 / elapsed)
+                        } else {
+                            String::new()
+                        };
+                        check(&format!("Organizing{speed}"), n, total)
+                    },
+                )?;
+                message = format!("Organized {count} files");
             }
             "localTrash" | "restoreLocal" | "trashLocal" | "trashUploaded" => {
                 ensure!(

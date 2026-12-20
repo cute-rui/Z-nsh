@@ -1,21 +1,21 @@
 //! Filesystem-backed imaging, calibration and catalog services.
 
-pub mod calibration;
 mod background;
+pub mod calibration;
 pub use background::run_helper;
+mod chroma;
 mod color;
 pub mod credit;
-mod chroma;
+mod detail;
+mod develop;
+mod eyes;
+mod fusion;
+mod heif;
 mod local;
 mod locations;
 mod memo;
-mod detail;
 mod optics;
-mod heif;
 mod picture;
-mod eyes;
-mod fusion;
-mod develop;
 pub use develop::register_still_decoder;
 
 use anyhow::{ensure, Result};
@@ -72,15 +72,16 @@ pub mod catalog;
 pub mod external;
 pub mod imaging;
 pub mod jobs;
-mod sequence;
-mod worker;
 mod previews;
 mod recipe;
-mod volumes;
-mod trash;
 mod rename;
+mod sequence;
+mod trash;
+mod volumes;
+mod worker;
+pub use rename::Placement;
 mod soundtrack;
 pub use worker::Studio;
 
-pub mod presentation;
 pub mod preferences;
+pub mod presentation;
