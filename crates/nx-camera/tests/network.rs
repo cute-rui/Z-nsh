@@ -263,13 +263,21 @@ fn camera_card_mutations_reject_wildcards_reuse_and_protection() -> Result<()> {
 
 #[test]
 fn two_camera_queues_read_in_parallel_and_cannot_claim_each_other() -> Result<()> {
-    transfer_sessions(false)
+    transfer_sessions(false, false)
 }
 #[test]
 fn desktop_import_uses_a_private_registry_and_never_mutates_the_card() -> Result<()> {
-    transfer_sessions(true)
+    transfer_sessions(true, false)
 }
-fn transfer_sessions(desktop: bool) -> Result<()> {
+#[test]
+#[ignore = "CI release throughput measurement"]
+fn single_ptpip_transfer_rate() -> Result<()> {
+    transfer_sessions(false, true)
+}
+
+fn transfer_sessions(desktop: bool, measure: bool) -> Result<()> {
+    const PAYLOAD: u32 = 64 << 20;
+    let paired = !desktop && !measure;
     use nx_camera::controller::Controller;
     use serde_json::{json, Value};
     use sha2::{Digest, Sha256};
@@ -290,7 +298,7 @@ fn transfer_sessions(desktop: bool) -> Result<()> {
                 assert!(v["error"].is_null(), "{v}");
             }
             assert!(
-                start.elapsed() < Duration::from_secs(8),
+                start.elapsed() < Duration::from_secs(if field == "downloaded" { 60 } else { 8 }),
                 "Timeout waiting for {field}"
             );
             std::thread::sleep(Duration::from_millis(5));
@@ -309,7 +317,7 @@ fn transfer_sessions(desktop: bool) -> Result<()> {
     let mut peers = vec![];
     for serial in ["1234", "4321"]
         .into_iter()
-        .take(if desktop { 1 } else { 2 })
+        .take(if paired { 2 } else { 1 })
     {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let id = format!(
@@ -334,6 +342,7 @@ fn transfer_sessions(desktop: bool) -> Result<()> {
             assert_eq!(packet(&mut events, 3), [37, 0, 0, 0]);
             send(&mut events, 4, &[]);
             let mut card = Card::default();
+            command.set_nodelay(true).unwrap();
             loop {
                 let req = packet(&mut command, 6);
                 let op = u16::from_le_bytes(req[4..6].try_into().unwrap());
@@ -350,6 +359,17 @@ fn transfer_sessions(desktop: bool) -> Result<()> {
                     0x1001 => capabilities_for(serial),
                     0x1003 => vec![],
                     0x1014 => vec![15, 80, 4, 0, 1, 100, 0, 100, 0, 2, 2, 0, 100, 0, 200, 0],
+                    0x1008 if measure => {
+                        let mut d = (&mut card).operation(op, &params, None, 8192).unwrap();
+                        d[8..12].copy_from_slice(&PAYLOAD.to_le_bytes());
+                        d
+                    }
+                    0x101b if measure => {
+                        assert_eq!(params[0], 13);
+                        assert_eq!(params[1] % (1 << 20), 0);
+                        assert_eq!(params[2], 1 << 20);
+                        vec![(params[1] >> 20) as u8; params[2] as usize]
+                    }
                     _ => (&mut card).operation(op, &params, None, 8192).unwrap(),
                 };
                 if !data.is_empty() {
@@ -404,6 +424,7 @@ fn transfer_sessions(desktop: bool) -> Result<()> {
         request(controller, json!({"action":"browse","offset":0}));
         assert_eq!(wait(controller, "files")["files"][0]["handle"], 13);
     }
+    let start = Instant::now();
     for (controller, _, _, _) in &peers {
         request(
             controller,
@@ -412,7 +433,7 @@ fn transfer_sessions(desktop: bool) -> Result<()> {
     }
     // Neither server releases the first chunk until both reads are in flight.
     let a = reads.recv_timeout(Duration::from_secs(4))?;
-    if !desktop {
+    if paired {
         let b = reads.recv_timeout(Duration::from_secs(4))?;
         assert_ne!(a, b);
     }
@@ -422,7 +443,26 @@ fn transfer_sessions(desktop: bool) -> Result<()> {
     for (controller, id, _, server) in peers {
         wait(&controller, "downloaded");
         let file = format!("Pictures/Z-nsh/Cameraα-{}/2026-12-15/image.jpg", &id[..8]);
-        assert_eq!(fs::read(root.path().join(file))?, b"abcdefghi");
+        if measure {
+            let seconds = start.elapsed().as_secs_f64();
+            let mut stored = fs::File::open(root.path().join(file))?;
+            assert_eq!(stored.metadata()?.len(), PAYLOAD as u64);
+            let mut buf = vec![0; 1 << 20];
+            for index in 0..64u8 {
+                stored.read_exact(&mut buf)?;
+                assert!(buf.iter().all(|b| *b == index));
+            }
+            let rate = f64::from(PAYLOAD) / 1_000_000. / seconds;
+            let report = json!({"source":"Linux loopback PTP/IP","bytes":PAYLOAD,"seconds":seconds,
+              "MBps":rate,"includes":"controller, TCP, chunk sync, journal and SHA-256 readback"});
+            println!("{report}");
+            if let Some(path) = std::env::var_os("NX_TRANSFER_REPORT") {
+                fs::write(path, report.to_string())?;
+            }
+            assert!(rate >= 8.0, "Loopback throughput fell below 8 MB/s");
+        } else {
+            assert_eq!(fs::read(root.path().join(file))?, b"abcdefghi");
+        }
         assert!(dir.join(format!("{id}.queue")).is_file());
         request(&controller, json!({"action":"disconnect"}));
         server.join().unwrap();

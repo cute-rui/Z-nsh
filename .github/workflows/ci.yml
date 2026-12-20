@@ -91,6 +91,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --locked --release --bin nxexport
+      - name: Time a 64 MiB single-camera PTP/IP transfer including durable writes
+        env:
+          NX_TRANSFER_REPORT: ${{ runner.temp }}/transfer-rate.json
+        run: cargo test --locked --release -p nx-camera --test network single_ptpip_transfer_rate -- --ignored --nocapture
       - name: Edit and export 100 million pixels
         env:
           NX_EDITOR_REPORT: ${{ runner.temp }}/editor-memory.json
@@ -99,7 +103,9 @@ jobs:
         if: always()
         with:
           name: editor-memory
-          path: ${{ runner.temp }}/editor-memory.json
+          path: |
+            ${{ runner.temp }}/editor-memory.json
+            ${{ runner.temp }}/transfer-rate.json
           if-no-files-found: error
 
   companion:
