@@ -1,0 +1,86 @@
+//! The dedicated Linux PR job places nxraw next to this executable,
+//! exactly where an installed workstation locates its decoder.
+#![cfg(target_os = "linux")]
+
+#[path = "../../nx-raw/tests/support/mod.rs"]
+mod sensor;
+use anyhow::{Context, Result};
+use nx_studio::catalog::Catalog;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{fs, path::Path, time::Instant};
+
+fn fingerprint(path: &Path) -> Result<Vec<u8>> {
+    let mut hash = Sha256::new();
+    std::io::copy(&mut fs::File::open(path)?, &mut hash)?;
+    Ok(hash.finalize().to_vec())
+}
+
+fn frame(catalog: &Catalog, name: &str, edge: u32) -> Result<Value> {
+    let value = catalog.preview(name, edge, false)?;
+    let size = if edge == 0 { 10_000 } else { edge };
+    assert_eq!(value["width"], size);
+    assert_eq!(value["height"], size);
+    assert!(value["src"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("data:image/jpeg;base64,")));
+    let hist = value["histogram"]
+        .as_array()
+        .context("Missing preview histogram")?;
+    assert_eq!(hist.len(), 4);
+    for channel in hist {
+        let total: u64 = channel
+            .as_array()
+            .context("Missing histogram channel")?
+            .iter()
+            .map(|v| v.as_u64().unwrap())
+            .sum();
+        assert_eq!(total, u64::from(size).pow(2));
+    }
+    Ok(value)
+}
+
+#[test]
+#[ignore = "100 MP release fixture with the installed decoder on a dedicated PR runner"]
+fn raw_catalog_edit_and_inspect() -> Result<()> {
+    let start = Instant::now();
+    let root = tempfile::tempdir()?;
+    let name = "chart.dng";
+    let source = root.path().join(name);
+    sensor::bayer(&source, 10_000, 10_000, false)?;
+    let original = fingerprint(&source)?;
+    let mut catalog = Catalog::open(root.path())?;
+    assert_eq!(catalog.scan(|_| true)?, 1);
+    let loaded = Instant::now();
+    let before = frame(&catalog, name, 2048)?;
+    let opened = Instant::now();
+    let patch = json!({"adjust":{"exposure":0.3,"contrast":8,"nr":{"luma":10,"chroma":15},
+        "sharpen":{"amount":40,"radius":1.25,"threshold":2}}});
+    assert_eq!(catalog.edit(&[name.into()], &patch, "edit")?, 1);
+    let edited = frame(&catalog, name, 2048)?;
+    let adjusted = Instant::now();
+    assert!(before["histogram"] != edited["histogram"]);
+    drop(before);
+    drop(catalog);
+    let catalog = Catalog::open(root.path())?;
+    let reopened = frame(&catalog, name, 2048)?;
+    assert!(reopened == edited);
+    drop(reopened);
+    drop(edited);
+    let zoom = Instant::now();
+    let full = frame(&catalog, name, 0)?;
+    let inspected = Instant::now();
+    assert_eq!(original, fingerprint(&source)?);
+    let report = json!({
+        "input":"Uncompressed RGGB DNG", "pixels":100_000_000, "edit":patch,
+        "openPreviewMs":(opened-loaded).as_millis(), "editPreviewMs":(adjusted-opened).as_millis(),
+        "reopenPreviewMs":(zoom-adjusted).as_millis(), "fullResolutionMs":(inspected-zoom).as_millis(),
+        "fullResolutionPreviewBytes":full["src"].as_str().unwrap().len(),
+        "totalMs":start.elapsed().as_millis()
+    });
+    fs::write(
+        std::env::var("NX_RAW_CATALOG_REPORT")?,
+        serde_json::to_vec(&report)?,
+    )?;
+    Ok(())
+}

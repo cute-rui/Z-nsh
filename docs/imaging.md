@@ -52,6 +52,12 @@ The contact sheet preview and PDF share paper size, orientation, gutters, margin
 
 Video playback depends on codecs installed with the platform. Enter the source frames per second for frame stepping. **Save current frame** decodes a PNG at the requested timestamp. **Save clip** copies streams to a new MP4 without re-encoding. Use a new destination path for either operation. Variable-rate sources and keyframes can affect timing.
 
+## Large RAW files on desktop
+
+The workstation starts the installed `nxraw` helper for development. For RGB Bayer, X-Trans and linear RGB data the helper retains the decoded sensor buffer and processes overlapping bands. The overlap supplies neighboring pixels for interpolation. Each output row enters the RGB16 TIFF once. The helper keeps the sensor crop and orientation and publishes the completed TIFF without replacing an existing file. Diagonal Fuji rotation and other layouts still use whole-frame development.
+
+The Linux PR job compares cropped Bayer and linear DNG samples against whole-frame development. The separate release measurement opens a generated 10,000 × 10,000 Bayer DNG through the catalog, edits it, reopens the cached preview and requests the full-resolution JPEG and histograms. It checks the source hash and writes memory and timing measurements to `raw-catalog.json` in the `editor-memory` artifact. The combined memory number samples the catalog process and live child processes every 20 ms. The individual high-water marks use the Linux process status. The fixture excludes window composition, a physical display and vendor-specific compressed formats.
+
 ## Headless export
 
 The `nxexport` executable accepts an input file, a new output filename and a JSON options argument. It resolves the sibling sidecar and uses the source directory as the profile root. Existing files are never replaced.

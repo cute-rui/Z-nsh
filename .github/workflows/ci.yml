@@ -114,7 +114,7 @@ jobs:
           if-no-files-found: error
 
   editor-memory:
-    name: Measure 100 MP RGB16 editing under 4 GB
+    name: Measure 100 MP RGB16 and RAW editing under 4 GB
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
@@ -123,7 +123,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --locked --release --bin nxexport
+      - run: cargo build --locked --release --bin nxexport --bin nxraw
       - name: Measure stalled preview recovery and 64 MiB PTP/IP transfer including durable writes
         env:
           NX_TRANSFER_REPORT: ${{ runner.temp }}/transfer-rate.json
@@ -136,12 +136,17 @@ jobs:
         env:
           NX_EDITOR_REPORT: ${{ runner.temp }}/editor-memory.json
         run: python3 .github/scripts/measure-editor.py
+      - name: Inspect a 100 MP Bayer DNG before and after edits, including the RAW process
+        env:
+          NX_RAW_REPORT: ${{ runner.temp }}/raw-catalog.json
+        run: python3 .github/scripts/measure-raw.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: editor-memory
           path: |
             ${{ runner.temp }}/editor-memory.json
+            ${{ runner.temp }}/raw-catalog.json
             ${{ runner.temp }}/transfer-rate.json
           if-no-files-found: error
 
