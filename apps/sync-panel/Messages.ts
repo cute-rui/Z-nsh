@@ -4,6 +4,8 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Report region":["报告接收区域", "レポートの送信地域"],
+  "Choose a publisher endpoint before sending reports. Changing region turns off automatic restart summaries.":["发送报告前请选择发布方的接收区域。切换后会关闭自动发送重启摘要。", "レポートの送信前に配布元の送信先を選択します。地域を変更すると、再起動時の要約の自動送信は停止します。"],
   "Copy, move or rename":["复制、移动或重命名", "コピー・移動・名前変更"],
   "Move":["移动", "移動"],
   "Copy":["复制", "コピー"],

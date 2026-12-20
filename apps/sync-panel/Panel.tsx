@@ -19,7 +19,7 @@ type Status = {
   state: string, report?: Report, revision?:string, root?: string, media?: string,
   folders?: Record<string, string>, time?: number, key?: string, qr?: string,
   shares?:{id:string,path:string,expires:number}[],ready?:string,link?:string,
-  diagnostics?: Diagnostics, saved?:boolean, destination?:string,delivery?:{state:string,interruption?:number},
+  diagnostics?: Diagnostics, saved?:boolean, destination?:string, regions?:string[],delivery?:{state:string,interruption?:number},
 };
 
 const messages: Record<string, string> = {
@@ -87,6 +87,10 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
   const snapshot = signal<Diagnostics | null>(null);
   const saved = signal("");
   const reportTo=signal("");
+  const reportRegion=signal("");
+  const reportRegions=signal<string[]>([]);
+  const changingRegion=signal(false);
+  const permissionKey=()=>JSON.stringify([reportRegion(),reportTo()]);
   const automaticSummary=signal(false);
   const measureExits=signal(false);
   const confirmReport=signal(false);
@@ -145,6 +149,25 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
   const previous = signal<Status>({ state: "Idle" });
   const command = (action: string, args: Record<string, unknown> = {}): Status =>
     JSON.parse(props.bridge.command(JSON.stringify({ action, wifi: network().kind === "wifi", ...args })));
+  function readRegion(choice:string){
+    const data=command("reportDestination",{report_region:choice});
+    reportRegions.set(data.regions||[]);
+    reportRegion.set(data.destination?choice:"");
+    reportTo.set(data.destination||"");
+  }
+  async function selectRegion(choice:string){
+    if(changingRegion()||sendingReport()||reportRegion()===choice)return;
+    changingRegion.set(true);
+    automaticSummary.set(false);confirmReport.set(false);
+    try{
+      await Storage.removeItem("summary-destination");
+      await Storage.removeItem("reported-interruption");
+      await Storage.setItem("diagnostics-region",choice);
+      readRegion(choice);
+      inspect();
+    }catch{saved.set("Could not save the diagnostic setting");}
+    finally{changingRegion.set(false);}
+  }
   function checkDelivery(status:Status){
     sendingReport.set(status.delivery?.state==="Sending");
     if(sendingReport()) return;
@@ -154,14 +177,15 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
     }else saved.set("Report could not be delivered");
   }
   function submitReport(summary:boolean){
-    if(!accepted()||!reportTo()||sendingReport()||snapshot()?.level==="Off")return;
+    if(!accepted()||!reportTo()||changingRegion()||sendingReport()||snapshot()?.level==="Off")return;
     if(summary?!automaticSummary():!confirmReport()) return;
     confirmReport.set(false);
-    checkDelivery(command(summary?"sendInterruption":"sendReport",{text:reportTo()}));
+    checkDelivery(command(summary?"sendInterruption":"sendReport",{text:reportTo(),report_region:reportRegion()}));
   }
   async function chooseSummary(enable:boolean){
+    if(changingRegion()||sendingReport())return;
     try{
-      await Storage.setItem("summary-destination",enable?reportTo():"");
+      await Storage.setItem("summary-destination",enable?permissionKey():"");
       automaticSummary.set(enable);
     }catch{saved.set("Could not save the diagnostic setting");}
   }
@@ -197,6 +221,7 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
       const revoke=accepted();
       if (revoke) {
         await Storage.removeItem("privacy-version");
+        await Storage.removeItem("diagnostics-region");readRegion("");
         await preference("Off");
       } else await Storage.setItem("privacy-version",noticeVersion);
       accepted.set(!revoke); readNotice.set(true);
@@ -205,12 +230,12 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
   async function restorePreferences() {
     try {
       accepted.set(await Storage.getItem("privacy-version")===noticeVersion);
-      reportTo.set(command("reportDestination").destination||"");
+      readRegion(accepted()?(await Storage.getItem("diagnostics-region")||""):"");
       if (accepted()){
         const level=await Storage.getItem("diagnostic-level") || "Off";
         measureExits.set(!!props.android && level!=="Off" && await Storage.getItem("measure-process-exits")==="yes");
         inspect("diagnosticLevel",level);
-        if(reportTo()&&snapshot()?.level!=="Off" && await Storage.getItem("summary-destination")===reportTo()){
+        if(reportTo()&&snapshot()?.level!=="Off" && await Storage.getItem("summary-destination")===permissionKey()){
           automaticSummary.set(true);
           const at=snapshot()?.lastWorkerPanic;
           if(at && await Storage.getItem("reported-interruption")!==JSON.stringify([reportTo(),at]))submitReport(true);
@@ -270,7 +295,7 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
         else if(result.error)current.set({state:"WrongKey"});
       }
     }
-    if(sendingReport())checkDelivery(command("reportDestination"));
+    if(sendingReport())checkDelivery(command("reportDestination",{report_region:reportRegion()}));
     send("poll",{known:previous().revision||""});
   }, 2000);
   cleanup(() => clearInterval(timer));
@@ -366,6 +391,11 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
                 event.area + " · " + event.operation + " · " + event.outcome + " · " + event.ms + " ms"}</Text>)}
               {!props.saveReport ? <Field label="New JSON report · absolute path" value={output()} set={output.set} /> : null}
               <Action text="Save report" press={exportReport} />
+              {accepted()&&reportRegions().length>0&&snapshot()?.level!=="Off"?<View style={{gap:6}}>
+                <Text style={note()}>{t("Report region")}</Text>
+                <Text style={note()}>{t("Choose a publisher endpoint before sending reports. Changing region turns off automatic restart summaries.")}</Text>
+                <View style={row}>{reportRegions().map(code=><Action text={code} active={reportRegion()===code} press={()=>selectRegion(code)}/>)}</View>
+              </View>:null}
               {accepted()&&reportTo()&&snapshot()?.level!=="Off"?<View style={{gap:8}}>
                 <Text selectable style={note()}>{t("Report destination")+" · "+reportTo()}</Text>
                 <Text style={note()}>{t("An optional restart summary sends only platform, architecture and the last interruption time. The server also sees your network address.")}</Text>

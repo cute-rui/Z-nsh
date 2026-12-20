@@ -97,6 +97,7 @@ struct Request {
     policy: Policy,
     wifi: bool,
     session_stats: bool,
+    report_region: String,
     value: i64,
     text: String,
 }
@@ -514,12 +515,13 @@ impl SyncService {
                 self.reviewed = Some(snapshot);
                 return Ok(json!({"diagnostics":self.reviewed}));
             }
-            "reportDestination" => return Ok(self.reporter.view()),
+            "reportDestination" => return Ok(self.reporter.view(&request.report_region)),
             "sendReport" | "sendInterruption" => {
                 return self.reporter.send(
                     self.reviewed.as_ref().ok_or(Error::InvalidDocument)?,
                     request.action == "sendInterruption",
                     &request.text,
+                    &request.report_region,
                 )
             }
             "exportReport" => {

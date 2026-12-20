@@ -3,17 +3,50 @@
 use crate::{client_builder, endpoint, Error, Result};
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
-#[derive(Default)]
 pub(crate) struct Reporter {
     status: Arc<Mutex<Value>>,
+    routes: BTreeMap<String, url::Url>,
 }
-
-fn address() -> Option<url::Url> {
-    endpoint(option_env!("ZNSH_DIAGNOSTIC_URL")?).ok()
+fn destinations(
+    regional: Option<&str>,
+    single: Option<&str>,
+) -> Result<BTreeMap<String, url::Url>> {
+    let mut map = BTreeMap::new();
+    if let Some(config) = regional {
+        let records: Vec<[String; 2]> =
+            serde_json::from_str(config).map_err(|_| Error::InvalidConfig)?;
+        if records.is_empty() || records.len() > 64 {
+            return Err(Error::InvalidConfig);
+        }
+        for [code, url] in records {
+            if code.len() != 2
+                || !code.bytes().all(|b| b.is_ascii_uppercase())
+                || map.insert(code, endpoint(&url)?).is_some()
+            {
+                return Err(Error::InvalidConfig);
+            }
+        }
+    } else if let Some(url) = single {
+        map.insert(String::new(), endpoint(url)?);
+    }
+    Ok(map)
+}
+impl Default for Reporter {
+    fn default() -> Self {
+        Self {
+            status: Default::default(),
+            routes: destinations(
+                option_env!("ZNSH_DIAGNOSTIC_REGIONS"),
+                option_env!("ZNSH_DIAGNOSTIC_URL"),
+            )
+            .unwrap_or_default(),
+        }
+    }
 }
 
 fn payload(snapshot: &Value, interruption: bool) -> Result<Value> {
@@ -49,17 +82,19 @@ fn post(url: &url::Url, body: &Value) -> Result<()> {
 }
 
 impl Reporter {
-    pub(crate) fn view(&self) -> Value {
+    pub(crate) fn view(&self, region: &str) -> Value {
         let status = self.status.lock().unwrap();
-        json!({"destination":address().map(|u|u.to_string()),"delivery":*status})
+        let regions: Vec<_> = self.routes.keys().filter(|s| !s.is_empty()).collect();
+        json!({"destination":self.routes.get(region).map(|u|u.to_string()),"regions":regions,"delivery":*status})
     }
     pub(crate) fn send(
         &self,
         reviewed: &Value,
         interruption: bool,
         confirmed: &str,
+        region: &str,
     ) -> Result<Value> {
-        let url = address().ok_or(Error::Unsupported)?;
+        let url = self.routes.get(region).ok_or(Error::Unsupported)?.clone();
         if url.as_str() != confirmed {
             return Err(Error::InvalidConfig);
         }
@@ -93,6 +128,43 @@ mod tests {
         io::{BufRead, BufReader, Read, Write},
         net::TcpListener,
     };
+
+    #[test]
+    fn a_region_change_requires_review_and_never_uses_the_global_fallback() -> Result<()> {
+        let default = Some("https://global.example/report");
+        let routes = destinations(
+            Some(r#"[["DE","https://de.example/a"],["JP","https://jp.example/b"]]"#),
+            default,
+        )?;
+        let reporter = Reporter {
+            routes,
+            status: Default::default(),
+        };
+        assert!(reporter.view("")["destination"].is_null());
+        assert!(reporter.view("FR")["destination"].is_null());
+        assert_eq!(reporter.view("JP")["destination"], "https://jp.example/b");
+        assert!(matches!(
+            reporter.send(
+                &json!({"level":"Activity"}),
+                false,
+                "https://de.example/a",
+                "JP"
+            ),
+            Err(Error::InvalidConfig)
+        ));
+        for bad in [
+            r#"[["DE","https://a"],["DE","https://b"]]"#,
+            r#"[["jp","https://a"]]"#,
+            r#"[["DE","http://insecure"]]"#,
+            r#"[["DE","https://user:secret@a"]]"#,
+            "[]",
+            "bad",
+        ] {
+            assert!(destinations(Some(bad), default).is_err());
+        }
+        assert_eq!(destinations(None, default)?[""].as_str(), default.unwrap());
+        Ok(())
+    }
 
     #[test]
     fn startup_summary_excludes_events_and_rejects_redirects() -> Result<()> {

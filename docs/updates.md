@@ -81,3 +81,12 @@ This mode is opt-in for packaged, per-user Windows installations. Build with the
 After downloading a new installer, choose **Download rollback package** to stage the signed current installer. Review both sizes. Choose **Install on exit** only after checking other open work. The desktop worker rechecks the manifest hashes. A separate Windows PowerShell process verifies the [Authenticode signatures](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature?view=powershell-5.1) and publisher certificates of both files and holds read locks. It waits up to 15 minutes for the workstation to exit voluntarily and abandons an expired offer. The [unattended setup switches](https://jrsoftware.org/ishelp/topic_setupcmdline.htm) disable restarts and closing other applications.
 
 If setup returns a failure code, the helper attempts to reinstall the verified current build. An application crash after successful installation does not initiate rollback. The helper cannot guarantee restoration after a power loss, disk failure or incompatible data migration. Use deployment-specific upgrade tests and retain a library backup. CI exercises rejection of unsigned files and a simulated installer exit sequence. Production certificates and a signed upgrade trial are still required.
+
+## Regional report destinations
+
+The publisher can set `ZNSH_DIAGNOSTIC_REGIONS` at build time to a JSON array of pairs. For example, `[["DE","https://de.example/report"],["JP","https://jp.example/report"]]` creates two choices in **Privacy → Local diagnostics**. Region codes are distinct two-letter uppercase strings. URLs must use HTTPS without embedded credentials, queries or fragments. The native client validates the selected code and the exact destination shown for confirmation.
+
+A configured regional list takes precedence over `ZNSH_DIAGNOSTIC_URL`. A missing choice, unknown region or malformed list disables delivery. Changing regions clears any prior automatic submission preference. This selection stays on the device. Verify the receiving service's processing and storage location with the operator before deployment.
+
+Release feeds and event URLs belong to the distribution. Configure their hosts alongside `ZNSH_UPDATE_REGION`. Private Git, media storage and upload endpoints remain separate choices controlled by the user.
+
