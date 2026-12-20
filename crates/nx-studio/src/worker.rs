@@ -318,7 +318,7 @@ impl Worker {
             }
             "importProfile" => {
                 let id = crate::picture::import(&session.root, &request.target)?;
-                let _ = events.send(json!({"importedProfile":id}));
+                let _ = events.send(json!({"importedProfile":id}).to_string());
                 message = format!("Profile ready · {id}");
             }
             "exportProfile" => {
