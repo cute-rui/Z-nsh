@@ -50,3 +50,5 @@ fn relative(root: &Path, name: &str) -> Result<PathBuf> {
     }
     Ok(p)
 }
+
+pub mod imaging;

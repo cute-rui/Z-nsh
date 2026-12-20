@@ -1,0 +1,465 @@
+//! All output sizes go through this 16-bit pipeline. Files are never edited in place.
+use crate::{bounded, calibration::Frame, relative};
+use anyhow::{ensure, Context, Result};
+use image::{
+    codecs::jpeg::JpegEncoder, imageops, DynamicImage, ImageDecoder, ImageEncoder, ImageReader, Rgb,
+};
+use nx_contract::{Adjust, ColorProfile, CurvePoint, Orientation};
+use nx_render::ProfileLut;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{fs, io::Cursor, path::Path};
+use tiff::{
+    encoder::{colortype, Compression, TiffEncoder},
+    tags::Tag,
+};
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Output {
+    pub format: String,
+    pub quality: u8,
+    pub size: String,
+    pub length: u32,
+    pub enlarge: bool,
+    pub lzw: bool,
+    pub keep_exif: bool,
+    pub keep_icc: bool,
+    pub keep_xmp: bool,
+}
+impl Default for Output {
+    fn default() -> Self {
+        Self {
+            format: "jpeg".into(),
+            quality: 4,
+            size: "original".into(),
+            length: 0,
+            enlarge: false,
+            lzw: false,
+            keep_exif: false,
+            keep_icc: true,
+            keep_xmp: false,
+        }
+    }
+}
+impl Output {
+    pub fn dimensions(&self, (w, h): (u32, u32)) -> Result<(u32, u32)> {
+        ensure!(w > 0 && h > 0, "Empty frame");
+        let mut scale = match self.size.as_str() {
+            "original" => 1.,
+            "long" => self.length as f64 / w.max(h) as f64,
+            "short" => self.length as f64 / w.min(h) as f64,
+            "percent" => self.length as f64 / 100.,
+            _ => anyhow::bail!("Unknown resize mode"),
+        };
+        if !self.enlarge {
+            scale = scale.min(1.)
+        }
+        ensure!(
+            scale > 0. && scale * scale * w as f64 * h as f64 <= 100_000_000.,
+            "Invalid output dimensions"
+        );
+        Ok((
+            (scale * w as f64).round().max(1.) as u32,
+            (scale * h as f64).round().max(1.) as u32,
+        ))
+    }
+    pub fn extension(&self) -> Result<&'static str> {
+        match self.format.as_str() {
+            "jpeg" => Ok("jpg"),
+            "tiff8" | "tiff16" => Ok("tif"),
+            _ => anyhow::bail!("Unsupported output format"),
+        }
+    }
+}
+
+pub struct Rendered {
+    pub pixels: Frame,
+    exif: Option<Vec<u8>>,
+    icc: Option<Vec<u8>>,
+    xmp: Option<Vec<u8>>,
+}
+impl Rendered {
+    pub fn rgb8(&self) -> image::RgbImage {
+        image::RgbImage::from_fn(self.pixels.width(), self.pixels.height(), |x, y| {
+            Rgb(self.pixels[(x, y)]
+                .0
+                .map(|v| ((v as u32 + 128) / 257) as u8))
+        })
+    }
+    pub fn histogram(&self) -> Value {
+        let bytes = self.rgb8();
+        let (r, g, b) = nx_render::rgb_histogram(bytes.as_raw());
+        let l = nx_render::luminance_histogram(bytes.as_raw());
+        serde_json::json!([l.as_slice(), r.as_slice(), g.as_slice(), b.as_slice()])
+    }
+    pub fn encode(&self, settings: &Output) -> Result<Vec<u8>> {
+        let mut output = Cursor::new(Vec::new());
+        let (w, h) = self.pixels.dimensions();
+        match settings.format.as_str() {
+            "jpeg" => {
+                ensure!(
+                    (1..=5).contains(&settings.quality),
+                    "JPEG quality must be 1–5"
+                );
+                let mut encoder = JpegEncoder::new_with_quality(
+                    &mut output,
+                    [45, 65, 80, 92, 99][settings.quality as usize - 1],
+                );
+                if let Some(profile) = &self.icc {
+                    encoder.set_icc_profile(profile.clone())?;
+                }
+                if let Some(exif) = &self.exif {
+                    encoder.set_exif_metadata(exif.clone())?;
+                }
+                encoder.encode_image(&self.rgb8())?;
+                drop(encoder);
+                if let Some(packet) = &self.xmp {
+                    let marker = b"http://ns.adobe.com/xap/1.0/\0";
+                    let n = u16::try_from(marker.len() + packet.len() + 2)
+                        .context("XMP packet exceeds JPEG APP1 limit")?;
+                    let segment = [&[0xff, 0xe1][..], &n.to_be_bytes(), marker, packet].concat();
+                    output.get_mut().splice(2..2, segment);
+                }
+            }
+            "tiff8" | "tiff16" => {
+                ensure!(
+                    self.exif.is_none(),
+                    "Preserving EXIF in TIFF is unavailable"
+                );
+                let method = if settings.lzw {
+                    Compression::Lzw
+                } else {
+                    Compression::Uncompressed
+                };
+                let mut encoder = TiffEncoder::new(&mut output)?.with_compression(method);
+                macro_rules! save {
+                    ($ty:ty,$data:expr) => {{
+                        let mut image = encoder.new_image::<$ty>(w, h)?;
+                        if let Some(profile) = &self.icc {
+                            image
+                                .encoder()
+                                .write_tag(Tag::IccProfile, profile.as_slice())?;
+                        }
+                        if let Some(packet) = &self.xmp {
+                            image
+                                .encoder()
+                                .write_tag(Tag::Unknown(700), packet.as_slice())?;
+                        }
+                        image.write_data($data)?;
+                    }};
+                }
+                if settings.format == "tiff16" {
+                    save!(colortype::RGB16, self.pixels.as_raw())
+                } else {
+                    save!(colortype::RGB8, self.rgb8().as_raw())
+                }
+            }
+            _ => anyhow::bail!("Unsupported output format"),
+        }
+        Ok(output.into_inner())
+    }
+}
+
+pub fn render(root: &Path, path: &Path, document: &Value, settings: &Output) -> Result<Rendered> {
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(1200 << 20);
+    limits.max_image_width = Some(100_000);
+    limits.max_image_height = Some(100_000);
+    let mut reader = ImageReader::open(path)?.with_guessed_format()?;
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder()?;
+    let (w, h) = decoder.dimensions();
+    ensure!(
+        w as u64 * h as u64 <= 100_000_000,
+        "Image exceeds 100 megapixels"
+    );
+    let orientation = decoder.orientation()?;
+    let icc = if settings.keep_icc {
+        decoder.icc_profile()?
+    } else {
+        None
+    };
+    let mut exif = if settings.keep_exif {
+        decoder.exif_metadata()?
+    } else {
+        None
+    };
+    if let Some(chunk) = exif.as_mut() {
+        image::metadata::Orientation::remove_from_exif_chunk(chunk);
+    }
+    let mut original = DynamicImage::from_decoder(decoder)?;
+    original.apply_orientation(orientation);
+    let sidecar = nx_core::decode_sidecar(document.clone())?;
+    let xmp = if settings.keep_xmp {
+        Some(nx_core::sidecar_bytes(document)?)
+    } else {
+        None
+    };
+    let mut pixels = original.into_rgb16();
+    let a = sidecar.adjust.unwrap_or_default();
+    if let Some(crop) = sidecar.crop {
+        ensure!(
+            crop.x >= 0.
+                && crop.y >= 0.
+                && crop.w >= 1.
+                && crop.h >= 1.
+                && crop.x + crop.w <= pixels.width() as f64
+                && crop.y + crop.h <= pixels.height() as f64,
+            "Crop lies outside image"
+        );
+        pixels = imageops::crop_imm(
+            &pixels,
+            crop.x as u32,
+            crop.y as u32,
+            crop.w as u32,
+            crop.h as u32,
+        )
+        .to_image();
+        if crop.angle != 0. {
+            pixels = transform(&pixels, crop.angle, 0., 0.);
+        }
+    }
+    pixels = match Orientation::from_json(&document.to_string())? {
+        Orientation::Horizontal => pixels,
+        Orientation::Rotate90 => imageops::rotate90(&pixels),
+        Orientation::Rotate180 => imageops::rotate180(&pixels),
+        Orientation::Rotate270 => imageops::rotate270(&pixels),
+        Orientation::FlipHorizontal => imageops::flip_horizontal(&pixels),
+        Orientation::FlipVertical => imageops::flip_vertical(&pixels),
+    };
+    let (width, height) = settings.dimensions(pixels.dimensions())?;
+    if pixels.dimensions() != (width, height) {
+        pixels = imageops::resize(&pixels, width, height, imageops::FilterType::Triangle);
+    }
+    if let Some(lens) = &a.lens {
+        let d = lens.distortion.unwrap_or(0.);
+        let ca = lens.ca.unwrap_or(0.);
+        if d != 0. || ca != 0. {
+            pixels = transform(&pixels, 0., d, ca);
+        }
+    }
+    let profile = if let Some(style) = sidecar.style_id {
+        let file = relative(root, &format!("color-profiles/{style}.json"))?;
+        let p = ColorProfile::from_json(&String::from_utf8(bounded(&file, 12 << 20)?)?)?;
+        ensure!(
+            p.id == style && p.schema.value() == 1,
+            "Unsupported color profile"
+        );
+        Some(ProfileLut::from_data(&p.lut3d.data).context("Malformed color profile")?)
+    } else {
+        None
+    };
+    grade(&mut pixels, &a, profile.as_ref())?;
+    Ok(Rendered {
+        pixels,
+        icc,
+        exif,
+        xmp,
+    })
+}
+
+fn transform(frame: &Frame, angle: f64, distortion: f64, ca: f64) -> Frame {
+    let (w, h) = frame.dimensions();
+    let (cx, cy) = ((w - 1) as f64 / 2., (h - 1) as f64 / 2.);
+    let (s, c) = angle.to_radians().sin_cos();
+    let scale = 1. / (c.abs() + s.abs() * (w.max(h) as f64 / w.min(h) as f64));
+    Frame::from_fn(w, h, |x, y| {
+        let (dx, dy) = (x as f64 - cx, y as f64 - cy);
+        let r = (dx * dx + dy * dy) / (cx * cx + cy * cy).max(1.);
+        Rgb(std::array::from_fn(|ch| {
+            let k = scale
+                * (1.
+                    + r * (distortion.clamp(-100., 100.) / 400.
+                        + (ch as f64 - 1.) * ca.clamp(-100., 100.) / 5000.));
+            let sx = (cx + k * (dx * c + dy * s)).clamp(0., 2. * cx);
+            let sy = (cy + k * (dy * c - dx * s)).clamp(0., 2. * cy);
+            let (i, j) = (sx as u32, sy as u32);
+            let row = |y: u32| {
+                frame[(i, y)][ch] as f64 * (1. - sx.fract())
+                    + frame[((i + 1).min(w - 1), y)][ch] as f64 * sx.fract()
+            };
+            (row(j) * (1. - sy.fract()) + row((j + 1).min(h - 1)) * sy.fract()).round() as u16
+        }))
+    })
+}
+
+fn curve(t: f64, points: &[CurvePoint]) -> f64 {
+    if points.is_empty() {
+        return t;
+    }
+    if t <= points[0].x {
+        return points[0].y;
+    }
+    for pair in points.windows(2) {
+        let [a, b] = [pair[0], pair[1]];
+        if t <= b.x && b.x > a.x {
+            return a.y + (t - a.x) * (b.y - a.y) / (b.x - a.x);
+        }
+    }
+    points.last().unwrap().y
+}
+fn decode(v: f64) -> f64 {
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+fn encode(v: f64) -> f64 {
+    if v <= 0.0031308 {
+        12.92 * v
+    } else {
+        1.055 * v.powf(1. / 2.4) - 0.055
+    }
+}
+fn code(t: f64) -> u16 {
+    (t.clamp(0., 1.) * 65535.).round() as u16
+}
+
+fn grade(pixels: &mut Frame, a: &Adjust, profile: Option<&ProfileLut>) -> Result<()> {
+    let value = |key: &str| a.extra.get(key).and_then(Value::as_f64).unwrap_or_default();
+    let ev = a.exposure.map(|n| n.value()).unwrap_or(0.);
+    let contrast = a.contrast.map_or(0., |n| n.value() / 100.);
+    let saturation = 1. + a.saturation.map_or(0., |n| n.value() / 100.);
+    let brightness = value("brightness").clamp(-100., 100.) / 100.;
+    let (sin, cos) = (a.hue.map_or(0., |n| n.value()) * std::f64::consts::PI / 100.).sin_cos();
+    let black = a.black_point.map_or(0., |n| n.value() / 100.);
+    let white = a.white_point.map_or(1., |n| n.value() / 100.);
+    ensure!(black < white, "Black point must be below white point");
+    let shadows = a.shadows.map_or(0., |n| n.value() / 100.);
+    let highlights = a.highlights.map_or(0., |n| n.value() / 100.);
+    let vignette = a
+        .lens
+        .as_ref()
+        .and_then(|v| v.vignette)
+        .unwrap_or(0.)
+        .clamp(-100., 100.)
+        / 100.;
+    let gains = if let Some(wb) = &a.wb {
+        let t = (wb.temp.unwrap_or(6500.).clamp(1800., 15000.) / 6500.).sqrt();
+        wb.gains.unwrap_or([
+            t,
+            2f64.powf(-wb.tint.unwrap_or(0.).clamp(-100., 100.) / 200.),
+            1. / t,
+        ])
+    } else {
+        [1.; 3]
+    };
+    let (w, h) = pixels.dimensions();
+    let multipliers = gains.map(|k| k * 2f64.powf(ev));
+    let channels = ["redCurve", "greenCurve", "blueCurve"].map(|key| {
+        a.extra
+            .get(key)
+            .map(|points| {
+                Adjust::from_json(&serde_json::json!({"curve":points}).to_string()).map(|a| a.curve)
+            })
+            .transpose()
+    });
+    let [red, green, blue] = channels;
+    let curves = [red?, green?, blue?];
+    for (x, y, pixel) in pixels.enumerate_pixels_mut() {
+        let input = profile.map_or(pixel.0, |p| p.sample16(pixel.0));
+        let nx = (x as f64 + 0.5) / w as f64;
+        let ny = (y as f64 + 0.5) / h as f64;
+        let radius = 2. * ((nx - 0.5).powi(2) + (ny - 0.5).powi(2));
+        let mut gain = 1. + vignette * radius;
+        for area in &a.local {
+            let coord = |key: &str, d: f64| area.geometry[key].as_f64().unwrap_or(d);
+            let (dx, dy) = (nx - coord("x", 0.5), ny - coord("y", 0.5));
+            let radius = coord("radius", 0.2).max(0.0001);
+            let mask = match area.kind.as_str() {
+                "gradient" => (dx * coord("dx", 1.) + dy * coord("dy", 0.)) / radius + 0.5,
+                "radial" | "point" | "brush" => 1. - dx.hypot(dy) / radius,
+                _ => continue,
+            }
+            .clamp(0., 1.)
+                * area.params["opacity"].as_f64().unwrap_or(1.).clamp(0., 1.);
+            gain *= 2f64.powf(
+                area.params["exposure"]
+                    .as_f64()
+                    .unwrap_or(0.)
+                    .clamp(-5., 5.)
+                    * mask,
+            );
+        }
+        let mut rgb = [0.; 3];
+        for channel in 0..3 {
+            let mut t =
+                encode(decode(input[channel] as f64 / 65535.) * multipliers[channel] * gain);
+            t = ((t - black) / (white - black)).clamp(0., 1.);
+            t += t * (1. - t) * (brightness + shadows * (1. - t) - highlights * t);
+            t = ((t - 0.5) * (1. + contrast) + 0.5).clamp(0., 1.);
+            rgb[channel] = curve(
+                curve(t, &a.curve),
+                curves[channel].as_deref().unwrap_or(&[]),
+            );
+        }
+        let p = (rgb[0] + rgb[1] + rgb[2]) / 3.;
+        let q = (rgb[0] - rgb[1]) / 2f64.sqrt();
+        let r = (rgb[0] + rgb[1] - 2. * rgb[2]) / 6f64.sqrt();
+        let u = (cos * q - sin * r) * saturation / 2f64.sqrt();
+        let v = (sin * q + cos * r) * saturation / 6f64.sqrt();
+        *pixel = Rgb([p + u + v, p - u + v, p - 2. * v].map(code));
+    }
+    if let Some(nr) = &a.nr {
+        let l = nr.luma.unwrap_or(0.).clamp(0., 100.) / 100.;
+        let c = nr.chroma.unwrap_or(0.).clamp(0., 100.) / 100.;
+        let blur = imageops::blur(
+            pixels,
+            match nr.method.as_deref() {
+                Some("fast") => 0.7,
+                Some("hq") => 1.4,
+                Some("hq2013") => 2.,
+                _ => 1.,
+            },
+        );
+        for (pixel, soft) in pixels.pixels_mut().zip(blur.pixels()) {
+            let delta: [f64; 3] = std::array::from_fn(|j| soft[j] as f64 - pixel[j] as f64);
+            let mean = delta.iter().sum::<f64>() / 3.;
+            let edge = 1. / (1. + (mean / 4096.).powi(2));
+            for j in 0..3 {
+                pixel[j] =
+                    (pixel[j] as f64 + edge * (mean * l + (delta[j] - mean) * c)).round() as u16;
+            }
+        }
+    }
+    if let Some(sharp) = &a.sharpen {
+        let amount = sharp.amount.unwrap_or(0.).clamp(0., 500.) / 100.;
+        let radius = sharp.radius.unwrap_or(1.).clamp(0.2, 12.) as f32;
+        let threshold = sharp.threshold.unwrap_or(0.).clamp(0., 255.) * 257.;
+        let blur = imageops::blur(pixels, radius);
+        for (pixel, soft) in pixels.pixels_mut().zip(blur.pixels()) {
+            for j in 0..3 {
+                let v = pixel[j] as f64;
+                let detail = v - soft[j] as f64;
+                if detail.abs() >= threshold {
+                    pixel[j] = (v + detail * amount).round() as u16;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Avoid overwriting any user file, including a source selected as its own export.
+pub fn export(
+    root: &Path,
+    path: &Path,
+    document: &Value,
+    settings: &Output,
+    dest: &Path,
+) -> Result<u64> {
+    let data = render(root, path, document, settings)?.encode(settings)?;
+    let dir = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(dir)?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    use std::io::Write;
+    temp.write_all(&data)?;
+    temp.as_file_mut().sync_all()?;
+    temp.persist_noclobber(dest)?;
+    Ok(data.len() as u64)
+}
