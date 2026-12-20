@@ -1,9 +1,9 @@
 use nx_camera::autostart;
 
 #[test]
-fn autostart_follows_e1_threshold() {
+fn autostart_can_begin_immediately_within_e1_deadline() {
     let cases = [
-        (true, 4_999, false),
+        (true, 0, true),
         (true, 5_000, true),
         (false, 5_000, false),
     ];

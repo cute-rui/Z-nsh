@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use nx_contract::{PutMeta, Retry, UploadErrorCode};
-use nx_core::{write_leaves_reserve, PutResult, UploadQueue};
+use nx_core::{PutResult, UploadQueue};
 use sha2::{Digest, Sha256};
 
 use crate::capture::Shot;
@@ -21,15 +21,7 @@ pub fn handoff<F>(queue: &mut UploadQueue, shot: &Shot, send: F) -> Result<PutRe
 where
     F: FnOnce(&PutMeta, &[u8]) -> Result<(), UploadErrorCode>,
 {
-    let meta = put_meta(shot);
-    let body = shot.body();
-    match send(&meta, body) {
-        Ok(()) => Ok(queue.put(&meta, body)),
-        Err(code) => {
-            queue.record(code);
-            Err(code.retry())
-        }
-    }
+    handoff_leaving_reserve(queue, shot, u64::MAX, 0, send)
 }
 
 pub fn handoff_leaving_reserve<F>(
@@ -44,22 +36,21 @@ where
 {
     let meta = put_meta(shot);
     let body = shot.body();
-    if !write_leaves_reserve(free, body.len() as u64, reserve) {
-        return Err(Retry::NoRetry);
-    }
-    match send(&meta, body) {
-        Ok(()) => queue
-            .put_leaving_reserve(&meta, body, free, reserve)
-            .ok_or(Retry::NoRetry),
-        Err(code) => {
+    let admitted = queue
+        .put_leaving_reserve(&meta, body, free, reserve)
+        .ok_or(Retry::NoRetry)?;
+    if admitted.wrote {
+        if let Err(code) = send(&meta, body) {
+            queue.cancel(admitted.handle);
             queue.record(code);
-            Err(code.retry())
+            return Err(code.retry());
         }
     }
+    Ok(admitted)
 }
 
-pub fn autostart(enabled: bool, connected_ms: u64) -> bool {
-    enabled && connected_ms >= 5_000
+pub fn autostart(enabled: bool, _connected_ms: u64) -> bool {
+    enabled
 }
 
 pub fn transfer_allowed(wifi_only: bool, on_wifi: bool, matched: bool) -> bool {
