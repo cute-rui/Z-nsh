@@ -43,9 +43,9 @@ const groups:Record<string,string[]>={
 const defaultPanel=Object.values(groups).flat();
 const tone = ["exposure", "brightness", "contrast", "highlights", "shadows", "whitePoint", "blackPoint", "saturation", "hue"];
 const details = ["wb.temp", "wb.tint", "sharpen.amount", "sharpen.radius", "sharpen.threshold", "midSharp", "clarity", "nr.luma", "nr.chroma", "lens.vignette", "lens.distortion", "lens.ca"];
-function Button(props: {literal?: boolean,  text: string, press: () => void, active?: boolean, dot?: string }) {
+function Button(props: {spoken?:string, literal?: boolean,  text: string, press: () => void, active?: boolean, dot?: string }) {
   return <View role="button" focusable focusVisibleStyle={focusRing()}
-    accessibilityLabel={props.literal?props.text:t(props.text)}
+    accessibilityLabel={props.spoken || (props.literal?props.text:t(props.text))}
     accessibilityState={props.active===undefined?{}:{pressed:props.active}} onPress={props.press} style={{maxWidth:"100%",
     ...row, backgroundColor: props.active ? palette().active : palette().control, paddingVertical: 7, paddingHorizontal: 9, borderRadius: 6,
   }}>
@@ -770,7 +770,7 @@ function Studio() {
             <Text style={title()}>{t("Color label")}</Text>
             <View style={row}>{labels.map(n => <Button text={String(n)} dot={colors[n]} active={filters().label === n} press={() => filter({label: filters().label === n ? null : n})} />)}</View>
             <Choices values={[...editable, "RAW", "HEIF", "Video", "Audio"]} value={filters().format} choose={v => filter({format: filters().format === v ? "" : v})} />
-            {["protected", "iptc"].map(k => <Button text={k + " · " + (filters()[k] == null ? "any" : filters()[k] ? "yes" : "no")}
+            {["protected", "iptc"].map(k => <Button literal text={t(k) + " · " + t(filters()[k] == null ? "any" : filters()[k] ? "yes" : "no")}
               active={filters()[k] != null} press={() => filter({[k]: filters()[k] == null ? true : filters()[k] ? false : null})} />)}
             <Text style={title()}>{t("Sort by")}</Text>
             <Choices values={["Name", "Capture", "Modified", "Size", "Type", "Rating", "Label", "ISO", "Shutter", "Focal"]} value={filters().sort} choose={v => filter({sort: v})} />
@@ -1086,10 +1086,10 @@ function Studio() {
               <Choices values={["Light", "Curves", "Detail", "Geometry", "White balance", "Masks", "Color", "Presets", "Advanced"]} value={section()} choose={s => {mark.set("");section.set(s);if(s==="Color")readMixer();}} />
               {section() === "Light" || section() === "Detail" ? (section() === "Light" ? tone : details).map(k =>
                 <View style={row}>
-                  <View style={{flex: 1}}><Text style={small()}>{k}</Text></View>
-                  <Button text="−" press={() => adjust(k, +(value(k) - step(k)).toFixed(2))} />
+                  <View style={{flex: 1}}><Text style={small()}>{t(k)}</Text></View>
+                  <Button text="−" spoken={t("Decrease")+" · "+t(k)} press={() => adjust(k, +(value(k) - step(k)).toFixed(2))} />
                   <Text style={title()}>{String(value(k))}</Text>
-                  <Button text="+" press={() => adjust(k, +(value(k) + step(k)).toFixed(2))} />
+                  <Button text="+" spoken={t("Increase")+" · "+t(k)} press={() => adjust(k, +(value(k) + step(k)).toFixed(2))} />
                 </View>
               ) : null}
               {section()==="Curves"?<CurveEditor adjust={edits().adjust||{}} selection={JSON.stringify([page().root,selected(),scope()])}
@@ -1151,15 +1151,15 @@ function Studio() {
                 <Choices values={Object.keys(temperatures)} value={white().mode} choose={applyWhite}/>
                 {["amber","green"].map(axis=><View style={row}>
                   <Text style={small()}>{t(axis==="amber"?"Blue / amber":"Magenta / green")}</Text>
-                  <Button text="−" press={()=>fine(axis,-1)}/>
+                  <Button text="−" spoken={t("Decrease")+" · "+t(axis==="amber"?"Blue / amber":"Magenta / green")} press={()=>fine(axis,-1)}/>
                   <Text style={title()}>{String(white()[axis]||0)}</Text>
-                  <Button text="+" press={()=>fine(axis,1)}/>
+                  <Button text="+" spoken={t("Increase")+" · "+t(axis==="amber"?"Blue / amber":"Magenta / green")} press={()=>fine(axis,1)}/>
                 </View>)}
                 {["wb.temp","wb.tint"].map(k=><View style={row}>
-                  <Text style={small()}>{k}</Text>
-                  <Button text="−" press={()=>adjust(k,value(k)-step(k))}/>
+                  <Text style={small()}>{t(k)}</Text>
+                  <Button text="−" spoken={t("Decrease")+" · "+t(k)} press={()=>adjust(k,value(k)-step(k))}/>
                   <Text style={title()}>{String(value(k))}</Text>
-                  <Button text="+" press={()=>adjust(k,value(k)+step(k))}/>
+                  <Button text="+" spoken={t("Increase")+" · "+t(k)} press={()=>adjust(k,value(k)+step(k))}/>
                 </View>)}
               </View>:null}
               {section()==="Masks"?<View style={{gap:8}}>
@@ -1301,7 +1301,7 @@ function Studio() {
                 <Field label={k === "subject" ? "Keywords · comma-separated" : k==="sceneCodes"?"Scene codes · six digits, comma-separated":k==="gps"?"Latitude,longitude · µ°":k}
                   value={fields()["info." + k] ?? (k === "subject" ? (edits()[k] || []).join(", ") : edits()[k] || "")}
                   change={v => change("info." + k, v)} />
-                <Button text={"Save " + k} press={() => {
+                <Button literal text={t("Save")+" "+t(k)} press={() => {
                   const s = fields()["info." + k];
                   if (s !== undefined) edit({[k]: !s ? null : k==="sceneCodes"?s.replace(/\s/g,""): k==="subject" ? s.split(",").map((v: string) => v.trim()).filter(Boolean) : s});
                 }} />
@@ -1321,7 +1321,7 @@ function Studio() {
             </View>
             {Object.keys(metadata()).length ? <View style={{gap: 7}}>
               <Text style={small()}>{JSON.stringify(metadata())}</Text>
-              <Button text={"Apply to " + selected().length + " selected"} press={() => edit(metadata())} />
+              <Button literal text={t("Apply to")+" "+selected().length+" "+t("selected")} press={() => edit(metadata())} />
             </View> : null}
             <Text style={title()}>{t("Export metadata")}</Text>
             {field("tableColumns","Columns · separated by commas")}

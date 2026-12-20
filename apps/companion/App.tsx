@@ -802,8 +802,8 @@ function Companion() {
             </View>:null}
           </View>
           <View style={row}>
-            {state().files.map((f: Data) => <View role="button" focusable focusVisibleStyle={focusRing()} accessibilityLabel={f.name} accessibilityState={{selected:handles().includes(f.handle)}} onPress={() => {confirm.set("");handles.set(toggle(handles(), f.handle));}} style={{
-              padding: 7, gap: 5, width: 146, borderRadius: 8, backgroundColor: handles().includes(f.handle) ? palette().selection : palette().inset}}>
+            {state().files.map((f: Data) => <View role="button" focusable focusVisibleStyle={focusRing()} accessibilityLabel={f.name+" · "+byteSize(f.bytes)+(f.protected?" · "+t("Protected"):"")} accessibilityState={{selected:handles().includes(f.handle)}} onPress={() => {confirm.set("");handles.set(toggle(handles(), f.handle));}} style={{
+              padding: 7, gap: 5, minHeight:48, width: 146, borderRadius: 8, backgroundColor: handles().includes(f.handle) ? palette().selection : palette().inset}}>
               {remote()[f.handle] ? <Image src={remote()[f.handle]} style={{width: 132, height: 105, objectFit: "contain"}} /> : null}
               <Text style={note()}>{f.name}</Text>
               <Text style={note()}>{byteSize(f.bytes) + (f.protected ? " · "+t("Protected") : "")}</Text>
@@ -950,7 +950,7 @@ function Companion() {
                   : <Image src={item.frame.src} style={{width: "100%", height: 300, objectFit: "contain"}} />}
               </View>)}
             </View> : <View style={{...row,alignItems:"stretch"}} onLayout={e=>{if(e.bounds.size.width>0)galleryWidth.set(e.bounds.size.width);}}>
-              {page().files.map((f: Data) => <View role="button" focusable focusVisibleStyle={focusRing()} accessibilityLabel={f.name+" · "+f.format} accessibilityState={{selected:paths().includes(f.path)}} onPress={() => paths.set(toggle(paths(), f.path))}
+              {page().files.map((f: Data) => <View role="button" focusable focusVisibleStyle={focusRing()} accessibilityLabel={f.name+" · "+(f.linked?"RAW + JPEG":f.format)+" · "+t("Rating")+" "+(f.edits.rating||0)} accessibilityState={{selected:paths().includes(f.path)}} onPress={() => paths.set(toggle(paths(), f.path))}
                 style={{width: tileWidth(), padding: 6, borderRadius: 9, gap: 4, backgroundColor: paths().includes(f.path) ? palette().selection : palette().inset}}>
                 <View style={{width:"100%",height:tileHeight()}}>
                   {thumbnails()[f.path] ? <Image src={thumbnails()[f.path]} style={{width: "100%", height: "100%", objectFit: "contain"}} /> : null}

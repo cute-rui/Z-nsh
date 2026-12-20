@@ -6,7 +6,7 @@ import { t } from "./Messages";
 function Choose(props:{text:string,press:()=>void,active?:boolean}){
   return <View role="button" focusable focusVisibleStyle={focusRing()} accessibilityLabel={t(props.text)}
     onPress={props.press} accessibilityState={{pressed:!!props.active}}
-    style={{borderRadius:7,minHeight:44,paddingHorizontal:10,justifyContent:"center",
+    style={{borderRadius:7,minHeight:48,minWidth:48,maxWidth:"100%",paddingHorizontal:10,justifyContent:"center",
       backgroundColor:props.active?palette().active:palette().control}}>
     <Text style={{fontSize:13,color:props.active?palette().onActive:palette().text}}>{t(props.text)}</Text>
   </View>;

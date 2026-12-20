@@ -18,6 +18,25 @@ def button(name):
     assert matches, f"Missing accessible name for {name}"
     return rect(matches[0])
 
+def inspect_targets(names):
+    # Android reports physical pixels. Honour the last (override) density.
+    output = subprocess.check_output(["adb", "shell", "wm", "density"], text=True)
+    density = int(re.findall(r"density: (\d+)", output)[-1])
+    minimum = round(48 * density / 160)
+    previous = []
+    for name in names:
+        controls = [node for node in nodes if label(node) == name and node.get("clickable") == "true"]
+        assert len(controls) == 1, (name, "expected one clickable accessibility node")
+        x, y, right, bottom = rect(controls[0])
+        assert min(right - x, bottom - y) >= minimum - 1, (name, rect(controls[0]), minimum)
+        for other in previous:
+            a, b, c, d = rect(other)
+            assert max(x,a) >= min(right,c) or max(y,b) >= min(bottom,d), (name,label(other))
+        previous.append(controls[0])
+    print(f"Verified {len(names)} distinct accessible navigation targets at {density} dpi")
+
+
+inspect_targets(["Cloud sync", "Privacy", "Cameras", "Nearby", "Remote", "Card", "Library", "Tasks", "Settings"])
 cloud = button("Cloud sync")
 assert cloud[1] > 0 and cloud[3] > cloud[1]
 for node in nodes:
@@ -166,6 +185,7 @@ try:
     subprocess.run(["adb","shell","am","start","-W","-a","android.intent.action.MAIN",
                     "-c","android.intent.category.LAUNCHER","-n",component],check=True)
     wait_for("Cloud sync")
+    inspect_targets(["Cloud sync", "Privacy", "Cameras"])
     for name in ["Cloud sync", "Privacy", "Cameras"]:
         left, top, right, bottom = button(name)
         assert 0 <= left < right <= width and 0 <= top < bottom <= height, name
