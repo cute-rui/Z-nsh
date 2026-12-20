@@ -1,0 +1,765 @@
+//! Incremental SQLite index. Authoritative edits stay beside the original.
+use crate::{
+    bounded,
+    imaging::{self, Output},
+    install, relative,
+};
+use anyhow::{ensure, Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha1::{Digest, Sha1};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs,
+    io::{BufReader, Read},
+    path::{Path, PathBuf},
+    time::UNIX_EPOCH,
+};
+
+#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+#[serde(default)]
+pub struct Filter {
+    pub folder: String,
+    pub children: bool,
+    pub query: String,
+    pub format: String,
+    pub rating: Option<i64>,
+    pub label: Option<i64>,
+    pub protected: Option<bool>,
+    pub iptc: Option<bool>,
+    pub sort: String,
+    pub descending: bool,
+    pub camera: String,
+    pub lens: String,
+    pub since: String,
+    pub until: String,
+    pub offset: usize,
+    pub album: String,
+}
+
+pub struct Catalog {
+    pub(crate) root: PathBuf,
+    pub(crate) db: Connection,
+    cache: PathBuf,
+}
+fn stamp(path: &Path) -> Result<i64> {
+    Ok(path
+        .metadata()?
+        .modified()?
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+        .min(i64::MAX as u128) as i64)
+}
+fn format(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "jpg" | "jpeg" | "mpo" => Some("JPEG"),
+        "nef" | "nrw" | "nefx" | "dng" | "arw" | "cr2" | "cr3" | "raf" | "orf" | "rw2" => {
+            Some("RAW")
+        }
+        "heif" | "heic" => Some("HEIF"),
+        "png" => Some("PNG"),
+        "webp" => Some("WebP"),
+        "bmp" => Some("BMP"),
+        "tif" | "tiff" => Some("TIFF"),
+        "mov" | "mp4" | "m4v" | "avi" | "mkv" => Some("Video"),
+        "wav" => Some("Audio"),
+        _ => None,
+    }
+}
+pub fn empty_document() -> Value {
+    json!({"schema":2,"editor":"Z-nsh/2"})
+}
+
+fn read_doc(path: &Path) -> Result<Value> {
+    if !path.try_exists()? {
+        return Ok(empty_document());
+    }
+    let doc = nx_core::sidecar_value(&bounded(path, 256 << 10)?)?;
+    nx_core::guard_document(&doc)?;
+    nx_core::decode_sidecar(doc.clone())?;
+    Ok(doc)
+}
+
+fn metadata(path: &Path) -> Result<Value> {
+    let mut head = [0; 65536];
+    let mut file = fs::File::open(path)?;
+    let n = file.read(&mut head)?;
+    let digest = format!("{:x}", Sha1::digest(&head[..n]));
+    let (w, h) = image::image_dimensions(path).unwrap_or_default();
+    let mut record = json!({"width":w,"height":h,"sha1_head":digest});
+    if path.metadata()?.len() > 500_000_000 {
+        return Ok(record);
+    }
+    let mut stream = BufReader::new(fs::File::open(path)?);
+    if let Ok(exif) = exif::Reader::new().read_from_container(&mut stream) {
+        use exif::{In, Tag};
+        for (key, tag) in [
+            ("camera", Tag::Model),
+            ("lens", Tag::LensModel),
+            ("shot_at", Tag::DateTimeOriginal),
+            ("make", Tag::Make),
+            ("aperture", Tag::FNumber),
+            ("whiteBalance", Tag::WhiteBalance),
+            ("exposure", Tag::ExposureTime),
+            ("scene", Tag::SceneCaptureType),
+            ("flash", Tag::Flash),
+            ("digitalZoom", Tag::DigitalZoomRatio),
+            ("gpsLatitude", Tag::GPSLatitude),
+            ("gpsLongitude", Tag::GPSLongitude),
+            ("gpsLatitudeRef", Tag::GPSLatitudeRef),
+            ("gpsLongitudeRef", Tag::GPSLongitudeRef),
+        ] {
+            if let Some(field) = exif.get_field(tag, In::PRIMARY) {
+                let val = field.display_value().with_unit(&exif).to_string();
+                record[key] = json!(val.trim_matches('"'));
+            }
+        }
+        if let Some(iso) = exif
+            .get_field(Tag::PhotographicSensitivity, In::PRIMARY)
+            .and_then(|f| f.value.get_uint(0))
+        {
+            record["iso"] = json!(iso)
+        }
+        for (key, tag) in [("shutter", Tag::ExposureTime), ("focal", Tag::FocalLength)] {
+            if let Some(exif::Value::Rational(v)) =
+                exif.get_field(tag, In::PRIMARY).map(|f| &f.value)
+            {
+                if let Some(r) = v.first() {
+                    record[key] = json!(r.to_f64());
+                }
+            }
+        }
+    }
+    Ok(record)
+}
+
+fn subdir(parent: &Path, name: &str) -> Result<PathBuf> {
+    let path = parent.join(name);
+    ensure!(
+        !path.is_symlink(),
+        "Unexpected symbolic link in library data"
+    );
+    fs::create_dir_all(&path)?;
+    Ok(path)
+}
+
+impl Catalog {
+    pub fn open(root: &Path) -> Result<Self> {
+        let root = root.canonicalize()?;
+        ensure!(root.is_dir(), "Select a library directory");
+        let state = subdir(&root, ".znsh")?;
+        let path = state.join("library.db");
+        ensure!(!path.is_symlink(), "Unexpected link for library.db");
+        let db = Connection::open_with_flags(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_CREATE
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        ensure!(
+            version <= 1,
+            "Newer library.db. Open this library with an updated workstation."
+        );
+        db.execute_batch(
+            "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;",
+        )?;
+        if version < 1 {
+            if db.query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='table'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )? > 0
+            {
+                let backup = state.join("library-v0.db");
+                ensure!(
+                    !backup.exists() && !backup.is_symlink(),
+                    "Backup already exists"
+                );
+                db.backup("main", backup, None)?;
+            }
+            let tx = db.unchecked_transaction()?;
+            tx.execute_batch(include_str!("catalog.sql"))?;
+            tx.commit()?;
+        }
+        db.execute(
+            "UPDATE task SET state='interrupted' WHERE state='running'",
+            [],
+        )?;
+        let cache = subdir(&state, "Cache")?;
+        let library = Self { root, db, cache };
+        library.recover()?;
+        Ok(library)
+    }
+
+    pub fn scan(&mut self, mut progress: impl FnMut(usize) -> bool) -> Result<usize> {
+        let generation: i64 = self.db.query_row(
+            "SELECT coalesce(max(generation),0)+1 FROM folder",
+            [],
+            |r| r.get(0),
+        )?;
+        let mut pending = vec![(String::new(), None::<i64>)];
+        let mut count = 0;
+        while let Some((folder, parent)) = pending.pop() {
+            let dir = if folder.is_empty() {
+                self.root.clone()
+            } else {
+                relative(&self.root, &folder)?
+            };
+            let entries = fs::read_dir(&dir)?.collect::<std::io::Result<Vec<_>>>()?;
+            let mut sides = HashMap::<String, Vec<String>>::new();
+            let mut jpeg = HashMap::<String, String>::new();
+            let mut photos = Vec::new();
+            let folder_id:i64=self.db.query_row("INSERT INTO folder(path,parent_id,mtime,generation) VALUES(?,?,?,?)
+                ON CONFLICT(path) DO UPDATE SET parent_id=excluded.parent_id,mtime=excluded.mtime,generation=excluded.generation RETURNING id",
+                params![folder,parent,stamp(&dir)?,generation],|r|r.get(0))?;
+            for entry in entries {
+                let ty = entry.file_type()?;
+                let Ok(name) = entry.file_name().into_string() else {
+                    continue;
+                };
+                if ty.is_symlink() || name.starts_with('.') {
+                    continue;
+                }
+                let name = if folder.is_empty() {
+                    name
+                } else {
+                    format!("{folder}/{name}")
+                };
+                if ty.is_dir() {
+                    pending.push((name, Some(folder_id)));
+                    continue;
+                }
+                if !ty.is_file() {
+                    continue;
+                }
+                let file = entry.path();
+                let stem = file
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_ascii_lowercase();
+                if file
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("nxs"))
+                {
+                    sides.entry(stem).or_default().push(name);
+                } else if let Some(kind) = format(&file) {
+                    if kind == "JPEG" {
+                        jpeg.insert(stem.clone(), name.clone());
+                    }
+                    photos.push((name, stem, kind));
+                }
+            }
+            for batch in photos.chunks(100) {
+                if !progress(count) {
+                    anyhow::bail!("Indexing paused")
+                }
+                let tx = self.db.transaction()?;
+                for (path, stem, kind) in batch {
+                    let choices = sides.get(stem);
+                    let side = choices.and_then(|v| v.first()).cloned().unwrap_or_else(|| {
+                        Path::new(jpeg.get(stem).unwrap_or(path))
+                            .with_extension("nxs")
+                            .to_string_lossy()
+                            .into_owned()
+                    });
+                    let src = relative(&self.root, path)?;
+                    let file = relative(&self.root, &side)?;
+                    let mtime = stamp(&src)?;
+                    let size = src.metadata()?.len();
+                    let stime = if file.try_exists()? { stamp(&file)? } else { 0 };
+                    let old=tx.query_row("SELECT mtime,size,sidecar_mtime,exif,document,sidecar,problem FROM file WHERE path=?",[path],
+                        |r|Ok((r.get::<_,i64>(0)?,r.get::<_,u64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,Option<String>>(6)?))).optional()?;
+                    let ambiguous = choices.is_some_and(|v| v.len() > 1);
+                    if old.as_ref().is_some_and(|v| {
+                        v.0 == mtime && v.1 == size && v.2 == stime && v.5 == side && v.6.is_none()
+                    }) && !ambiguous
+                    {
+                        tx.execute(
+                            "UPDATE file SET generation=? WHERE path=?",
+                            params![generation, path],
+                        )?;
+                        continue;
+                    }
+                    let exif = match &old {
+                        Some(v) if v.0 == mtime && v.1 == size => {
+                            serde_json::from_str::<Value>(&v.3)?
+                        }
+                        _ => metadata(&src)?,
+                    };
+                    let (doc, problem) = if ambiguous {
+                        (empty_document(), Some("Ambiguous sidecars"))
+                    } else {
+                        match read_doc(&file) {
+                            Ok(doc) if doc["schema"].as_u64().unwrap_or_default() > 2 => {
+                                (doc, Some("Newer sidecar"))
+                            }
+                            Ok(doc) => (doc, None),
+                            Err(_) => (empty_document(), Some("Invalid sidecar")),
+                        }
+                    };
+                    if let Some(v) = &old {
+                        if v.4 != doc.to_string() {
+                            tx.execute(
+                                "INSERT INTO event_log(kind,path) VALUES('sidecar-changed',?)",
+                                [path],
+                            )?;
+                        }
+                    }
+                    let name = src.file_name().unwrap_or_default().to_string_lossy();
+                    tx.execute("INSERT INTO file(folder_id,path,name,stem,size,mtime,format,exif,shot_at,width,height,sha1_head,camera,lens,iso,shutter,focal,sidecar,sidecar_mtime,document,generation,problem)
+                        VALUES(?,?,?,?,?,?,?,?,json_extract(?8,'$.shot_at'),json_extract(?8,'$.width'),json_extract(?8,'$.height'),json_extract(?8,'$.sha1_head'),json_extract(?8,'$.camera'),json_extract(?8,'$.lens'),json_extract(?8,'$.iso'),json_extract(?8,'$.shutter'),json_extract(?8,'$.focal'),?,?,?,?,?)
+                        ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,exif=excluded.exif,shot_at=excluded.shot_at,width=excluded.width,height=excluded.height,
+                        sha1_head=excluded.sha1_head,camera=excluded.camera,lens=excluded.lens,iso=excluded.iso,shutter=excluded.shutter,focal=excluded.focal,sidecar=excluded.sidecar,
+                        sidecar_mtime=excluded.sidecar_mtime,document=excluded.document,generation=excluded.generation,problem=excluded.problem",
+                        params![folder_id,path,name.as_ref(),stem,size,mtime,kind,exif.to_string(),side,stime,doc.to_string(),generation,problem])?;
+                }
+                count += batch.len();
+                tx.commit()?;
+            }
+        }
+        let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM file WHERE generation<>?", [generation])?;
+        tx.execute("DELETE FROM folder WHERE generation<>?", [generation])?;
+        tx.execute_batch("DELETE FROM relation WHERE kind='raw-jpeg';
+            INSERT INTO relation(a_id,b_id,kind) SELECT a.id,b.id,'raw-jpeg' FROM file a JOIN file b ON a.folder_id=b.folder_id AND a.stem=b.stem WHERE a.format='RAW' AND b.format='JPEG';
+            UPDATE file SET rating=json_extract(document,'$.rating'), label=json_extract(document,'$.label'), protected=coalesce(json_extract(document,'$.protect'),0),
+                iptc=(json_type(document,'$.headline') IS NOT NULL OR json_type(document,'$.subject') IS NOT NULL OR json_type(document,'$.caption') IS NOT NULL OR json_type(document,'$.rights') IS NOT NULL OR json_type(document,'$.author') IS NOT NULL);")?;
+        tx.commit()?;
+        self.load_albums()?;
+        progress(count);
+        Ok(count)
+    }
+
+    pub fn favorite(&self, folder: &str) -> Result<()> {
+        ensure!(
+            self.db.execute(
+                "UPDATE folder SET favorite=1-favorite WHERE path=?",
+                [folder]
+            )? == 1,
+            "Missing folder"
+        );
+        Ok(())
+    }
+
+    fn load_albums(&self) -> Result<()> {
+        let path = relative(&self.root, "albums")?;
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute("DELETE FROM album", [])?;
+        if path.is_dir() {
+            for entry in fs::read_dir(path)? {
+                let entry = entry?;
+                if !entry.file_type()?.is_file()
+                    || !entry.file_name().to_string_lossy().ends_with(".json")
+                {
+                    continue;
+                }
+                let Ok(v) = serde_json::from_slice::<Value>(&bounded(&entry.path(), 8 << 20)?)
+                else {
+                    continue;
+                };
+                if let Some(name) = v["name"].as_str() {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO album(name,rule_json) VALUES(?,?)",
+                        params![name, v.to_string()],
+                    )?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn album(&self, name: &str, members: &[String], filter: Option<Filter>) -> Result<()> {
+        ensure!(
+            !name.contains('/') && !name.trim().is_empty(),
+            "Invalid album name"
+        );
+        let path = relative(&self.root, &format!("albums/{name}.json"))?;
+        let data = if let Some(mut criteria) = filter {
+            criteria.album.clear();
+            criteria.offset = 0;
+            json!({"name":name,"filter":criteria})
+        } else {
+            for item in members {
+                self.asset(item)?;
+            }
+            json!({"name":name,"members":members})
+        };
+        nx_core::guard_document(&data)?;
+        fs::create_dir_all(path.parent().unwrap())?;
+        install(&path, &serde_json::to_vec(&data)?)?;
+        self.load_albums()
+    }
+
+    pub fn page(&self, filter: &Filter) -> Result<Value> {
+        let mut f = filter.clone();
+        let mut members = None::<String>;
+        if !filter.album.is_empty() {
+            let rule: String = self.db.query_row(
+                "SELECT rule_json FROM album WHERE name=?",
+                [&filter.album],
+                |r| r.get(0),
+            )?;
+            let obj: Value = serde_json::from_str(&rule)?;
+            if obj["filter"].is_object() {
+                f = serde_json::from_value(obj["filter"].clone())?;
+                f.offset = filter.offset;
+            } else {
+                members = Some(obj["members"].to_string())
+            }
+        }
+        let order = match f.sort.as_str() {
+            "Rating" => "f.rating",
+            "Label" => "f.label",
+            "Capture" => "f.shot_at",
+            "Modified" => "f.mtime",
+            "Size" => "f.size",
+            "Type" => "f.format",
+            "ISO" => "f.iso",
+            "Shutter" => "f.shutter",
+            "Focal" => "f.focal",
+            _ => "f.name COLLATE NOCASE",
+        };
+        let direction = if f.descending { "DESC" } else { "ASC" };
+        let conditions=" FROM file f JOIN folder d ON f.folder_id=d.id
+            WHERE (d.path=?1 OR (?2 AND (?1='' OR substr(d.path,1,length(?1)+1)=?1||'/')))
+            AND (?3='' OR instr(lower(f.name),lower(?3))>0 OR instr(lower(f.document),lower(?3))>0 OR instr(lower(f.exif),lower(?3))>0)
+            AND (?4='' OR f.format=?4)
+            AND (?5 IS NULL OR f.rating>=?5) AND (?6 IS NULL OR f.label=?6)
+            AND (?7 IS NULL OR f.protected=?7) AND (?8 IS NULL OR f.iptc=?8)
+            AND (?9='' OR f.camera=?9) AND (?10='' OR f.lens=?10)
+            AND (?11='' OR f.shot_at>=?11) AND (?12='' OR f.shot_at<=?12)
+            AND (?13 IS NULL OR f.path IN (SELECT value FROM json_each(?13)))";
+        if members.is_some() {
+            f.folder.clear();
+            f.children = true;
+        }
+        let args = params![
+            f.folder,
+            f.children,
+            f.query,
+            f.format,
+            f.rating,
+            f.label,
+            f.protected,
+            f.iptc,
+            f.camera,
+            f.lens,
+            f.since,
+            f.until,
+            members
+        ];
+        let total = self
+            .db
+            .query_row(&format!("SELECT count(*){conditions}"), args, |r| {
+                r.get::<_, usize>(0)
+            })?;
+        let offset = f.offset.min(total.saturating_sub(1) / 48 * 48);
+        let sql=format!("SELECT f.path,f.name,f.size,f.format,f.document,f.exif,f.problem,EXISTS(SELECT 1 FROM relation WHERE a_id=f.id OR b_id=f.id)
+            {conditions} ORDER BY {order} {direction},f.path LIMIT 48 OFFSET {offset}");
+        let mut statement = self.db.prepare(&sql)?;
+        let mut cursor = statement.query(args)?;
+        let mut files = Vec::new();
+        while let Some(row) = cursor.next()? {
+            files.push(json!({
+                "path":row.get::<_,String>(0)?,"name":row.get::<_,String>(1)?,"bytes":row.get::<_,u64>(2)?,
+                "format":row.get::<_,String>(3)?,"edits":serde_json::from_str::<Value>(&row.get::<_,String>(4)?)?,
+                "exif":serde_json::from_str::<Value>(&row.get::<_,String>(5)?)?,"problem":row.get::<_,Option<String>>(6)?,"linked":row.get::<_,bool>(7)?
+            }));
+        }
+        let folders = self
+            .db
+            .prepare("SELECT path,favorite FROM folder ORDER BY favorite DESC,path")?
+            .query_map([], |r| {
+                Ok(json!({"path":r.get::<_,String>(0)?,"favorite":r.get::<_,bool>(1)?}))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let albums = self
+            .db
+            .prepare("SELECT name FROM album ORDER BY name")?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(
+            json!({"root":self.root,"files":files,"total":total,"offset":offset,"folders":folders,"albums":albums,"cache":self.usage()?}),
+        )
+    }
+
+    pub(crate) fn asset(&self, path: &str) -> Result<(String, Value)> {
+        let (side, doc, error): (String, String, Option<String>) = self.db.query_row(
+            "SELECT sidecar,document,problem FROM file WHERE path=?",
+            [path],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        if let Some(problem) = error {
+            anyhow::bail!(problem)
+        }
+        ensure!(
+            relative(&self.root, path)?.is_file(),
+            "Original unavailable"
+        );
+        let value = serde_json::from_str(&doc)?;
+        ensure!(
+            read_doc(&relative(&self.root, &side)?)? == value,
+            "The sidecar changed. Refresh the library first."
+        );
+        Ok((side, value))
+    }
+
+    /// Each sidecar is staged once, even if both members of a RAW pair are selected.
+    pub fn edit(&self, paths: &[String], patch: &Value, action: &str) -> Result<usize> {
+        ensure!(!paths.is_empty(), "Select a file");
+        let mut changes = BTreeMap::new();
+        for path in paths {
+            let (side, before) = self.asset(path)?;
+            if changes.contains_key(&side) {
+                continue;
+            }
+            let mut after = before.clone();
+            let mut history_id = None;
+            match action {
+                "reset" => {
+                    for field in ["adjust", "crop", "orientation", "styleId"] {
+                        after.as_object_mut().unwrap().remove(field);
+                    }
+                }
+                "edit" => merge(&mut after, patch)?,
+                "paste" => after["adjust"] = patch.clone(),
+                "undo" | "redo" => {
+                    let sql = if action == "undo" {
+                        "SELECT id,after_doc,before_doc FROM history WHERE sidecar=? AND applied=1 ORDER BY id DESC LIMIT 1"
+                    } else {
+                        "SELECT id,before_doc,after_doc FROM history WHERE sidecar=? AND applied=0 ORDER BY id LIMIT 1"
+                    };
+                    let (id, expected, target): (i64, String, String) = self
+                        .db
+                        .query_row(sql, [&side], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                        .optional()?
+                        .context("No history in this direction")?;
+                    ensure!(
+                        serde_json::from_str::<Value>(&expected)? == before,
+                        "The file changed outside this history"
+                    );
+                    history_id = Some(id);
+                    after = serde_json::from_str(&target)?;
+                }
+                _ => anyhow::bail!("Unknown editing operation"),
+            }
+            if history_id.is_none() {
+                after["schema"] = json!(2);
+                after["editor"] = json!("Z-nsh/2");
+            }
+            if before == after {
+                continue;
+            }
+            nx_core::sidecar_bytes(&after)?;
+            changes.insert(side, (before.to_string(), after.to_string(), history_id));
+        }
+        let tx = self.db.unchecked_transaction()?;
+        for (side, (before, after, id)) in &changes {
+            tx.execute(
+                "INSERT INTO pending(sidecar,expected,target,history_id,action) VALUES(?,?,?,?,?)",
+                params![side, before, after, id, action],
+            )?;
+        }
+        tx.commit()?;
+        self.recover()?;
+        Ok(changes.len())
+    }
+
+    fn recover(&self) -> Result<()> {
+        let pending = self
+            .db
+            .prepare("SELECT sidecar,expected,target,history_id,action FROM pending")?
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let tx = self.db.unchecked_transaction()?;
+        for (side, expected, target, id, action) in pending {
+            let path = relative(&self.root, &side)?;
+            let current = read_doc(&path)?;
+            let document: Value = serde_json::from_str(&target)?;
+            if current != document {
+                ensure!(
+                    current == serde_json::from_str::<Value>(&expected)?,
+                    "Recovery stopped because the sidecar changed"
+                );
+                nx_core::write_sidecar(&path, target.as_bytes())?;
+            }
+            if let Some(id) = id {
+                tx.execute(
+                    "UPDATE history SET applied=? WHERE id=?",
+                    params![action == "redo", id],
+                )?;
+            } else {
+                tx.execute("DELETE FROM history WHERE sidecar=? AND applied=0", [&side])?;
+                tx.execute(
+                    "INSERT INTO history(sidecar,before_doc,after_doc) VALUES(?,?,?)",
+                    params![side, expected, target],
+                )?;
+            }
+            let iptc = ["headline", "caption", "author", "rights", "subject"]
+                .iter()
+                .any(|k| document.get(*k).is_some());
+            tx.execute("UPDATE file SET document=?1,sidecar_mtime=?2,rating=json_extract(?1,'$.rating'),label=json_extract(?1,'$.label'),protected=coalesce(json_extract(?1,'$.protect'),0),iptc=?3 WHERE sidecar=?4",params![target,stamp(&path)?,iptc,side])?;
+            tx.execute("DELETE FROM pending WHERE sidecar=?", [&side])?;
+            tx.execute(
+                "INSERT INTO event_log(kind,path) VALUES(?,?)",
+                params![action, side],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn usage(&self) -> Result<u64> {
+        Ok(self
+            .db
+            .query_row("SELECT coalesce(sum(bytes),0) FROM cache", [], |r| r.get(0))?)
+    }
+    pub fn clear(&self, folder: &str) -> Result<()> {
+        let mut statement = self
+            .db
+            .prepare("SELECT key FROM cache WHERE ?1='' OR substr(path,1,length(?1)+1)=?1||'/'")?;
+        let keys = statement
+            .query_map([folder], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for key in keys {
+            self.remove_cache(&key)?;
+        }
+        Ok(())
+    }
+    fn remove_cache(&self, key: &str) -> Result<()> {
+        ensure!(
+            key.len() == 40 && key.bytes().all(|c| c.is_ascii_hexdigit()),
+            "Invalid cache key"
+        );
+        let file = self.cache.join(key);
+        if file.try_exists()? {
+            fs::remove_file(file)?;
+        }
+        self.db.execute("DELETE FROM cache WHERE key=?", [key])?;
+        Ok(())
+    }
+    pub fn cache_limit(&self, mb: u64) -> Result<()> {
+        ensure!(mb <= 1024 * 1024, "Cache limit is too large");
+        self.db.execute(
+            "INSERT OR REPLACE INTO option(name,value) VALUES('cache',?)",
+            [mb << 20],
+        )?;
+        self.prune()
+    }
+    fn prune(&self) -> Result<()> {
+        let limit = self
+            .db
+            .query_row("SELECT value FROM option WHERE name='cache'", [], |r| {
+                r.get::<_, u64>(0)
+            })
+            .optional()?
+            .unwrap_or(2 << 30);
+        let mut usage = self.usage()?;
+        if usage > limit {
+            let mut statement = self
+                .db
+                .prepare("SELECT key,bytes FROM cache ORDER BY used,key")?;
+            let rows = statement
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (key, n) in rows {
+                self.remove_cache(&key)?;
+                usage = usage.saturating_sub(n);
+                if usage <= limit {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn preview(&self, name: &str, edge: u32, before: bool) -> Result<Value> {
+        ensure!([256, 2048, 0].contains(&edge), "Unknown preview size");
+        let source = relative(&self.root, name)?;
+        let (_, mut document) = self.asset(name)?;
+        if before {
+            document = empty_document();
+        }
+        let key = format!(
+            "{:x}",
+            Sha1::digest(format!("v1:{name}:{}:{edge}:{document}", stamp(&source)?))
+        );
+        let file = self.cache.join(&key);
+        ensure!(!file.is_symlink(), "Unexpected cache link");
+        let cached = self
+            .db
+            .query_row(
+                "SELECT key FROM cache WHERE path=? AND edge=?",
+                params![name, edge],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?;
+        if !before && cached.as_ref() == Some(&key) && file.is_file() {
+            let data = bounded(&file, 32 << 20)?;
+            if let Ok(value) = serde_json::from_slice::<Value>(&data) {
+                self.db
+                    .execute("UPDATE cache SET used=unixepoch() WHERE key=?", [key])?;
+                return Ok(value);
+            }
+        }
+        let settings = Output {
+            size: if edge == 0 { "original" } else { "long" }.into(),
+            length: edge,
+            quality: if edge == 256 { 3 } else { 5 },
+            keep_icc: false,
+            ..Default::default()
+        };
+        let frame = imaging::render(&self.root, &source, &document, &settings)?;
+        let data = frame.encode(&settings)?;
+        let mut result = json!({"src":format!("data:image/jpeg;base64,{}",STANDARD.encode(data)),"width":frame.pixels.width(),"height":frame.pixels.height()});
+        if edge != 256 {
+            result["histogram"] = frame.histogram();
+        }
+        if !before && edge != 0 {
+            if let Some(old) = cached {
+                self.remove_cache(&old)?;
+            }
+            let bytes = serde_json::to_vec(&result)?;
+            install(&file, &bytes)?;
+            self.db.execute("INSERT OR REPLACE INTO cache(path,edge,key,bytes,used) VALUES(?,?,?,?,unixepoch())",params![name,edge,key,bytes.len()])?;
+            self.prune()?;
+        }
+        Ok(result)
+    }
+}
+
+fn merge(document: &mut Value, patch: &Value) -> Result<()> {
+    for (key, value) in patch.as_object().context("Expected a field patch")? {
+        ensure!(
+            !matches!(key.as_str(), "schema" | "editor"),
+            "This field is managed by the editor"
+        );
+        if value.is_null() {
+            document
+                .as_object_mut()
+                .context("Expected object")?
+                .remove(key);
+        } else if value.is_object() && document[key].is_object() {
+            merge(&mut document[key], value)?
+        } else {
+            document[key] = value.clone()
+        }
+    }
+    Ok(())
+}
