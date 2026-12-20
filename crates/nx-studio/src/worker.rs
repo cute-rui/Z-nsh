@@ -178,6 +178,33 @@ impl Worker {
                 session.edit(paths, &patch, "edit")?;
                 message = "White balance sampled".into();
             }
+            "appendLut" => {
+                ensure!(
+                    name.to_lowercase().ends_with(".cube") && !paths.is_empty(),
+                    "Select photos and a LUT"
+                );
+                let data = bounded(&relative(&session.root, name)?, 24 << 20)?;
+                nx_render::Cube::parse(std::str::from_utf8(&data)?).map_err(anyhow::Error::msg)?;
+                let mut seen = std::collections::HashSet::new();
+                for path in paths {
+                    let (side, doc) = session.asset(path)?;
+                    if !seen.insert(side) {
+                        continue;
+                    }
+                    let mut layers = doc["adjust"]["luts"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default();
+                    ensure!(layers.len() < 16, "Too many LUT layers");
+                    layers.push(json!({"path":name,"mode":"rgb","bypass":false}));
+                    session.edit(
+                        std::slice::from_ref(path),
+                        &json!({"adjust":{"luts":layers}}),
+                        "edit",
+                    )?;
+                }
+                message = "LUT added to edits".to_owned();
+            }
             "auto" | "rank" => {
                 ensure!(!paths.is_empty(), "Select photos first");
                 let rank = request.action == "rank";

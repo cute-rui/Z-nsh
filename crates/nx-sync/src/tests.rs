@@ -591,7 +591,7 @@ fn recovery_image_import_round_trips_without_polling_secrets() {
 #[test]
 #[ignore = "requires a private, disposable Secret Service session on the PR runner"]
 fn credential_service_round_trip() -> Result<()> {
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
     assert_eq!(
         std::env::var("NX_KEYRING_FIXTURE").as_deref(),
         Ok("isolated")

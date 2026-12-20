@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+nx-render = { path = "../nx-render" }
 nx-contract = { path = "../nx-contract" }
 nx-core = { path = "../nx-core" }
 sha2 = "0.10.9"

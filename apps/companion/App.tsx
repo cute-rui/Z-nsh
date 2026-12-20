@@ -46,6 +46,7 @@ function Companion() {
   let body!: ScrollRef;
   const frame = signal<Data|null>(null);
   const grid = signal(false);
+  const frozen = signal(false);
   const frameWidth = signal(240);
   const elapsed = signal(0);
   let tap = [0,0];
@@ -183,7 +184,8 @@ function Companion() {
         acknowledged = event.recording ? Date.now() : 0; elapsed.set(0);
         if (!event.recording) state.set({...state(),unknownRecording:false});
       }
-      if (event.live === false || event.connected === false) frame.set(null);
+      if (event.live === false || event.connected === false) {frame.set(null);frozen.set(false);}
+      if (event.snapshot) local("scan");
       if (event.live && tab() !== "Remote" && !event.recording) doCamera("live",{on:false});
       if (event.connected === false) {
         state.set({...state(), live:false,recording:false, liveControls:null, files: [], controls: [], info: null, queue: null, remaining: 0, heartbeat:null, clock:"",presets:[]});
@@ -234,7 +236,7 @@ function Companion() {
   const viewTimer = setInterval(() => {
     if (state().live && tab()==="Remote") {
       const packet=camera.command("frame");
-      if (packet) frame.set(JSON.parse(packet));
+      if (packet && !frozen()) frame.set(JSON.parse(packet));
       if (state().recording) elapsed.set(Math.max(0,Math.floor((Date.now()-acknowledged)/1000)));
     }
   },33);
@@ -404,7 +406,7 @@ function Companion() {
                 onLayout={({bounds}) => {if (bounds.size.width>0) frameWidth.set(bounds.size.width);}}
                 onTouchStart={e => {tap = [e.locationX,e.locationY];}}
                 onPress={() => {
-                  if (frame()?.position && state().liveControls.position) doCamera("focus",{
+                  if (!frozen() && frame()?.position && state().liveControls.position) doCamera("focus",{
                     x:tap[0]/frameWidth(), y:tap[1]/(frameWidth()*frame()!.height/frame()!.width)
                   });
                 }}>
@@ -415,7 +417,27 @@ function Companion() {
                   top:n*frameWidth()*frame()!.height/frame()!.width/3,width:"100%",height:1,backgroundColor:"#ffffff",opacity:0.6}} />) : null}
               </View> : <Text style={note}>{t("Waiting for preview")}</Text>}
               {frame() ? <Text style={note}>{frame()!.width + " × " + frame()!.height +
-                (frame()!.position && state().liveControls.position ? " · " + t("Tap to focus") : "")}</Text> : null}
+                (frame()!.position && !frozen() && state().liveControls.position ? " · " + t("Tap to focus") : "")+
+                " · "+t("Processing")+" "+frame()!.processingMs+" ms"}</Text> : null}
+              {frame()?.histogram?<View style={{height:55,flexDirection:"row",alignItems:"flex-end",backgroundColor:"#17302d",gap:1}}>
+                {frame()!.histogram.map((count:number)=><View style={{flex:1,backgroundColor:"#8cd7bc",
+                  height:50*Math.sqrt(count/Math.max(1,...frame()!.histogram))}}/>)}
+              </View>:null}
+              <View style={row}>
+                {["Original","Histogram","Zebra","FalseColor","Peaking"].map(mode=>
+                  <Button text={mode==="FalseColor"?"False color":mode} active={state().monitor===mode} press={()=>{
+                    frozen.set(false);doCamera("monitor",{mode});
+                  }}/>)}
+              </View>
+              {field("look","Library LUT · .cube")}
+              <View style={row}>
+                {["Look","Compare"].map(mode=><Button text={mode==="Compare"?"Split LUT":"View LUT"} active={state().monitor===mode} press={()=>{
+                  frozen.set(false);doCamera("monitor",{mode,path:get("look").trim()});
+                }}/>)}
+                {frame()?.src?<Button text={frozen()?"Resume":"Freeze frame"} press={()=>frozen.set(!frozen())}/>:null}
+                {frozen()&&frame()?.src?<Button text="Save preview copy" press={()=>doCamera("saveView",{src:frame()!.src})}/>:null}
+              </View>
+              {state().snapshot?<Text style={note}>{"Monitor/"+state().snapshot}</Text>:null}
               <View style={row}>
                 {state().liveControls.autofocus ? <Button text="Autofocus" press={() => doCamera("focus")} /> : null}
                 {state().liveControls.record && !state().unknownRecording ?
@@ -581,7 +603,6 @@ function Companion() {
             <View style={row}>
               <Button text="View / Compare" active press={() => view(false)} />
               <Button text="Deselect" press={() => {paths.set([]); viewer.set([]);}} />
-              <Button text={original()?.edits.protect?"Unprotect":"Protect"} press={()=>local("edit",{patch:{protect:!original()?.edits.protect}})} />
               <Button text="Undo" press={() => local("undo")} />
               <Button text="Redo" press={() => local("redo")} />
             </View>
@@ -625,6 +646,16 @@ function Companion() {
             <Button text="Rank by sharpness" press={() => local("rank")} />
             {scores().filter(([name]) => paths().includes(name)).map(([name,value]) =>
               <Button literal text={name + "  ·  " + value.toFixed(1)} press={() => {paths.set([name]);view(false);}} />)}
+            {field("look","Library LUT · .cube")}
+            <View style={row}>
+              <Button text="Add LUT to edits" press={()=>{
+                const path=get("look").trim();
+                if(!path.toLowerCase().endsWith(".cube")){error.set(t("Library LUT · .cube"));return;}
+                local("appendLut",{name:path});
+                if(viewer().length)view(full());
+              }}/>
+              <Button text="Clear LUTs" press={()=>changePhoto({adjust:{luts:null}})}/>
+            </View>
             {field("presetName", "Adjustment set name")}
             <Button text="Apply preset" press={() => local("applyPreset", {name: get("presetName")})} />
             {["headline","caption","rights","author","subject"].map(k => <View style={{gap: 6}}>

@@ -73,7 +73,7 @@ pub struct Frame {
     pub area: Option<Area>,
 }
 impl Frame {
-    fn parse(data: Vec<u8>) -> Result<Self> {
+    pub(crate) fn parse(data: Vec<u8>) -> Result<Self> {
         let header = data
             .windows(3)
             .take(65536)

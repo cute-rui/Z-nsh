@@ -111,7 +111,7 @@ struct Worker<P: Platform> {
     events: mpsc::SyncSender<String>,
     stop: Arc<AtomicBool>,
     cancelling: Arc<AtomicBool>,
-    frame: Arc<Mutex<Option<String>>>,
+    monitor: crate::monitor::Monitor,
     photos: Vec<Photo>,
     card_revision: u64,
     settings: BTreeMap<u16, i64>,
@@ -385,7 +385,8 @@ impl<P: Platform> Worker<P> {
     }
     fn reset_frame(&mut self) {
         self.focus_area = None;
-        self.frame.lock().unwrap().take();
+        self.monitor.reset();
+        self.send(json!({"monitor":"Original"}));
         self.bad_frames = 0;
     }
     fn preview(&mut self, on: bool) -> Result<()> {
@@ -415,9 +416,7 @@ impl<P: Platform> Worker<P> {
             Ok(frame) => {
                 self.bad_frames = 0;
                 self.focus_area = frame.area;
-                let frame = json!({"src":format!("data:image/jpeg;base64,{}",STANDARD.encode(frame.jpeg)),
-                    "width":frame.width,"height":frame.height,"position":frame.area.is_some()});
-                *self.frame.lock().unwrap() = Some(frame.to_string());
+                self.monitor.submit(frame);
                 Ok(())
             }
             Err(e) if network_error(&e) => Err(e),
@@ -654,6 +653,38 @@ impl<P: Platform> Worker<P> {
                 }
                 self.settings()?;
                 self.status("Camera preset verified");
+            }
+            "saveView" => {
+                ensure!(self.live, "Start live view first");
+                let data = text("src")
+                    .strip_prefix("data:image/jpeg;base64,")
+                    .context("Choose a preview frame")?;
+                ensure!(data.len() <= 16 << 20, "Preview exceeds size limit");
+                let frame = crate::live::Frame::parse(STANDARD.decode(data)?)?;
+                let root = self.dir.parent().context("Open a library")?;
+                let folder = root.join("Monitor");
+                ensure!(!folder.is_symlink(), "Invalid monitor directory");
+                fs::create_dir_all(&folder)?;
+                let mut staged = tempfile::NamedTempFile::new_in(&folder)?;
+                staged.write_all(&frame.jpeg)?;
+                staged.as_file().sync_all()?;
+                let name = format!(
+                    "Monitor-{}.jpg",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)?
+                        .as_millis()
+                );
+                staged.persist_noclobber(folder.join(&name))?;
+                self.send(json!({"snapshot":name,"status":"Saved preview in Monitor"}));
+            }
+            "monitor" => {
+                ensure!(self.live, "Start live view first");
+                self.monitor.set(
+                    self.dir.parent().context("Open a library")?,
+                    text("mode"),
+                    text("path"),
+                )?;
+                self.send(json!({"monitor":text("mode")}));
             }
             "browse" => self.browse(number("offset")?.try_into()?)?,
             "deleteFile" | "protectFile" => {
@@ -988,7 +1019,7 @@ impl Controller {
             restore_view: false,
             interactive: true,
             next_frame: Instant::now(),
-            frame: frame.clone(),
+            monitor: crate::monitor::Monitor::new(frame.clone()),
             focus_area: None,
             bad_frames: 0,
             movie_ack: false,
