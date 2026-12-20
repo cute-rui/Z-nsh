@@ -149,3 +149,16 @@ try:
 finally:
     subprocess.run(["adb","shell","cmd","uimode","night","no"])
     subprocess.run(["adb","shell","settings","put","system","font_scale","1.0"])
+
+# Leave the production application unmodified. Only the separate test APK can
+# populate the disposable emulator's private library.
+subprocess.run(["bash","apps/companion/android/tests/gallery-fixture.sh"],check=True)
+subprocess.run(["adb","shell","am","start","-W","-a","android.intent.action.MAIN",
+                "-c","android.intent.category.LAUNCHER","-n",component],check=True)
+wait_for("Cameras")
+tap("Library")
+wait_for("Local library  ·  1000")
+time.sleep(2)
+sys.path.insert(0,os.path.join(os.path.dirname(__file__),"tests"))
+from gallery import profile
+profile(pkg,width,height)

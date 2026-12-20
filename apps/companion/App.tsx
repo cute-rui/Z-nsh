@@ -917,7 +917,9 @@ function Companion() {
             </View> : <View style={row}>
               {page().files.map((f: Data) => <View role="button" focusable focusVisibleStyle={focusRing()} accessibilityLabel={f.name+" · "+f.format} accessibilityState={{selected:paths().includes(f.path)}} onPress={() => paths.set(toggle(paths(), f.path))}
                 style={{width: 145, padding: 6, borderRadius: 9, gap: 4, backgroundColor: paths().includes(f.path) ? palette().selection : palette().inset}}>
-                {thumbnails()[f.path] ? <Image src={thumbnails()[f.path]} style={{width: 133, height: 100, objectFit: "contain"}} /> : null}
+                <View style={{width:133,height:100}}>
+                  {thumbnails()[f.path] ? <Image src={thumbnails()[f.path]} style={{width: 133, height: 100, objectFit: "contain"}} /> : null}
+                </View>
                 <Text style={note()}>{f.name}</Text>
                 {f.format==="HEIF"&&!thumbnails()[f.path]?<Text style={note()}>{t("HEIF needs a compatible system decoder")}</Text>:null}
                 <Text style={note()}>{(f.edits.rating || 0) + " ★   " + (f.linked ? "RAW + JPEG" : f.format)}</Text>

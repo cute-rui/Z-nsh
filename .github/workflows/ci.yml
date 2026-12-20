@@ -240,6 +240,8 @@ jobs:
             android-home.png
             android-startup.json
             android-large-dark.png
+            android-grid.png
+            android-gallery.json
             android-crash.txt
           if-no-files-found: ignore
 
