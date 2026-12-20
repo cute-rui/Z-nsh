@@ -139,18 +139,27 @@ impl Worker {
                 let count = session.apply_names(paths, &request.pattern, &request.token)?;
                 message = format!("Updated {count} filenames");
             }
-            "localTrash" | "restoreLocal" | "trashLocal" => {
+            "localTrash" | "restoreLocal" | "trashLocal" | "trashUploaded" => {
                 ensure!(
                     session.root == request.root,
                     "Open the original library to manage its trash"
                 );
                 match request.action.as_str() {
-                    "trashLocal" => {
+                    "trashLocal" | "trashUploaded" => {
                         ensure!(
                             paths.len() == 1 && selected()? == name,
                             "Confirm one selected file"
                         );
-                        session.move_to_trash(name)?;
+                        if request.action == "trashUploaded" {
+                            session.trash_uploaded(
+                                name,
+                                request.patch["digest"]
+                                    .as_str()
+                                    .context("No upload receipt")?,
+                            )?;
+                        } else {
+                            session.move_to_trash(name)?;
+                        }
                         message = "Moved to local trash".into();
                     }
                     "restoreLocal" => {

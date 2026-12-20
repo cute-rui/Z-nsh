@@ -110,6 +110,8 @@ struct Job {
     next: u64,
     error: String,
     completed: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    uploaded_sha256: String,
     #[serde(default)]
     page: Option<String>,
 }
@@ -217,6 +219,7 @@ struct Control {
     stop: AtomicBool,
     sent: AtomicU64,
     page: Mutex<Option<String>>,
+    uploaded_sha256: Mutex<String>,
 }
 struct Progress {
     ctrl: Arc<Control>,
@@ -282,7 +285,9 @@ impl Progress {
             Mode::Put | Mode::Form | Mode::Tus | Mode::Cloud => &http::Http,
             Mode::Sftp | Mode::Ftps => &files::Files,
         };
-        plugin.put(&mut target, &mut data, self)
+        plugin.put(&mut target, &mut data, self)?;
+        *self.ctrl.uploaded_sha256.lock().unwrap() = target.sha256;
+        Ok(())
     }
 }
 trait UploadTarget {
@@ -388,6 +393,11 @@ impl Queue {
                 || !ids.insert(job.id.clone())
                 || !is_media(&job.path)
                 || job.retries > 4
+                || job.completed > 253_402_300_799
+                || (!job.uploaded_sha256.is_empty()
+                    && (job.state != State::Done
+                        || job.uploaded_sha256.len() != 64
+                        || !job.uploaded_sha256.bytes().all(|c| c.is_ascii_hexdigit())))
                 || job.bytes == 0
                 || job.path.len() > 2048
                 || job.host.len() > 512
@@ -468,6 +478,7 @@ impl Queue {
                 next: 0,
                 error: String::new(),
                 completed: 0,
+                uploaded_sha256: String::new(),
                 page: None,
             });
         }
@@ -570,6 +581,7 @@ impl Queue {
             if result.is_ok() {
                 job.sent = job.bytes;
                 job.completed = now();
+                job.uploaded_sha256 = std::mem::take(&mut *c.uploaded_sha256.lock().unwrap());
                 job.page = c.page.lock().unwrap().take();
                 job.state = State::Done;
             }
@@ -608,6 +620,7 @@ impl Queue {
                 stop: AtomicBool::new(false),
                 sent: AtomicU64::new(0),
                 page: Mutex::new(None),
+                uploaded_sha256: Mutex::new(String::new()),
             });
             let progress = Progress {
                 ctrl: ctrl.clone(),

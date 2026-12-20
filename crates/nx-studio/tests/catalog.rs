@@ -251,7 +251,12 @@ fn local_trash_preserves_shared_edits_and_never_overwrites_a_new_original() -> R
     assert!(original.exists());
     catalog.edit(&paths, &json!({"protect":false}), "edit")?;
     let before = fs::read(root.join("Port.nxs"))?;
-    catalog.move_to_trash("port.NEF")?;
+    use sha2::{Digest, Sha256};
+    assert!(catalog
+        .trash_uploaded("port.NEF", &format!("{:x}", Sha256::digest(b"other")))
+        .is_err());
+    assert!(original.exists());
+    catalog.trash_uploaded("port.NEF", &format!("{:x}", Sha256::digest(b"raw photo")))?;
     assert!(!original.exists());
     drop(catalog);
     let mut catalog = Catalog::open(root)?;

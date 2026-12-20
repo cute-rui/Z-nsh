@@ -458,9 +458,18 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
   );
 }
 
-type Upload = { page?:string,id:string, path:string, host:string, bytes:number, sent:number, state:string, error:string, retries:number };
+type Upload = { completed?:number,uploaded_sha256?:string,page?:string,id:string, path:string, host:string, bytes:number, sent:number, state:string, error:string, retries:number };
 type Outbox = { probe?:{error?:string,pin?:string,url?:string,busy?:boolean,trusted?:boolean}, root?:string, jobs?:Upload[], active?:string[], workers?:number, limit?:number, error?:string, state?:string, host?:string, accepted?:boolean };
-export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobile?:boolean}) {
+export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobile?:boolean,library?:(action:string,options:Record<string,any>)=>void}) {
+  const cleanupId=signal("");
+  const eligible=(job:Upload)=>!!props.library && status().root===props.root &&
+    job.state==="Done" && !!job.uploaded_sha256 && !(status().jobs||[]).some(j=>
+      j.path===job.path && !["Done","Cancelled"].includes(j.state));
+  function moveUploaded(job:Upload){
+    if(!eligible(job)||cleanupId()!==job.id)return;
+    cleanupId.set("");
+    props.library?.("trashUploaded",{root:props.root,name:job.path,paths:[job.path],patch:{digest:job.uploaded_sha256}});
+  }
   const status=signal<Outbox>({});
   const expanded=signal(false);
   const message=signal("");
@@ -525,7 +534,7 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
   function poll(){
     if(useLogin()&&pendingAuth())account("status");
     if (root!==props.root) {
-      clear(); status.set({}); root=props.root;
+      clear(); cleanupId.set(""); status.set({}); root=props.root;
       send("open");
     }
     if (!props.root) return;
@@ -668,6 +677,12 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
     {(status().jobs||[]).map(job=><View style={{gap:6,padding:8,backgroundColor:palette().surface,borderRadius:6}}>
       <Text style={heading()}>{job.path}</Text>
       <Text style={note()}>{job.host}</Text>
+      {job.state==="Done"&&job.completed?<Text style={note()}>{t("Uploaded")+" · "+new Date(job.completed*1000).toISOString()}</Text>:null}
+      {eligible(job)?cleanupId()===job.id?<View style={{gap:6}}>
+        <Text style={{...note(),color:palette().danger}}>{t("Check the remote copy before moving this original to local trash. Synced media may download again.")}</Text>
+        <Action danger text="Confirm move to local trash" press={()=>moveUploaded(job)}/>
+        <Action text="Keep original" press={()=>cleanupId.set("")}/>
+      </View>:<Action text="Review local copy" press={()=>cleanupId.set(job.id)}/>:null}
       {job.state==="Done"&&job.page?<Text selectable style={note()}>{job.page}</Text>:null}
       <Text style={note()}>{t(job.state)+"   "+Math.floor(job.sent*100/job.bytes)+"%   ·   "+t("Retry")+" "+job.retries}</Text>
       {job.error?<Text style={note()}>{t(messages[job.error]||job.error)}</Text>:null}

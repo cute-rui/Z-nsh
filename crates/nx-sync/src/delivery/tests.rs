@@ -180,7 +180,14 @@ fn put_form_retry_policy_and_redirect_refusal() -> Result<()> {
         drive(&mut q)?;
         assert_eq!(q.jobs[0].state, state, "code {code}");
         if state != State::Done {
+            assert!(q.jobs[0].uploaded_sha256.is_empty());
             command(&mut q, "cancel", 0)?;
+        } else {
+            let expected = format!("{:x}", Sha256::digest(b"pixels"));
+            assert_eq!(q.snapshot()["jobs"][0]["uploaded_sha256"], expected);
+            drop(q);
+            q = Queue::open(dir.path(), Arc::new(MockVault::default()))?;
+            assert_eq!(q.jobs[0].uploaded_sha256, expected);
         }
         command(&mut q, "clear", 0)?;
         worker.join().unwrap();

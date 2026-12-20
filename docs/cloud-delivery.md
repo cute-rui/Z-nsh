@@ -19,3 +19,9 @@ Parts start at one and carry 8 MiB each except the last. The client streams each
 Allowed visibility values are `private`, `unlisted` and `public`. Keep the page URL free of bearer credentials, query parameters and fragments. The queue retains the page in local task history. Use authorization on the page itself for private content.
 
 A provider that only supports a proprietary upload API requires a compatible gateway. The PR fixture implements this contract on loopback, interrupts the second part, reopens the queue, and verifies the bytes and final private-page receipt.
+
+## Local copies
+
+A completed task records the upload time, the source digest and any returned page. Check the remote copy independently before using **Review local copy**. Confirmation moves only that file into the library's local trash. The catalog rejects protected files and originals whose current digest differs from the upload receipt. A partner photograph and its shared sidecar stay in place. Previous jobs without a digest cannot use this shortcut. An offline sync policy may download a local copy again.
+
+**Clear task** removes the local upload record. It has no effect on the original or the remote delivery.

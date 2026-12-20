@@ -61,6 +61,14 @@ impl Catalog {
     }
 
     pub fn move_to_trash(&self, name: &str) -> Result<String> {
+        self.trash_original(name, None)
+    }
+
+    pub fn trash_uploaded(&self, name: &str, sha256: &str) -> Result<String> {
+        self.trash_original(name, Some(sha256))
+    }
+
+    fn trash_original(&self, name: &str, uploaded: Option<&str>) -> Result<String> {
         let source = relative(&self.root, name)?;
         let (size, changed): (u64, i64) =
             self.db
@@ -85,6 +93,12 @@ impl Catalog {
             sha256: hash(&source)?,
             removed: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
         };
+        if let Some(expected) = uploaded {
+            ensure!(
+                item.sha256 == expected,
+                "This file differs from the uploaded original"
+            );
+        }
         let temp = tempfile::Builder::new()
             .prefix("file-")
             .tempdir_in(self.bin()?)?;

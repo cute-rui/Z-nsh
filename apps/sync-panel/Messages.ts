@@ -3,6 +3,11 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Uploaded":["上传完成", "アップロード完了"],
+  "Check the remote copy before moving this original to local trash. Synced media may download again.":["移入本机回收站前请检查远端副本。已同步的媒体可能重新下载。", "端末のごみ箱へ移動する前に、転送先のファイルを確認してください。同期によって再ダウンロードされることがあります。"],
+  "Confirm move to local trash":["确认移入本机回收站", "端末のごみ箱へ移動する"],
+  "Keep original":["保留原件", "原本を残す"],
+  "Review local copy":["检查本机副本", "端末のコピーを確認"],
   "Current studio styles":["工作站内置风格", "ワークステーションのスタイル"],
   "Portrait":["人像", "ポートレート"],
   "Flat":["平面", "フラット"],

@@ -1243,7 +1243,7 @@ function Studio() {
               <Button text="Use current selection" press={()=>uploadOffset.set(-1)}/>
             </View>:null}
           </View>:null}
-          <UploadPanel bridge={cloud} root={page().root} paths={uploadOffset()>=0?incoming().slice(uploadOffset(),uploadOffset()+32):selected()} />
+          <UploadPanel library={submit} bridge={cloud} root={page().root} paths={uploadOffset()>=0?incoming().slice(uploadOffset(),uploadOffset()+32):selected()} />
             {batch().root===page().root ? <View style={row}>
               <Text style={small()}>{batch().summary}</Text>
               {batch().active?<Button text="Cancel exports" press={()=>submit("cancelExports")}/>:null}
