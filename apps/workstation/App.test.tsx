@@ -9,7 +9,8 @@ test("starts empty and exposes library workflows", async () => {
   await app.press("text:Open");
   expect(app.texts()).toContain("Enter an absolute folder path");
   for (const [tab, label] of [["Search", "Minimum rating"], ["Import", "Start import"],
-    ["Cache", "Clear folder previews"], ["Export", "Export selection"], ["Tasks", "No export tasks"]]) {
+    ["Cache", "Clear folder previews"], ["Export", "Export selection"], ["Tasks", "No export tasks"],
+    ["Print", "Print layout"], ["Video", "Video tools"], ["Show", "Slideshow"]]) {
     await app.press("text:" + tab);
     expect(app.texts()).toContain(label);
   }

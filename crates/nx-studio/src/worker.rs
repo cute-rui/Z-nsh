@@ -28,6 +28,8 @@ struct Request {
     name: String,
     patch: Value,
     output: Output,
+    sheet: crate::presentation::Sheet,
+    video: crate::presentation::VideoExport,
     target: PathBuf,
     import: Import,
     id: i64,
@@ -124,6 +126,27 @@ impl Worker {
                     obj.retain(|k, _| k == "styleId" || k == "adjust");
                     session.edit(paths, &patch, "preset")?;
                 }
+            }
+            "sheet" | "print" => {
+                let target = (request.action == "print").then_some(request.target.as_path());
+                let result = request.sheet.compose(session, paths, target, |i, n| {
+                    check("Preparing pages", i, n)
+                })?;
+                self.send(json!({"sheet":result}));
+                return Ok(());
+            }
+            "play" => {
+                let url = crate::presentation::playable(session, selected()?)?;
+                self.send(json!({"video":url}));
+                return Ok(());
+            }
+            "clip" => {
+                request
+                    .video
+                    .run(session, selected()?, &request.target, || {
+                        !cancel.load(Ordering::Acquire)
+                    })?;
+                message = "Video export saved".into();
             }
             "estimate" => {
                 ensure!(!paths.is_empty(), "Select files to estimate");

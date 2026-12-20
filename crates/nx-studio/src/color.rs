@@ -135,3 +135,36 @@ pub fn layers(root: &Path, pixels: &mut Frame, settings: &Adjust) -> Result<()> 
     }
     Ok(())
 }
+
+/// Rendering intent applies to the printer conversion and the matching proof.
+pub fn print(
+    root: &Path,
+    pixels: &mut Frame,
+    profile: &str,
+    relative: bool,
+    proof: bool,
+) -> Result<Vec<u8>> {
+    let data = load(root, profile)?;
+    if profile != "sRGB" {
+        let printer = rgb(&data)?;
+        let working = ColorProfile::new_srgb();
+        let opts = TransformOptions {
+            rendering_intent: if relative {
+                moxcms::RenderingIntent::RelativeColorimetric
+            } else {
+                moxcms::RenderingIntent::Perceptual
+            },
+            ..Default::default()
+        };
+        let tx = working.create_transform_16bit(Layout::Rgb, &printer, Layout::Rgb, opts)?;
+        let mut row = vec![0; pixels.width() as usize * 3];
+        for source in pixels.as_mut().chunks_exact_mut(row.len()) {
+            tx.transform(source, &mut row)?;
+            source.copy_from_slice(&row);
+        }
+        if proof {
+            convert(pixels, &printer, &working)?;
+        }
+    }
+    Ok(data)
+}

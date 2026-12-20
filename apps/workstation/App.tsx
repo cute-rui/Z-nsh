@@ -1,6 +1,6 @@
 import { SyncPanel } from "sync-panel";
 import { CloudSync, Workstation } from "workstation-render";
-import { cleanup, Image, mount, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Image, mount, openUrl, Scroll, signal, Text, Video, View, type VideoRef } from "nsh";
 import { Input } from "nsh/base";
 import { Window } from "nsh/desktop";
 
@@ -86,7 +86,7 @@ function Studio() {
   const thumbnail = signal<Record<string, string>>({});
   const jobs = signal<Job[]>([]);
   const filters = signal<Fields>({...baseFilter});
-  const fields = signal<Fields>({cache: "2048", folder: "{date}/{camera}", rename: "{stem}", exportName: "{stem}-{seq}", length: "2048"});
+  const fields = signal<Fields>({rows: "3", columns: "2", margin: "10", gutter: "4", dpi: "300", fps: "30", seconds: "4", cache: "2048", folder: "{date}/{camera}", rename: "{stem}", exportName: "{stem}-{seq}", length: "2048"});
   const lookup = (name: string) => fields()[name] || "";
   const change = (name: string, v: string) => fields.set({...fields(), [name]: v});
   const field = (name: string, label: string) => <Field value={lookup(name)} label={label} change={v => change(name, v)} />;
@@ -105,6 +105,34 @@ function Studio() {
   const mode = signal("rgb");
   const proof = signal("Off");
   const output = signal<Fields>({space: "Source", format: "jpeg", quality: 4, size: "original", keep_icc: true});
+  const media = signal("");
+  let player!: VideoRef;
+  const paused = signal(false);
+  const time = signal(0);
+  const duration = signal(0);
+  const playing = signal(false);
+  let lastSlide = 0;
+  const sheet = signal<Fields>({paper: "A4", landscape: false, relative: false, sharpen: false});
+  const proofPage = signal<Fields>({});
+  function printSheet(action: string) {
+    submit(action, {target: lookup("pdf"), sheet: {...sheet(), profile: lookup("printer") || "sRGB", rows: Number(lookup("rows")),
+      columns: Number(lookup("columns")), margin: Number(lookup("margin")), gutter: Number(lookup("gutter")), dpi: Number(lookup("dpi"))}});
+  }
+  function videoExport(frame: boolean) {
+    submit("clip", {target: lookup("videoOutput"), video: {frame, program: lookup("ffmpeg"),
+      start: frame ? time() : Number(lookup("in")), end: Number(lookup("out"))}});
+  }
+  function stopViewing() {
+    playing.set(false); media.set(""); viewer.set([]);
+  }
+  function slide() {
+    const photos = page().files.filter(a => editable.includes(a.format) || a.format === "RAW" && page().raw);
+    if (!photos.length) {playing.set(false); return;}
+    const i = photos.findIndex(a => a.path === selected()[0]);
+    if (i === photos.length - 1 && !sheet().loop) {playing.set(false); return;}
+    selected.set([photos[(i + 1) % photos.length].path]);
+    lastSlide = Date.now(); view();
+  }
   const pending = signal(0);
   function submit(action: string, options: Fields = {}) {
     failure.set("");
@@ -118,11 +146,16 @@ function Studio() {
       const raw = backend.command("poll");
       if (!raw) break;
       const event = JSON.parse(raw);
-      if (event.error) failure.set(event.error);
+      if (event.error) {failure.set(event.error); playing.set(false);}
+      if (event.video) {viewer.set([]); paused.set(false); media.set(event.video); right.set("Video");}
+      if (event.sheet) {
+        proofPage.set(event.sheet);
+        if (event.sheet.url) notice.set("Saved " + event.sheet.pages + " PDF pages");
+      }
       if (event.idle) { progress.set(""); pending.set(Math.max(0, pending() - 1)); }
       if (event.progress) progress.set(event.progress + "  " + event.done + (event.total ? " / " + event.total : ""));
       if (event.message) notice.set(event.message);
-      if (event.viewer) viewer.set(event.viewer);
+      if (event.viewer) {viewer.set(event.viewer); lastSlide = Date.now();}
       if (event.jobs) jobs.set(event.jobs);
       if (event.page) {
         page.set(event.page);
@@ -133,17 +166,20 @@ function Studio() {
       if (event.path && event.thumbnail) thumbnail.set({...thumbnail(), [event.path]: event.thumbnail});
     }
   }
-  const timer = setInterval(poll, 75);
+  const timer = setInterval(() => {
+    poll();
+    if (playing() && pending() === 0 && Date.now() - lastSlide >= Math.max(1, Number(lookup("seconds")) || 4) * 1000) slide();
+  }, 75);
   cleanup(() => clearInterval(timer));
   function open() {
     if (!root().trim()) { failure.set("Enter an absolute folder path"); return; }
     filters.set({...baseFilter}); history.set([""]); position.set(0);
-    selected.set([]); viewer.set([]); thumbnail.set({});
+    selected.set([]); stopViewing(); thumbnail.set({});
     submit("open", {root: root().trim()});
   }
   function filter(values: Fields) {
     filters.set({...filters(), offset: 0, ...values});
-    viewer.set([]); selected.set([]); submit("list");
+    stopViewing(); selected.set([]); submit("list");
   }
   function navigate(folder: string, index?: number) {
     if (index === undefined) {
@@ -157,6 +193,10 @@ function Studio() {
     if (viewer().length) view();
   }
   function view() {
+    if (selected().length === 1 && ["Video","Audio"].includes(active()?.format || "")) {
+      playing.set(false); submit("play"); return;
+    }
+    media.set("");
     if (!selected().length || selected().length > 4) { failure.set("Select one to four images"); return; }
     submit("view", {before: before(), original: zoom() !== "Fit", output: {space: lookup("display") || "sRGB", proof: proof()}});
   }
@@ -271,17 +311,30 @@ function Studio() {
           if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
           if (e.key === "ArrowLeft") move(-1);
           if (e.key === "ArrowRight") move(1);
-          if (e.key === "Escape") { expanded.set(false); viewer.set([]); }
+          if (e.key === "Escape") { expanded.set(false); stopViewing(); }
           if (e.key.toLowerCase() === "f") expanded.set(!expanded());
           if (e.key === "Enter" && selected().length) view();
           if (/^[0-5]$/.test(e.key) && selected().length) edit({rating: Number(e.key)});
         }}>
         <View style={row}>
-          <Choices values={["Grid", "List"]} value={viewer().length ? "" : layout()} choose={v => {layout.set(v); viewer.set([]);}} />
+          <Choices values={["Grid", "List"]} value={viewer().length || media() ? "" : layout()} choose={v => {layout.set(v); stopViewing();}} />
           <Button text="View / Compare" active={!!viewer().length} press={view} />
+          <Button text={playing() ? "Stop show" : "Slideshow"} active={playing()} press={() => {
+            if (playing()) {playing.set(false); expanded.set(false);}
+            else {playing.set(true); expanded.set(true); selected.set([]); before.set(false); zoom.set("Fit"); slide();}
+          }} />
           <Button text={expanded() ? "Show panels" : "Focus"} press={() => expanded.set(!expanded())} />
         </View>
-        {!viewer().length ? <View style={row}>
+        {media() ? <View style={row}>
+          <Button text={paused() ? "Play" : "Pause"} press={() => paused.set(!paused())} />
+          <Button text="Restart" press={() => player.seek(0)} />
+          {[-1,1].map(n => <Button text={n < 0 ? "−1 frame" : "+1 frame"} press={() => {
+            paused.set(true);
+            const next = Math.max(0, Math.min(duration(), time() + n / Math.max(1, Number(lookup("fps")) || 30)));
+            player.seek(next); time.set(next);
+          }} />)}
+          <Text style={{color: "white"}}>{time().toFixed(3) + " / " + duration().toFixed(3) + " s"}</Text>
+        </View> : !viewer().length ? <View style={row}>
           <Button text="Multi-select" active={multi()} press={() => multi.set(!multi())} />
           <Button text="Select page" press={() => selected.set(page().files.map(a => a.path))} />
           <Button text="None" press={() => selected.set([])} />
@@ -296,7 +349,10 @@ function Studio() {
           <Text style={{color: "#d2e5e2", fontSize: 13}}>{page().total + " files   ·   " + selected().length + " selected"}</Text>
           <Button text="EXIF" active={extra()} press={() => extra.set(!extra())} />
         </View>
-        {viewer().length ? <Scroll style={{flex: 1}}>
+        {media() ? <Video ref={player} src={media()} paused={paused()} controls progressUpdateInterval={100}
+          onLoad={e => duration.set(e.duration)} onProgress={e => time.set(e.currentTime)} onEnd={() => paused.set(true)}
+          onError={() => failure.set("Playback failed. Check your platform media codecs.")}
+          style={{flex: 1, objectFit: "contain", backgroundColor: "#000000"}} /> : viewer().length ? <Scroll style={{flex: 1}}>
           <Scroll horizontal>
             <View style={{flexDirection: "row", gap: 8}}>
               {viewer().map(item => <View style={{gap: 8}}>
@@ -343,7 +399,7 @@ function Studio() {
       </View>
       {!expanded() ? <View style={{width: 296, backgroundColor: "#ffffff"}}>
         <Scroll style={{flex: 1}}><View style={panel}>
-          <Choices values={["Edit", "Info", "Export", "Tasks"]} value={right()} choose={v => right.set(v)} />
+          <Choices values={["Edit", "Info", "Export", "Tasks", "Print", "Video", "Show"]} value={right()} choose={v => right.set(v)} />
           {viewer().length ? <Histogram data={viewer()[0].frame.histogram} /> : null}
           {right() === "Edit" || right() === "Info" ? <View style={{gap: 9}}>
             <Text style={title}>{active()?.name || "Select a file"}</Text>
@@ -455,6 +511,47 @@ function Studio() {
             <Text style={small}>Existing files are kept. XMP may include GPS coordinates and author details.</Text>
             <Button text="Estimate size" press={() => exportImages("estimate")} />
             <Button text="Export selection" active press={() => { exportImages("export"); right.set("Tasks"); }} />
+          </View> : null}
+          {right() === "Show" ? <View style={{gap: 9}}>
+            <Text style={title}>Slideshow</Text>
+            <Text style={small}>Show developed photos on this page, in the current sort order.</Text>
+            {field("seconds", "Seconds per photo")}
+            <Button text="Loop" active={sheet().loop} press={() => sheet.set({...sheet(), loop: !sheet().loop})} />
+          </View> : null}
+          {right() === "Video" ? <View style={{gap: 9}}>
+            <Text style={title}>Video tools</Text>
+            <Text style={small}>Select a video and choose View / Compare. Use its source frame rate for stepping. Seeking accuracy depends on the system decoder.</Text>
+            {field("fps", "Frames per second")}
+            {field("ffmpeg", "Installed FFmpeg · absolute path")}
+            {field("videoOutput", "New .png frame or .mp4 clip path")}
+            <Button text="Save current frame" press={() => videoExport(true)} />
+            <View style={row}>
+              <Button text={"In   " + lookup("in")} press={() => change("in", time().toFixed(3))} />
+              <Button text={"Out   " + lookup("out")} press={() => change("out", time().toFixed(3))} />
+            </View>
+            <Text style={small}>Stream copy may start at an earlier keyframe.</Text>
+            <Button text="Save clip" press={() => videoExport(false)} />
+          </View> : null}
+          {right() === "Print" ? <View style={{gap: 9}}>
+            <Text style={title}>Print layout</Text>
+            <Choices values={["A3","A4","A5","Letter","4x6"]} value={sheet().paper} choose={s => sheet.set({...sheet(),paper: s})} />
+            <View style={row}>
+              <Button text="Landscape" active={sheet().landscape} press={() => sheet.set({...sheet(),landscape: !sheet().landscape})} />
+              <Button text="One per page" press={() => {change("rows","1"); change("columns","1");}} />
+            </View>
+            {field("rows","Rows")}{field("columns","Columns")}{field("margin","Margin · mm")}{field("gutter","Gutter · mm")}{field("dpi","Resolution · 72–300 dpi")}
+            {field("printer","RGB printer ICC path · default sRGB")}
+            <Button text={sheet().relative ? "Relative colorimetric" : "Perceptual"} press={() => sheet.set({...sheet(),relative: !sheet().relative})} />
+            <Button text="Output sharpening" active={sheet().sharpen} press={() => sheet.set({...sheet(), sharpen: !sheet().sharpen})} />
+            <Button text="Preview first page" press={() => printSheet("sheet")} />
+            {proofPage().src ? <Image src={proofPage().src} style={{width: 265,height: 350,objectFit: "contain",backgroundColor: "#dfebe9"}} /> : null}
+            {proofPage().pages ? <Text style={small}>{String(proofPage().pages) + " pages"}</Text> : null}
+            {field("pdf","New PDF · absolute file path")}
+            <Button active text="Save print PDF" press={() => printSheet("print")} />
+            {proofPage().url ? <Button text="Open PDF to print" press={async () => {
+              try { if (!(await openUrl(proofPage().url)).opened) failure.set("Open the saved PDF in your print application"); }
+              catch { failure.set("Open the saved PDF in your print application"); }
+            }} /> : null}
           </View> : null}
           {right() === "Tasks" ? <View style={{gap: 10}}>
             <Button text="Save failure report" press={() => submit("failures")} />

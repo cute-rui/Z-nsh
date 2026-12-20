@@ -15,6 +15,13 @@ jobs:
       - run: cargo test --workspace --locked --no-fail-fast
         env:
           NX_CALIB_REPORT_DIR: ${{ github.workspace }}/reports/precision/synthetic
+      - name: Verify frame extraction and keyframe clip export
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          NX_FFMPEG="$(command -v ffmpeg)" cargo test -p nx-studio --locked --test presentation -- --ignored
       - name: Exercise Git with authenticated S3 and WebDAV on loopback
         run: bash .github/scripts/verify-private-sync.sh
       - name: Verify frozen camera profiles against the registered corpus
