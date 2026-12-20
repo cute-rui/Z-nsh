@@ -24,6 +24,7 @@ impl fmt::Display for CameraError {
 #[derive(Debug)]
 pub enum Event {
     Alive,
+    Heartbeat { rtt_ms: u64, sent: u64, missed: u64 },
     Change { code: u16, parameter: Option<u32> },
 }
 pub trait Transport {
@@ -222,7 +223,7 @@ impl Property {
             kind,
         })
     }
-    fn encode(&self, value: i64) -> Result<Vec<u8>> {
+    pub(crate) fn encode(&self, value: i64) -> Result<Vec<u8>> {
         ensure!(self.writable && self.code != 0x5001, "Read-only property");
         if !self.choices.is_empty() {
             ensure!(self.choices.contains(&value), "Unsupported setting");
@@ -333,6 +334,57 @@ impl<T: Transport> Camera<T> {
         p.writable &= self.info.operations.contains(&0x1016) && code != 0x5001;
         Ok(p)
     }
+    pub fn sync_clock(
+        &mut self,
+        phone: impl FnOnce(bool) -> Result<(String, String)>,
+    ) -> Result<String> {
+        self.require(0x1014)?;
+        self.require(0x1016)?;
+        ensure!(
+            self.info.properties.contains(&0x5011),
+            "Camera clock unavailable"
+        );
+        let descriptor = self.transport.operation(0x1014, &[0x5011], None, 2048)?;
+        let mut d = Dataset(&descriptor);
+        ensure!(
+            d.word()? == 0x5011 && d.word()? == 0xffff && d.byte()? == 1,
+            "Read-only camera clock"
+        );
+        d.string()?;
+        let current = d.string()?;
+        let zoned = current.len() == 20 && matches!(current.as_bytes()[15], b'+' | b'-');
+        ensure!(
+            clock_valid(&current, zoned),
+            "Unsupported camera clock format"
+        );
+        let (now, next) = phone(zoned)?;
+        ensure!(
+            clock_valid(&now, zoned) && clock_valid(&next, zoned),
+            "Invalid phone clock"
+        );
+        let mut data = vec![(now.len() + 1) as u8];
+        data.extend(
+            now.encode_utf16()
+                .chain(std::iter::once(0))
+                .flat_map(u16::to_le_bytes),
+        );
+        self.transport
+            .operation(0x1016, &[0x5011], Some(&data), 0)?;
+        let after = self.transport.operation(0x1014, &[0x5011], None, 2048)?;
+        let mut d = Dataset(&after);
+        ensure!(
+            d.word()? == 0x5011 && d.word()? == 0xffff,
+            "Camera clock readback failed"
+        );
+        d.byte()?;
+        d.string()?;
+        let value = d.string()?;
+        ensure!(
+            value == now || value == next,
+            "Check the clock on the camera"
+        );
+        Ok(value)
+    }
     pub fn set(&mut self, code: u16, value: i64) -> Result<Property> {
         let data = self.property(code)?.encode(value)?;
         self.transport
@@ -358,5 +410,97 @@ impl Transport for Box<dyn Transport + Send> {
     }
     fn poll(&mut self) -> Result<Vec<Event>> {
         (**self).poll()
+    }
+}
+
+fn clock_valid(value: &str, zoned: bool) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == (if zoned { 20 } else { 15 })
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            8 => *b == b'T',
+            15 => matches!(*b, b'+' | b'-'),
+            _ => b.is_ascii_digit(),
+        })
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+    struct Clock {
+        current: String,
+        writes: usize,
+        writable: bool,
+    }
+    impl Transport for Clock {
+        fn operation(
+            &mut self,
+            op: u16,
+            params: &[u32],
+            out: Option<&[u8]>,
+            _: usize,
+        ) -> Result<Vec<u8>> {
+            assert_eq!(params, &[0x5011]);
+            if op == 0x1016 {
+                self.writes += 1;
+                self.current = Dataset(out.unwrap()).string()?;
+                return Ok(vec![]);
+            }
+            assert_eq!(op, 0x1014);
+            let mut desc = vec![
+                0x11,
+                0x50,
+                0xff,
+                0xff,
+                self.writable as u8,
+                0,
+                (self.current.len() + 1) as u8,
+            ];
+            desc.extend(
+                self.current
+                    .encode_utf16()
+                    .chain([0])
+                    .flat_map(u16::to_le_bytes),
+            );
+            desc.push(0);
+            Ok(desc)
+        }
+        fn poll(&mut self) -> Result<Vec<Event>> {
+            Ok(vec![])
+        }
+    }
+    #[test]
+    fn clock_preserves_camera_zone_format_and_checks_readback() -> Result<()> {
+        for suffix in ["", "+0800", "-0500"] {
+            let mut camera = Camera {
+                info: DeviceInfo {
+                    vendor: 0,
+                    make: "test".into(),
+                    model: "test".into(),
+                    firmware: "1".into(),
+                    serial: "".into(),
+                    events: vec![],
+                    formats: vec![],
+                    properties: vec![0x5011],
+                    operations: vec![0x1014, 0x1016],
+                },
+                transport: Clock {
+                    current: format!("20260201T123045{suffix}"),
+                    writable: true,
+                    writes: 0,
+                },
+            };
+            let value = camera.sync_clock(|zoned| {
+                assert_eq!(zoned, !suffix.is_empty());
+                Ok((
+                    format!("20261231T235959{suffix}"),
+                    format!("20270101T000000{suffix}"),
+                ))
+            })?;
+            assert_eq!(value, format!("20261231T235959{suffix}"));
+            camera.transport.writable = false;
+            assert!(camera.sync_clock(|_| unreachable!()).is_err());
+            assert_eq!(camera.transport.writes, 1);
+        }
+        Ok(())
     }
 }

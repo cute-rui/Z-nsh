@@ -143,6 +143,8 @@ public final class CameraRadio {
             ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
             Intent transfer = new Intent(context, Transfers.class);
             switch (data.getString("operation")) {
+                case "clock": return PhoneContext.clock(data.optBoolean("zoned")).toString();
+                case "locate": return PhoneContext.locate(context,data.getLong("fixId"));
                 case "installRelease": return ReleaseInstaller.request(context, data);
                 case "socket": return new JSONObject().put("fd", socket(cm, data.getString("host"), data.getInt("port"))).toString();
                 case "permissions":
@@ -176,7 +178,11 @@ public final class CameraRadio {
                     NetworkCapabilities caps = route == null ? null : cm.getNetworkCapabilities(route);
                     boolean ready = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
                     if (data.getString("operation").equals("network")) return new JSONObject().put("wifi", ready).toString();
-                    return new JSONObject().put("network", ready ? Long.toString(route.getNetworkHandle()) : "")
+                    PowerManager power=context.getSystemService(PowerManager.class);
+                    int rssi=caps!=null && Build.VERSION.SDK_INT>=29 ? caps.getSignalStrength() : 0;
+                    return new JSONObject().put("interactive",power==null || power.isInteractive())
+                        .put("rssi",ready && rssi>=-127 && rssi<0 ? rssi : 0).put("location",PhoneContext.take())
+                        .put("network", ready ? Long.toString(route.getNetworkHandle()) : "")
                         .put("task", transferAction.getAndSet("")).toString();
                 case "status": break;
                 default: return "{\"error\":\"Unknown Android action\"}";

@@ -3,6 +3,7 @@ mod discovery;
 mod failure;
 mod handoff;
 mod pairing;
+mod profile;
 mod session;
 
 pub use capture::{

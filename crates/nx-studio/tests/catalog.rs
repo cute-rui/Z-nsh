@@ -196,3 +196,38 @@ fn bursts_deduplicate_pairs_survive_reindex_and_watch_one_folder() -> Result<()>
     );
     Ok(())
 }
+
+#[test]
+fn phone_location_roundtrips_on_both_sides_of_a_pair_without_rewriting_originals() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let raw = dir.path().join("photo.NEF");
+    let jpg = dir.path().join("photo.jpg");
+    fs::write(&raw, b"source")?;
+    image::RgbImage::new(16, 16).save(&jpg)?;
+    let original = fs::read(&jpg)?;
+    let mut catalog = Catalog::open(dir.path())?;
+    catalog.scan(|_| true)?;
+    let selected = ["photo.jpg".to_string()];
+    for invalid in ["90.1,12", "90000001,0", "0,-180000001"] {
+        assert!(catalog
+            .edit(&selected, &json!({"gps":invalid}), "edit")
+            .is_err())
+    }
+    assert_eq!(
+        catalog.edit(&selected, &json!({"gps":"31230416,121473701"}), "edit")?,
+        1
+    );
+    drop(catalog);
+    let mut catalog = Catalog::open(dir.path())?;
+    catalog.scan(|_| true)?;
+    let page = catalog.page(&Filter::default())?;
+    let files = page["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(files
+        .iter()
+        .all(|f| f["edits"]["gps"] == "31230416,121473701"));
+    catalog.edit(&selected, &json!({"gps":null}), "edit")?;
+    assert_eq!(fs::read(jpg)?, original);
+    assert_eq!(fs::read(raw)?, b"source");
+    Ok(())
+}

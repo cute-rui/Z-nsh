@@ -51,15 +51,18 @@ tap("Nearby")
 wait_for("Use the current Wi-Fi network")
 # The PR emulator has a 320 x 640 viewport. Scroll the content below the
 # fixed navigation when the USB action is outside the accessibility tree.
+width = max(rect(n)[2] for n in nodes)
+height = max(rect(n)[3] for n in nodes)
 if not any(label(n) == "Refresh USB" for n in nodes):
-    width = max(rect(n)[2] for n in nodes)
-    height = max(rect(n)[3] for n in nodes)
     subprocess.run(["adb","shell","input","swipe",str(width//2),str(height*4//5),
-                    str(width//2),str(height//2),"550"], check=True)
+                    str(width//2),str(height*2//5),"550"], check=True)
 wait_for("Refresh USB")
 tap("Refresh USB")
 wait_for("No USB camera found")
 tap("Settings")
+time.sleep(0.6)
+subprocess.run(["adb","shell","input","swipe",str(width//2),str(height*2//5),
+                str(width//2),str(height*4//5),"300"],check=True)
 wait_for("Language")
 tap("中文")
 wait_for("云同步")

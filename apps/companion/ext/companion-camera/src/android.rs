@@ -120,6 +120,8 @@ impl Platform for Wifi {
                         | "discover"
                         | "scan"
                         | "identify"
+                        | "clock"
+                        | "locate"
                         | "report"
                         | "usbAccess"
                         | "usbList"

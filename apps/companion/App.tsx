@@ -68,6 +68,16 @@ function Companion() {
     } catch { error.set("Could not save the camera preference"); }
   }
   const paths = signal<string[]>([]);
+  const fix=signal<Data>({});
+  let fixId=0;
+  let fixSelection="";
+  const locationSelection=()=>JSON.stringify([currentRoot(),...paths()]);
+  function locate() {
+    fixSelection=locationSelection();
+    fixId=Date.now();
+    fix.set({});
+    radio("locate",{fixId});
+  }
   const handles = signal<number[]>([]);
   const viewer = signal<PhotoFrame[]>([]);
   const enlarged = signal(false);
@@ -132,7 +142,13 @@ function Companion() {
         rule.set(event.rule);
         if (event.reserve || event.rule.enabled) set("reserve", String(event.reserve));
       }
+      const location=event.location||event.updates?.location;
+      if(location && location.id===fixId && tab()==="Library" && fixSelection===locationSelection()){
+        fix.set(location);
+      }
+      delete event.location;
       if (event.updates) {
+        delete event.updates.location;
         const network = event.updates.network;
         lastNetwork = network;
         if (!network) attempted = "";
@@ -159,7 +175,7 @@ function Companion() {
       if (event.live === false || event.connected === false) frame.set(null);
       if (event.live && tab() !== "Remote" && !event.recording) doCamera("live",{on:false});
       if (event.connected === false) {
-        state.set({...state(), live:false,recording:false, liveControls:null, files: [], controls: [], info: null, queue: null, remaining: 0});
+        state.set({...state(), live:false,recording:false, liveControls:null, files: [], controls: [], info: null, queue: null, remaining: 0, heartbeat:null, clock:"",presets:[]});
         remote.set({}); handles.set([]);
       }
       if (event.preview) remote.set({...remote(), [event.handle]: event.preview});
@@ -226,6 +242,7 @@ function Companion() {
     if (state().recording && name!=="Remote") {error.set(t("Stop recording before leaving Remote"));return;}
     if (name!=="Remote" && state().live) doCamera("live",{on:false});
     error.set(""); tab.set(name); confirm.set(""); password.set("");
+    fixId=0; fixSelection=""; fix.set({});
     if (name === "Library" && currentRoot()) local("scan");
     if (name === "Card" && state().connected) browse(0);
     if (name === "Nearby" && platform.android) radio("status");
@@ -278,6 +295,12 @@ function Companion() {
             {state().connected ? <View style={{gap: 8}}>
               <Text style={note}>{state().info.make + "  ·  Firmware " + state().info.firmware + "  ·  " + state().info.serial}</Text>
               <Text style={note}>{(state().usb ? "USB PTP  ·  " : "PTP/IP  ·  ") + state().address + "  ·  Connected in " + state().connect_ms + " ms"}</Text>
+              {!state().usb && state().heartbeat?<Text style={note}>{"RTT "+state().heartbeat.rtt+" ms   ·   "+t("Missed heartbeats")+" "+state().heartbeat.missed+"/"+state().heartbeat.sent}</Text>:null}
+              {!state().usb && state().updates?.rssi?<Text style={note}>{"Wi-Fi   "+state().updates.rssi+" dBm"}</Text>:null}
+              <Button text="Export connection metrics" press={()=>radio("report",{report:JSON.stringify({
+                  transport:state().usb?"USB":"PTP/IP",connect_ms:state().connect_ms,
+                  heartbeat:state().usb?null:state().heartbeat||null,wifi_dbm:state().usb?null:state().updates?.rssi||null
+              },null,2)})}/>
               <Button text="Disconnect" press={() => {attempted = lastNetwork; doCamera("disconnect");}} />
             </View> : null}
           </View>
@@ -294,6 +317,7 @@ function Companion() {
           <View style={card}>
             <Text style={title}>{t("Nearby cameras")}</Text>
             <Text style={note}>{state().radio?.wifi || "Select a camera access point"}</Text>
+            <Text style={note}>{t("Android may need location for discovery. Choose Only this time if offered. This does not geotag photos.")}</Text>
             <Text style={note}>{t("Bluetooth identifies nearby cameras. You can connect by Wi-Fi address without Bluetooth.")}</Text>
             <View style={row}>
               <Button text="Allow discovery" press={() => radio("permissions", {purpose: "ble"})} />
@@ -394,7 +418,17 @@ function Companion() {
           <View style={card}>
             <Text style={title}>{t("Camera settings")}</Text>
             <Button text="Refresh controls" press={() => doCamera("controls")} />
-            {state().controls.map((p: Data) => <View style={{gap: 7}}>
+            {state().info.properties.includes(0x5011) && state().info.operations.includes(0x1014) && state().info.operations.includes(0x1016)?<View style={{gap:7}}>
+              <Text style={note}>{t("Use the phone's local time. The UTC offset is sent only when the camera supports it.")}</Text>
+              <Button text={confirm()==="clock"?"Confirm clock change":"Sync camera clock"} press={()=>{
+                if (confirm()==="clock"){doCamera("clock");confirm.set("");}else confirm.set("clock");
+              }}/>
+              {state().clock?<Text style={note}>{state().clock}</Text>:null}
+            </View>:null}
+            {[["Exposure",0x5007,0x500d,0x500e,0x500f,0x5010],["Color and focus",0x5005,0x500a],["Capture and power",0x5001,0x500c,0x5013,0x5018]].map(group=>
+              state().controls.some((p:Data)=>group.includes(p.code))?<View style={{gap:8}}>
+              <Text style={title}>{t(String(group[0]))}</Text>
+              {state().controls.filter((p:Data)=>group.includes(p.code)).map((p: Data) => <View style={{gap: 7}}>
               <Text style={title}>{p.name + "   " + setting(p.code, p.current)}</Text>
               {p.writable && p.choices.length ? <View style={row}>
                 {p.choices.map((v: number) => <Button text={setting(p.code, v)} active={p.current === v} press={() => doCamera("set", {code: p.code, value: v})} />)}
@@ -403,8 +437,16 @@ function Companion() {
                 <Button text={"Set " + p.name} press={() => doCamera("set", {code: p.code, value: Number(get("prop" + p.code))})} />
               </View> : null}
             </View>)}
+            </View>:null)}
+            <Text style={title}>{t("Presets for this model")}</Text>
+            <Text style={note}>{state().info.make+" · "+state().info.model}</Text>
+            {state().legacy?<Text style={note}>{t("Older presets have no model identity. Save the controls again to enable them.")}</Text>:null}
             {field("preset", "Preset name")}
-            <Button text="Save current controls" press={() => doCamera("savePreset", {name: get("preset")})} />
+            <Button text={confirm()==="preset:"+get("preset").trim()?"Confirm replacement":"Save current controls"} press={()=>{
+              const name=get("preset").trim();
+              if(state().presets.includes(name)&&confirm()!=="preset:"+name){confirm.set("preset:"+name);return;}
+              confirm.set("");doCamera("savePreset",{name});
+            }}/>
             {state().presets.map((name: string) => <Button text={"Apply " + name} press={() => doCamera("loadPreset", {name})} />)}
           </View>
         </View> : null}
@@ -508,6 +550,23 @@ function Companion() {
             <Text style={note}>{t("Color label")}</Text>
             <View style={row}>{[0,1,2,3,4,5,6,7,8,9].map(n => <Button text={String(n)} active={original()?.edits.label === n} press={() => local("edit", {patch: {label: n}})} />)}</View>
             <Button text={original()?.edits.protect ? "Unprotect" : "Protect"} press={() => local("edit", {patch: {protect: !original()?.edits.protect}})} />
+            <Text style={title}>{t("Location")}</Text>
+            <Text style={note}>{t("Read one phone location. Confirm to save it to the selected sidecars. Linked files share coordinates.")}</Text>
+            {original()?.edits.gps?<Text style={note}>{original().edits.gps+" µ°"}</Text>:null}
+            <View style={row}>
+              <Button text="Allow location" press={()=>radio("permissions",{purpose:"location"})}/>
+              <Button text="Read phone location" press={locate}/>
+              {original()?.edits.gps?<Button text="Remove sidecar location" press={()=>changePhoto({gps:null})}/>:null}
+            </View>
+            {fix().id && fixSelection===locationSelection()?<View style={{gap:5}}>
+              {fix().message?<Text style={note}>{t(fix().message)}</Text>:<View style={{gap:6}}>
+                <Text style={note}>{(fix().lat/1000000).toFixed(6)+", "+(fix().lon/1000000).toFixed(6)+"  ±"+fix().meters+" m"}</Text>
+                <Button text="Save location to selection" press={()=>{
+                  if(fixSelection===locationSelection()) changePhoto({gps:String(fix().lat)+","+fix().lon});
+                  fix.set({});fixId=0;
+                }}/>
+              </View>}
+            </View>:null}
             {field("album", "Album name")}
             <Button text="Save selection as album" press={() => local("album", {name: get("album")})} />
             <Text style={title}>{t("Geometry")}</Text>

@@ -890,6 +890,14 @@ fn merge(document: &mut Value, patch: &Value) -> Result<()> {
             !matches!(key.as_str(), "schema" | "editor"),
             "This field is managed by the editor"
         );
+        if key == "gps" && !value.is_null() {
+            nx_contract::Gps::parse(
+                value
+                    .as_str()
+                    .context("Enter GPS coordinates in microdegrees")?,
+            )
+            .map_err(|_| anyhow::anyhow!("Invalid GPS coordinates"))?;
+        }
         if value.is_null() {
             document
                 .as_object_mut()

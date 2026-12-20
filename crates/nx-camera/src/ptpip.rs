@@ -4,7 +4,7 @@ use anyhow::{bail, ensure, Context, Result};
 use std::{
     io::{Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},
-    sync::mpsc,
+    sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -62,13 +62,42 @@ fn packet(mut stream: impl Read, max: usize) -> Result<(u32, Vec<u8>)> {
     stream.read_exact(&mut body)?;
     Ok((u32::from_le_bytes(head[4..].try_into()?), body))
 }
-fn event_loop(stream: TcpStream, tx: mpsc::SyncSender<Event>) -> Result<()> {
+#[derive(Default)]
+struct Heartbeat {
+    pending: Option<Instant>,
+    sent: u64,
+    missed: u64,
+}
+impl Heartbeat {
+    fn mark(&mut self, now: Instant) {
+        if self.pending.replace(now).is_some() {
+            self.missed += 1
+        }
+        self.sent += 1;
+    }
+    fn pong(&mut self, now: Instant) -> Event {
+        if let Some(start) = self.pending.take() {
+            Event::Heartbeat {
+                rtt_ms: now.saturating_duration_since(start).as_millis() as u64,
+                sent: self.sent,
+                missed: self.missed,
+            }
+        } else {
+            Event::Alive
+        }
+    }
+}
+fn event_loop(
+    stream: TcpStream,
+    tx: mpsc::SyncSender<Event>,
+    heartbeat: Arc<Mutex<Heartbeat>>,
+) -> Result<()> {
     loop {
         let (kind, body) = packet(&stream, 64)?;
         match kind {
             PING => send(&stream, PONG, &[])?,
             PONG => {
-                let _ = tx.try_send(Event::Alive);
+                let _ = tx.try_send(heartbeat.lock().unwrap().pong(Instant::now()));
             }
             EVENT => {
                 ensure!(
@@ -91,6 +120,7 @@ pub struct PtpIp {
     events: TcpStream,
     rx: mpsc::Receiver<Event>,
     transaction: u32,
+    heartbeat: Arc<Mutex<Heartbeat>>,
     last_ping: Instant,
     last_event: Instant,
 }
@@ -124,16 +154,19 @@ impl PtpIp {
         );
         let (tx, rx) = mpsc::sync_channel(64);
         let listener = events.try_clone()?;
+        let heartbeat = Arc::new(Mutex::new(Heartbeat::default()));
+        let responses = heartbeat.clone();
         std::thread::Builder::new()
             .name("ptp-events".into())
             .spawn(move || {
-                let _ = event_loop(listener, tx);
+                let _ = event_loop(listener, tx, responses);
             })?;
         Ok(Self {
             control,
             events,
             rx,
             transaction: 0,
+            heartbeat,
             last_ping: Instant::now(),
             last_event: Instant::now(),
         })
@@ -247,6 +280,7 @@ impl Transport for PtpIp {
             "Camera stopped responding"
         );
         if self.last_ping.elapsed() >= Duration::from_secs(4) {
+            self.heartbeat.lock().unwrap().mark(Instant::now());
             send(&self.events, PING, &[])?;
             self.last_ping = Instant::now();
         }
@@ -259,4 +293,21 @@ impl Drop for PtpIp {
         let _ = self.events.shutdown(Shutdown::Both);
         let _ = self.control.shutdown(Shutdown::Both);
     }
+}
+
+#[test]
+fn reports_only_measured_response_times_and_unanswered_pings() {
+    let mut beat = Heartbeat::default();
+    let first = Instant::now();
+    assert!(matches!(beat.pong(first), Event::Alive));
+    beat.mark(first);
+    beat.mark(first + Duration::from_secs(4));
+    assert!(matches!(
+        beat.pong(first + Duration::from_millis(4017)),
+        Event::Heartbeat {
+            rtt_ms: 17,
+            sent: 2,
+            missed: 1
+        }
+    ));
 }

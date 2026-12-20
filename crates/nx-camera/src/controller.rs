@@ -1,5 +1,6 @@
 //! The native shells exchange typed requests with one worker per camera.
 use crate::{
+    profile::Profile,
     ptp::{Camera, CameraError, Event, Photo, PROPERTIES},
     ptpip::{Direct, PtpIp, SocketFactory},
     rules::{self, Rule},
@@ -97,6 +98,7 @@ struct Worker<P: Platform> {
     timer: Option<Timer>,
     live: bool,
     restore_view: bool,
+    interactive: bool,
     next_frame: Instant,
     focus_area: Option<crate::live::Area>,
     bad_frames: usize,
@@ -122,7 +124,7 @@ impl<P: Platform> Worker<P> {
     }
     fn registry(&self) -> Result<()> {
         write(&self.dir.join("devices.json"), &self.registry)?;
-        self.send(json!({"cameras":self.registry.cameras,"presets":self.registry.presets.keys().collect::<Vec<_>>()}));
+        self.send(json!({"cameras":self.registry.cameras}));
         Ok(())
     }
     fn queue(&self) -> Result<()> {
@@ -265,6 +267,13 @@ impl<P: Platform> Worker<P> {
         }
         self.settings = settings;
         self.send(json!({"controls":controls}));
+        self.profiles()?;
+        Ok(())
+    }
+    fn profiles(&self) -> Result<()> {
+        let link = self.link.as_ref().context("Connect to a camera first")?;
+        let profiles = Profile::list(self.dir.parent().unwrap(), &link.info)?;
+        self.send(json!({"presets":profiles.keys().collect::<Vec<_>>(),"legacy":self.registry.presets.len()}));
         Ok(())
     }
     fn browse(&mut self, offset: usize) -> Result<()> {
@@ -306,6 +315,14 @@ impl<P: Platform> Worker<P> {
         self.queue()
     }
     fn event(&mut self, event: Event) {
+        if let Event::Heartbeat {
+            rtt_ms,
+            sent,
+            missed,
+        } = event
+        {
+            self.send(json!({"heartbeat":{"rtt":rtt_ms,"sent":sent,"missed":missed}}));
+        }
         if let Event::Change { code, parameter } = event {
             self.send(json!({"event":code,"parameter":parameter}));
             if self.queue.rule.enabled && code == 0x4002 {
@@ -383,7 +400,12 @@ impl<P: Platform> Worker<P> {
         if Instant::now() < self.next_frame {
             return Ok(());
         }
-        self.next_frame = Instant::now() + Duration::from_micros(33333);
+        self.next_frame = Instant::now()
+            + if self.interactive {
+                Duration::from_micros(33333)
+            } else {
+                Duration::from_secs(1)
+            };
         match self.link()?.live_frame() {
             Ok(frame) => {
                 self.bad_frames = 0;
@@ -426,7 +448,10 @@ impl<P: Platform> Worker<P> {
             "radio" => {
                 let response = self.platform.radio(r)?;
                 if text("operation") == "updates" {
+                    self.interactive = response["interactive"].as_bool().unwrap_or(true);
                     self.send(json!({"updates":response}));
+                } else if text("operation") == "locate" {
+                    self.send(json!({"location":response}));
                 } else if matches!(text("operation"), "usbList" | "usbAccess") {
                     self.send(json!({"usbList":response}));
                 } else {
@@ -572,31 +597,58 @@ impl<P: Platform> Worker<P> {
                 )?;
                 self.settings()?;
             }
-            "savePreset" => {
+            "clock" => {
                 ensure!(
-                    !self.settings.is_empty() && !text("name").is_empty(),
-                    "Enter a preset name with a connected camera"
+                    !self.live && !self.movie_ack && self.timer.is_none(),
+                    "Stop capture before setting the camera clock"
                 );
-                self.registry
-                    .presets
-                    .insert(text("name").into(), self.settings.clone());
-                self.registry()?;
+                let platform = &self.platform;
+                let after = self
+                    .link
+                    .as_mut()
+                    .context("Connect a camera first")?
+                    .sync_clock(|zoned| {
+                        let values = platform.radio(&json!({"operation":"clock","zoned":zoned}))?;
+                        Ok((
+                            values["now"]
+                                .as_str()
+                                .context("Clock unavailable")?
+                                .to_owned(),
+                            values["next"]
+                                .as_str()
+                                .context("Clock unavailable")?
+                                .to_owned(),
+                        ))
+                    })?;
+                self.send(json!({"clock":after,"status":"Camera time verified"}));
+            }
+            "savePreset" => {
+                self.settings()?;
+                let root = self.dir.parent().unwrap();
+                let info = &self.link.as_ref().context("Connect a camera first")?.info;
+                Profile::save(root, info, text("name"), self.settings.clone())?;
+                self.profiles()?;
+                self.status("Camera preset saved");
             }
             "loadPreset" => {
-                let values = self
-                    .registry
-                    .presets
-                    .get(text("name"))
-                    .context("Unknown preset")?
-                    .clone();
                 ensure!(
-                    values.keys().all(|k| self.settings.contains_key(k)),
-                    "Preset requires unsupported settings"
+                    !self.live && self.timer.is_none() && !self.movie_ack,
+                    "Stop shooting before applying a preset"
                 );
-                for (code, value) in values {
-                    self.link()?.set(code, value)?;
+                let mut presets = Profile::list(
+                    self.dir.parent().unwrap(),
+                    &self.link.as_ref().context("Connect a camera first")?.info,
+                )?;
+                let profile = presets
+                    .remove(text("name"))
+                    .context("Refresh controls and select a preset for this model")?;
+                let changed = profile.apply(self.link()?);
+                if let Err(error) = changed {
+                    let _ = self.settings();
+                    return Err(error);
                 }
                 self.settings()?;
+                self.status("Camera preset verified");
             }
             "browse" => self.browse(number("offset")?.try_into()?)?,
             "rule" => {
@@ -891,6 +943,7 @@ impl Controller {
             timer: None,
             live: false,
             restore_view: false,
+            interactive: true,
             next_frame: Instant::now(),
             frame: frame.clone(),
             focus_area: None,
