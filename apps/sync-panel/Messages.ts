@@ -4,6 +4,11 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Per transfer":["每个任务", "転送ごと"],
+  "Entire queue":["整个队列", "キュー全体"],
+  "Upload limit · KiB/s · 0 for unlimited":["上传限速 · KiB/s · 0 表示不限", "アップロード制限 · KiB/s · 0 で無制限"],
+  "Speed changes apply during transfers. Running uploads can finish when you reduce concurrency.":["限速对正在上传的任务也生效。降低并发数时，已开始的任务会继续完成。", "速度の変更は転送中にも反映されます。同時数を減らしても進行中のアップロードは継続します。"],
+  "Save upload limits":["保存上传限制", "アップロード制限を保存"],
   "Interrupted edit":["上次中断的编辑", "中断された編集"],
   "Review these changes against the current files. They may already have been saved.":["请对照当前文件检查这些更改。部分更改可能已保存。", "現在のファイルと変更内容を照合してください。変更がすでに保存されている場合があります。"],
   "Review interrupted edit":["检查中断的编辑", "中断された編集を確認"],

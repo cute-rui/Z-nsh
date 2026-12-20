@@ -25,3 +25,10 @@ A provider that only supports a proprietary upload API requires a compatible gat
 A completed task records the upload time, the source digest and any returned page. Check the remote copy independently before using **Review local copy**. Confirmation moves only that file into the library's local trash. The catalog rejects protected files and originals whose current digest differs from the upload receipt. A partner photograph and its shared sidecar stay in place. Previous jobs without a digest cannot use this shortcut. An offline sync policy may download a local copy again.
 
 **Clear task** removes the local upload record. It has no effect on the original or the remote delivery.
+
+## Upload bandwidth
+
+Under **Upload originals**, choose 1–4 simultaneous transfers, then **Per transfer** or **Entire queue**. Enter a limit in KiB/s and choose **Save upload limits**. A zero rate removes the cap. With two uploads and a 256 KiB/s cap, **Per transfer** permits up to 512 KiB/s of payload in total. **Entire queue** allows both transfers together up to 256 KiB/s. An individual job can use the whole shared budget when other jobs are idle.
+
+The cap meters outgoing file payloads across the upload adapters, excluding protocol overhead and separate private library sync. Changing the rate affects the next read on active streams. Lowering the worker count lets active requests finish. The device saves the settings in the library's private `.znsh/upload-limits-v1.json`. Uploads interrupted by a restart open paused.
+

@@ -592,7 +592,7 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
 }
 
 type Upload = { completed?:number,uploaded_sha256?:string,page?:string,id:string, path:string, host:string, bytes:number, sent:number, state:string, error:string, retries:number };
-type Outbox = { probe?:{proxy?:string,error?:string,pin?:string,url?:string,busy?:boolean,trusted?:boolean}, root?:string, jobs?:Upload[], active?:string[], workers?:number, limit?:number, error?:string, state?:string, host?:string, accepted?:boolean };
+type Outbox = { probe?:{proxy?:string,error?:string,pin?:string,url?:string,busy?:boolean,trusted?:boolean}, root?:string, jobs?:Upload[], active?:string[], workers?:number, shared?:boolean, limit?:number, error?:string, state?:string, host?:string, accepted?:boolean };
 export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobile?:boolean,library?:(action:string,options:Record<string,any>)=>void}) {
   const cleanupId=signal("");
   const eligible=(job:Upload)=>!!props.library && status().root===props.root &&
@@ -648,6 +648,7 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
   }
   const workers=signal("1");
   const rate=signal("0");
+  const sharedRate=signal(false);
   const host=signal("");
   const reviewed=signal<string[]>([]);
   let root="";
@@ -672,7 +673,12 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
     }
     if (!props.root) return;
     const data=send("status");
-    if (data.root===props.root) status.set(data);
+    if (data.root===props.root) {
+      if (data.workers && !status().workers){
+        workers.set(String(data.workers));rate.set(String(data.limit||0));sharedRate.set(!!data.shared);
+      }
+      status.set(data);
+    }
     else if(data.root && data.error==="Locked" && !data.active?.length) send("open");
   }
   poll();
@@ -798,15 +804,20 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
         </View>:null}
         <Text style={note()}>{t("Choose one original for PUT or up to 32 for other targets.")}</Text>
         <Field label="Simultaneous uploads · 1–4" value={workers()} set={workers.set}/>
-        <Field label="KiB/s per transfer · 0 for unlimited" value={rate()} set={rate.set}/>
         <View style={row}>
-          <Action text="Apply to new transfers" press={()=>send("limits",{workers:Number(workers()),limit:Number(rate())})}/>
+          <Action text="Per transfer" active={!sharedRate()} press={()=>sharedRate.set(false)}/>
+          <Action text="Entire queue" active={sharedRate()} press={()=>sharedRate.set(true)}/>
+        </View>
+        <Field label="Upload limit · KiB/s · 0 for unlimited" value={rate()} set={rate.set}/>
+        <Text style={note()}>{t("Speed changes apply during transfers. Running uploads can finish when you reduce concurrency.")}</Text>
+        <View style={row}>
+          <Action text="Save upload limits" press={()=>send("limits",{workers:Number(workers()),limit:Number(rate()),shared:sharedRate()})}/>
           <Action text="Review upload" active press={()=>submit(true)}/>
         </View>
       </View>}
     </View> : null}
     {problem()?<Text style={{color:palette().danger,fontSize:14}}>{t(messages[problem()]||problem())}</Text>:null}
-    {status().workers?<Text style={note()}>{t("Simultaneous uploads · 1–4")+"   "+status().workers+"   ·   "+(status().limit?status().limit+" KiB/s":"∞")}</Text>:null}
+    {status().workers?<Text style={note()}>{t("Simultaneous uploads · 1–4")+"   "+status().workers+"   ·   "+(status().limit?status().limit+" KiB/s · "+(status().shared?t("Entire queue"):t("Per transfer")):"∞")}</Text>:null}
     {(status().jobs||[]).map(job=><View style={{gap:6,padding:8,backgroundColor:palette().surface,borderRadius:6}}>
       <Text style={heading()}>{job.path}</Text>
       <Text style={note()}>{job.host}</Text>

@@ -3,6 +3,7 @@
 mod account;
 mod files;
 mod http;
+mod pace;
 mod parts;
 mod route;
 mod tunnel;
@@ -24,7 +25,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
         mpsc, Arc, Mutex,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 use zeroize::{Zeroize, Zeroizing};
 
@@ -127,6 +128,7 @@ struct Command {
     id: String,
     target: Option<Target>,
     limit: u32,
+    shared: bool,
     workers: u8,
 }
 
@@ -229,7 +231,7 @@ struct Progress {
     key: String,
     job: Job,
     root: PathBuf,
-    rate: u64,
+    budget: Arc<pace::Budget>,
 }
 impl Progress {
     fn check(&self) -> Result<()> {
@@ -248,7 +250,7 @@ impl Progress {
             offset,
             count: 0,
             progress: self,
-            started: Instant::now(),
+            stream: pace::Stream::default(),
         }
     }
     fn run(&self) -> Result<()> {
@@ -300,31 +302,21 @@ struct Meter<'a, R> {
     offset: u64,
     count: u64,
     progress: &'a Progress,
-    started: Instant,
+    stream: pace::Stream,
 }
 impl<R: Read> Read for Meter<'_, R> {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
         let ctrl = &self.progress.ctrl;
-        let rate = self.progress.rate;
         if ctrl.stop.load(Relaxed) {
             return Err(std::io::ErrorKind::ConnectionAborted.into());
         }
-        let len = bytes.len().min(if rate == 0 {
-            65536
-        } else {
-            (rate / 10).clamp(1, 65536) as usize
-        });
+        let (revision, cap) = self.progress.budget.chunk();
+        let len = bytes.len().min(cap);
         let n = self.inner.read(&mut bytes[..len])?;
+        self.progress
+            .budget
+            .wait(&mut self.stream, revision, n, &ctrl.stop)?;
         self.count += n as u64;
-        if rate > 0 {
-            let expected = Duration::from_secs_f64(self.count as f64 / rate as f64);
-            while let Some(pause) = expected.checked_sub(self.started.elapsed()) {
-                if ctrl.stop.load(Relaxed) {
-                    return Err(std::io::ErrorKind::ConnectionAborted.into());
-                }
-                std::thread::sleep(pause.min(Duration::from_millis(40)));
-            }
-        }
         ctrl.sent.store(self.offset + self.count, Relaxed);
         Ok(n)
     }
@@ -346,8 +338,8 @@ struct Queue {
     lease: Arc<UploadLease>,
     file: PathBuf,
     jobs: Vec<Job>,
-    workers: u8,
-    limit: u32,
+    limits: pace::Limits,
+    budget: Arc<pace::Budget>,
     vault: Arc<dyn Vault>,
     active: HashMap<String, Arc<Control>>,
     tx: mpsc::Sender<(String, Result<()>)>,
@@ -411,13 +403,14 @@ impl Queue {
             }
         }
         let (tx, rx) = mpsc::channel();
+        let limits = pace::Limits::load(&dir)?;
         Ok(Self {
             root,
             lease: Arc::new(UploadLease(lock)),
             file,
             jobs,
-            workers: 1,
-            limit: 0,
+            limits,
+            budget: Arc::new(pace::Budget::new(limits)),
             vault,
             active: HashMap::new(),
             tx,
@@ -508,11 +501,14 @@ impl Queue {
             return self.enqueue(&r.paths, r.target.ok_or(Error::InvalidConfig)?);
         }
         if r.action == "delivery.limits" {
-            if !(1..=4).contains(&r.workers) || r.limit > 1_048_576 {
-                return Err(Error::InvalidConfig);
-            }
-            self.workers = r.workers;
-            self.limit = r.limit;
+            let limits = pace::Limits {
+                workers: r.workers,
+                limit: r.limit,
+                shared: r.shared,
+            };
+            limits.save(&self.root.join(".znsh"))?;
+            self.limits = limits;
+            self.budget.update(limits);
             return Ok(());
         }
         let i = self
@@ -609,7 +605,7 @@ impl Queue {
             self.save()?;
         }
         for job in &mut self.jobs {
-            if self.active.len() >= self.workers as usize {
+            if self.active.len() >= self.limits.workers as usize {
                 break;
             }
             if !(job.state == State::Queued || (job.state == State::Waiting && job.next <= now())) {
@@ -630,7 +626,7 @@ impl Queue {
                 job: job.clone(),
                 root: self.root.clone(),
                 vault: self.vault.clone(),
-                rate: self.limit as u64 * 1024,
+                budget: self.budget.clone(),
             };
             let tx = self.tx.clone();
             let lease = self.lease.clone();
@@ -657,7 +653,7 @@ impl Queue {
                 job.sent = ctrl.sent.load(Relaxed)
             }
         }
-        json!({"jobs":jobs,"workers":self.workers,"limit":self.limit,"active":self.active.keys().collect::<Vec<_>>()})
+        json!({"jobs":jobs,"workers":self.limits.workers,"limit":self.limits.limit,"shared":self.limits.shared,"active":self.active.keys().collect::<Vec<_>>()})
     }
 }
 

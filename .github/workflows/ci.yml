@@ -76,6 +76,8 @@ jobs:
             calibration/*/*-report.json
           if-no-files-found: error
       - run: cargo build --workspace --locked
+      - name: Measure shared and per-transfer budgets with two simultaneous uploads
+        run: cargo test --locked -p nx-sync concurrent_upload_budget -- --ignored --nocapture
       - name: Measure encrypted sync across two disposable libraries
         run: cargo test --locked -p nx-sync encrypted_catalog_scale -- --ignored --nocapture
       - name: Measure catalog indexing, cached reopen and 100k search

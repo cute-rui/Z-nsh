@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Instant;
 use std::{
     io::{BufRead, BufReader, Write},
     net::TcpListener,
@@ -506,5 +507,54 @@ fn cloud_parts_resume_after_restart_without_forwarding_control_credentials() -> 
     assert_eq!(q.jobs[0].page, Some(format!("{address}/view/7")));
     assert!(vault.0.lock().unwrap().is_empty());
     server.join().unwrap();
+    Ok(())
+}
+
+#[test]
+#[ignore = "CI timing at two simultaneous loopback destinations"]
+fn concurrent_upload_budget() -> Result<()> {
+    let limits = |shared, limit| Command {
+        action: "delivery.limits".into(),
+        shared,
+        limit,
+        workers: 2,
+        ..Default::default()
+    };
+    let dir = tempfile::tempdir()?;
+    let vault = Arc::new(MockVault::default());
+    const SIZE: usize = 256 * 1024;
+    for shared in [false, true] {
+        let mut q = Queue::open(dir.path(), vault.clone())?;
+        let limit = if shared { 256 } else { 128 };
+        q.command(limits(shared, limit))?;
+        assert!(q.command(limits(shared, u32::MAX)).is_err());
+        drop(q);
+        let mut q = Queue::open(dir.path(), vault.clone())?;
+        assert_eq!(q.snapshot()["limit"], limit);
+        assert_eq!(q.snapshot()["shared"], shared);
+        let mut destinations = vec![];
+        for i in 0..2 {
+            let name = format!("image{shared}{i}.jpg");
+            fs::write(dir.path().join(&name), vec![i; SIZE])?;
+            let (url, worker) = serve(1, move |_, _, body| {
+                assert_eq!(body.len(), SIZE);
+                assert!(body.iter().all(|&b| b == i));
+                "200 OK".to_owned()
+            });
+            q.enqueue(&[name], target(Mode::Put, &url))?;
+            destinations.push(worker);
+        }
+        let began = Instant::now();
+        q.tick()?;
+        assert_eq!(q.active.len(), 2);
+        drive(&mut q)?;
+        let actual = 2. * SIZE as f64 / 1024. / began.elapsed().as_secs_f64();
+        for worker in destinations {
+            worker.join().unwrap();
+        }
+        assert!(q.jobs.iter().all(|j| j.state == State::Done));
+        println!("Concurrent uploads shared={shared} combined target=256 KiB/s observed={actual:.2} KiB/s");
+        assert!((actual / 256. - 1.).abs() <= 0.10);
+    }
     Ok(())
 }
