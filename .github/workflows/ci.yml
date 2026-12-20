@@ -69,6 +69,9 @@ jobs:
           echo "3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076  nsh.tar.gz" | sha256sum -c -
           tar -xzf nsh.tar.gz
           dirname "$(find "$RUNNER_TEMP" -type f -path '*/bin/nsh' -print -quit)" >> "$GITHUB_PATH"
+      - name: Assemble the Android radio bridge
+        if: matrix.app == 'companion'
+        run: python3 apps/companion/android/prepare.py
       - name: Build native extensions and run UI tests
         working-directory: apps/${{ matrix.app }}
         env:
@@ -86,6 +89,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+      - name: Assemble the Android radio bridge
+        run: python3 apps/companion/android/prepare.py
       - name: Build Android native code with the preinstalled NDK
         run: |
           export CC_aarch64_linux_android="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
@@ -150,6 +155,8 @@ jobs:
           echo "NSH=$nsh" >> $env:GITHUB_ENV
       - name: rust target for Android
         run: rustup target add aarch64-linux-android
+      - name: Assemble the Android radio bridge
+        run: python apps/companion/android/prepare.py
       - name: package the camera companion
         shell: pwsh
         run: |

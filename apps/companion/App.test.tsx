@@ -1,109 +1,18 @@
-import { MockCamera } from "companion-camera";
 import { expect, open, test } from "nsh/test";
 
-test("pairs the mock and shows the put handle", async () => {
-  const app = await open("./App.tsx", { platform: "android" });
-  expect(app.texts()).toContain("Camera list");
-  expect(app.texts()).toContain("4");
-  expect(app.texts()).toContain("protected");
-  expect(app.texts()).toContain("one.jpg");
-  expect(app.texts()).toContain("two.jpg");
-  expect(app.texts()).toContain("No camera is paired.");
-  expect(app.texts()).not.toContain("Handle(1)");
-  expect(app.texts()).not.toContain("1/125");
-  expect(app.texts()).not.toContain("2.8");
-  expect(app.texts()).not.toContain("Daylight");
-  expect(app.texts()).not.toContain("a+3 g-2");
-  expect(app.texts()).not.toContain("MF");
-  expect(app.texts()).not.toContain("250,750");
-  expect(app.texts()).not.toContain("10s");
-  expect(app.texts()).not.toContain("every 2s");
-  expect(app.texts()).not.toContain("cap 24");
-  expect(app.texts()).not.toContain("taken 1");
-  expect(app.texts()).not.toContain("interval on");
-  expect(app.texts()).not.toContain("preset day");
-  expect(app.texts()).not.toContain("flash+1");
-  expect(app.texts()).not.toContain("recording");
-  expect(app.texts()).not.toContain("12s");
-
-  await app.press("text:Pair");
-  await app.waitFor("text:mock");
-  expect(app.texts()).toContain("mock");
-  expect(app.texts()).toContain("3");
-  expect(app.texts()).toContain("+5");
-  expect(app.texts()).toContain("3200");
-  expect(app.texts()).toContain("1/125");
-  expect(app.texts()).toContain("2.8");
-  expect(app.texts()).toContain("Daylight");
-  expect(app.texts()).toContain("a+3 g-2");
-  expect(app.texts()).toContain("MF");
-  expect(app.count("text:MF")).toBe(1);
-  expect(app.texts()).toContain("250,750");
-  expect(app.texts()).toContain("10s");
-  expect(app.texts()).toContain("every 2s");
-  expect(app.texts()).toContain("cap 24");
-  expect(app.texts()).toContain("taken 1");
-  expect(app.texts()).toContain("interval on");
-  expect(app.texts()).toContain("preset day");
-  expect(app.texts()).toContain("flash+1");
-  expect(app.texts()).toContain("recording");
-  expect(app.texts()).toContain("12s");
-  expect(app.texts()).toContain("protected");
-  expect(app.texts()).not.toContain("No camera is paired.");
-  expect(app.texts()).not.toContain("Handle(1)");
-
-  await app.press("text:Shutter");
-  await app.waitFor("text:Handle(1)");
-  expect(app.texts()).toContain("Handle(1)");
-  expect(app.texts()).toContain("3");
-  expect(app.texts()).toContain("+5");
-  expect(app.texts()).toContain("3200");
-  expect(app.texts()).toContain("1/125");
-  expect(app.texts()).toContain("2.8");
-  expect(app.texts()).toContain("Daylight");
-  expect(app.texts()).toContain("a+3 g-2");
-  expect(app.texts()).toContain("MF");
-  expect(app.texts()).toContain("250,750");
-  expect(app.texts()).toContain("10s");
-  expect(app.texts()).toContain("every 2s");
-  expect(app.texts()).toContain("cap 24");
-  expect(app.texts()).toContain("taken 1");
-  expect(app.texts()).toContain("interval on");
-  expect(app.texts()).toContain("preset day");
-  expect(app.texts()).toContain("flash+1");
-  expect(app.texts()).toContain("recording");
-  expect(app.texts()).toContain("12s");
-  expect(app.texts()).toContain("protected");
-  expect(app.texts()).toContain("one.jpg");
-  expect(app.texts()).toContain("two.jpg");
-
-  const read = new MockCamera();
-  read.pair();
-  expect(read.focusMode()).toBe("AF-S");
-  expect(read.aperture()).toBe("Auto");
-  expect(read.whiteBalance()).toBe("Auto");
-  expect(read.whiteBalanceFineTune()).toBe("a+0 g+0");
-  read.setFocusMode();
-  read.setAperture();
-  read.setShutterSpeed();
-  read.setIso();
-  read.setCompensation();
-  read.setFlashCompensation();
-  read.setWhiteBalance();
-  read.setWhiteBalanceFineTune();
-  read.startRecording();
-  read.setElapsedSeconds();
-  read.saveAndRecallPreset();
-  expect(read.focusMode()).toBe("MF");
-  expect(read.aperture()).toBe("2.8");
-  expect(read.shutterSpeed()).toBe("1/125");
-  expect(read.iso()).toBe("3200");
-  expect(read.elapsedSeconds()).toBe("12s");
-  expect(read.compensation()).toBe("+5");
-  expect(read.flashCompensation()).toBe("flash+1");
-  expect(read.recording()).toBe("recording");
-  expect(read.whiteBalance()).toBe("Daylight");
-  expect(read.whiteBalanceFineTune()).toBe("a+3 g-2");
+test("starts disconnected and provides gallery and transfer controls", async () => {
+  const app = await open("./App.tsx", { platform: "android", height: 940, width: 440 });
+  expect(app.texts()).toContain("Saved cameras");
+  expect(app.texts()).toContain("No cameras saved");
+  for (const [tab, text] of [
+    ["Nearby", "Scan Bluetooth"], ["Remote", "Connect a camera first"],
+    ["Card", "Choose camera"], ["Library", "Search names and metadata"],
+    ["Tasks", "Camera downloads"], ["Settings", "Storage and transfers"],
+  ]) {
+    await app.press("text:" + tab);
+    expect(app.texts()).toContain(text);
+  }
+  expect(app.texts()).not.toContain("Take photo");
 });
 
 test("private sync exposes storage choices and the linked editing notice", async () => {

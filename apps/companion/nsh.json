@@ -11,6 +11,7 @@
       "path": "../sync-panel"
     }
   },
+  "android": { "libraries": ["android/radio.aar"], "allowBackup": false },
   "capabilities": {
     "picker": true
   }

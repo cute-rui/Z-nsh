@@ -6,13 +6,17 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
 publish = false
-description = "Pairs the in-memory camera, takes a shot, and lists a manual album for the companion home."
+description = "PTP camera sessions, transfers and a shared local photo library."
 keywords = ["nshm"]
 
 [dependencies]
 nsh-core = "=0.8.1"
 nx-camera = { path = "../../../../crates/nx-camera" }
-nx-contract = { path = "../../../../crates/nx-contract" }
-nx-core = { path = "../../../../crates/nx-core" }
-nx-library = { path = "../../../../crates/nx-library" }
 nx-sync = { path = "../../../../crates/nx-sync" }
+nx-studio = { path = "../../../../crates/nx-studio" }
+serde_json = "1"
+anyhow = "1"
+
+[target.'cfg(target_os="android")'.dependencies]
+ndk-context = "0.1"
+jni = "0.21"

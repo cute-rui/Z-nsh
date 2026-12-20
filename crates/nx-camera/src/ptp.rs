@@ -259,7 +259,7 @@ impl<T: Transport> Camera<T> {
     pub fn events(&mut self) -> Result<Vec<Event>> {
         self.transport.poll()
     }
-    fn require(&self, code: u16) -> Result<()> {
+    pub(crate) fn require(&self, code: u16) -> Result<()> {
         ensure!(
             self.info.operations.contains(&code),
             "Operation not advertised by camera"

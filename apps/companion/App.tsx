@@ -1,162 +1,357 @@
+import process from "process";
 import { SyncPanel } from "sync-panel";
-import { CloudSync, ManualAlbum, MockCamera, ScannedRating } from "companion-camera";
-import { Text, View, mount, signal } from "nsh";
-import { NavPage, NavStack, createNavStack } from "nsh/base";
-
-const link = new MockCamera();
-const scanned = new ScannedRating().text();
-const albumNames = new ManualAlbum().text();
+import { CameraLink, CloudSync, Gallery } from "companion-camera";
+import { cleanup, Image, mount, Scroll, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
 
 const cloud = new CloudSync();
+const camera = new CameraLink();
+const gallery = new Gallery();
+const platform = JSON.parse(camera.command("config"));
+const ink = "#153632";
+const green = "#086a61";
+const row = {flexDirection: "row" as const, flexWrap: "wrap" as const, alignItems: "center" as const, gap: 7};
+const card = {padding: 14, gap: 11, backgroundColor: "#ffffff", borderRadius: 14};
+const title = {fontSize: 19, color: ink, fontWeight: "600" as const};
+const note = {color: "#4e6461", fontSize: 13};
+type Data = Record<string, any>;
 
-function App() {
-  const cameras = createNavStack(["cameras"]);
-  const camera = signal("");
-  const activity = signal("");
-  const elapsedSeconds = signal("");
-  const shot = signal("");
-  const frames = signal("");
-  const compensation = signal("");
-  const iso = signal("");
-  const shutterSpeed = signal("");
-  const aperture = signal("");
-  const whiteBalance = signal("");
-  const whiteBalanceFineTune = signal("");
-  const focusMode = signal("");
-  const focusPoint = signal("");
-  const selfTimer = signal("");
-  const interval = signal("");
-  const frameCap = signal("");
-  const intervalFrames = signal("");
-  const intervalRun = signal("");
-  const preset = signal("");
-  const flashCompensation = signal("");
-  const press = () => {
-    if (camera() === "") {
-      camera.set(link.pair());
-      activity.set(link.startRecording());
-      elapsedSeconds.set(link.setElapsedSeconds());
-      compensation.set(link.setCompensation());
-      flashCompensation.set(link.setFlashCompensation());
-      iso.set(link.setIso());
-      shutterSpeed.set(link.setShutterSpeed());
-      aperture.set(link.setAperture());
-      whiteBalance.set(link.setWhiteBalance());
-      whiteBalanceFineTune.set(link.setWhiteBalanceFineTune());
-      focusMode.set(link.setFocusMode());
-      focusPoint.set(link.setFocusPoint());
-      selfTimer.set(link.setSelfTimer());
-      interval.set(link.setInterval());
-      frameCap.set(link.setFrameCap());
-      intervalFrames.set(link.startAndCountIntervalFrame());
-      preset.set(link.saveAndRecallPreset());
-      focusMode.set(link.focusMode());
-      aperture.set(link.aperture());
-      shutterSpeed.set(link.shutterSpeed());
-      iso.set(link.iso());
-      elapsedSeconds.set(link.elapsedSeconds());
-      compensation.set(link.compensation());
-      flashCompensation.set(link.flashCompensation());
-      activity.set(link.recording());
-      whiteBalance.set(link.whiteBalance());
-      whiteBalanceFineTune.set(link.whiteBalanceFineTune());
-      focusPoint.set(link.focusPoint());
-      selfTimer.set(link.selfTimer());
-      interval.set(link.interval());
-      frameCap.set(link.frameCap());
-      intervalFrames.set(link.intervalFrames());
-      intervalRun.set(link.intervalRun());
-      frames.set(link.burst());
-      return;
-    }
-    shot.set(link.shutter());
+function Button(props: {text: string, press: () => void, active?: boolean}) {
+  return <View onPress={props.press} role="button" style={{borderRadius: 9, paddingVertical: 11, paddingHorizontal: 12,
+      backgroundColor: props.active ? green : "#e4f0ec"}}>
+    <Text style={{color: props.active ? "#ffffff" : ink, fontSize: 14}}>{props.text}</Text>
+  </View>;
+}
+function Field(props: {name: string, value: string, change: (v: string) => void, secret?: boolean}) {
+  return <View style={{gap: 4}}>
+    <Text style={note}>{props.name}</Text>
+    <Input value={props.value} masked={!!props.secret} onChange={({value}) => props.change(value)} autoCorrect={false} autoCapitalize="none"
+      style={{color: ink, fontSize: 16, padding: 10, backgroundColor: "#f2f6f4", borderRadius: 9}} />
+  </View>;
+}
+function setting(code: number, value: number) {
+  if (code === 0x5007) return "ƒ/" + (value / 100).toFixed(1);
+  if (code === 0x500d) return value >= 10000 ? value / 10000 + " s" : value ? "1/" + Math.round(10000 / value) + " s" : "Auto";
+  if (code === 0x500f && value === 65535) return "Auto";
+  if (code === 0x5010) return (value / 1000).toFixed(2) + " EV";
+  if (code === 0x5005) return ["", "Manual", "Auto", "One push", "Daylight", "Fluorescent", "Tungsten", "Flash", "Cloudy", "Shade"][value] || String(value);
+  if (code === 0x500a) return ["", "Manual", "Auto", "Macro"][value] || String(value);
+  return String(value);
+}
+function toggle<T>(list: T[], value: T) { return list.includes(value) ? list.filter(item => item !== value) : [...list, value]; }
+
+function Companion() {
+  const tab = signal("Cameras");
+  const state = signal<Data>({status: "Disconnected", cameras: {}, controls: [], files: [], presets: []});
+  const page = signal<Data>({files: [], total: 0, offset: 0, albums: []});
+  const controls = signal<Data>({port: String(platform.port), interval: "2", count: "1", reserve: "512"});
+  const paths = signal<string[]>([]);
+  const handles = signal<number[]>([]);
+  const viewer = signal<Data[]>([]);
+  const full = signal(false);
+  const thumbnails = signal<Data>({});
+  const remote = signal<Data>({});
+  const delay = signal(0);
+  const error = signal("");
+  const confirm = signal("");
+  const album = signal("");
+  const password = signal("");
+  const progress = signal("");
+  const root = signal(process.dataDir ? process.dataDir + "/Library" : "");
+  const currentRoot = signal("");
+  const original = () => page().files.find((f: Data) => f.path === paths()[0]);
+  const get = (k: string) => controls()[k] ?? "";
+  const set = (k: string, v: string) => controls.set({...controls(), [k]: v});
+  const field = (k: string, label: string) => <Field name={label} value={get(k)} change={v => set(k, v)} />;
+  const doCamera = (action: string, options: Data = {}) => {
+    const problem = camera.command(JSON.stringify({action, ...options}));
+    if (problem || options.operation !== "status") error.set(problem);
   };
-  return (
-      <SyncPanel bridge={cloud}>
-    <NavStack class="flex-1" state={cameras}>
-      {() => (
-        <NavPage
-          class="flex-1 bg-background"
-          header={
-            <View class="px-3 py-3">
-              <Text class="text-lg font-semibold text-foreground">Camera list</Text>
+  function local(action: string, options: Data = {}) {
+    const problem = gallery.command(JSON.stringify({action, paths: paths(), filter: {children: true, offset: page().offset,
+      album: album(), query: get("query"), sort: "Modified", descending: true}, ...options}));
+    error.set(problem);
+  }
+  function openLibrary() {
+    if (!root().trim()) {error.set("Enter a library folder"); return;}
+    doCamera("init", {root: root().trim()});
+  }
+  function radio(operation: string, options: Data = {}) {
+    doCamera("radio", {operation, ...options});
+  }
+  function browse(offset: number) {
+    handles.set([]); remote.set({}); doCamera("browse", {offset});
+  }
+  function update() {
+    for (let i = 0; i < 12; i++) {
+      const raw = camera.command("poll");
+      if (!raw) break;
+      const event = JSON.parse(raw);
+      if (event.error) {error.set(event.error); progress.set("");}
+      if (event.connected === false) {
+        state.set({...state(), files: [], controls: [], info: null, queue: null, remaining: 0});
+        remote.set({}); handles.set([]);
+      }
+      if (event.preview) remote.set({...remote(), [event.handle]: event.preview});
+      if (event.file) progress.set(event.file + "  " + Math.floor(event.received * 100 / event.bytes) + "%");
+      if (event.downloaded) {progress.set(""); local("scan");}
+      if (event.root) {
+        currentRoot.set(event.root); paths.set([]); viewer.set([]); album.set("");
+        local("open", {root: event.root});
+      }
+      if (!event.preview && !event.idle && !event.error) state.set({...state(), ...event});
+    }
+    for (let i = 0; i < 6; i++) {
+      const raw = gallery.command("poll");
+      if (!raw) break;
+      const event = JSON.parse(raw);
+      if (event.page) {
+        page.set(event.page); thumbnails.set({});
+        paths.set(paths().filter(s => page().files.some((f: Data) => f.path === s)));
+      }
+      if (event.viewer) viewer.set(event.viewer);
+      if (event.thumbnail) thumbnails.set({...thumbnails(), [event.path]: event.thumbnail});
+      if (event.error) error.set(event.error);
+    }
+  }
+  const timer = setInterval(update, 95);
+  const discovery = setInterval(() => { if (platform.android && tab() === "Nearby") radio("status"); }, 1500);
+  cleanup(() => {clearInterval(timer); clearInterval(discovery);});
+  if (root()) openLibrary();
+  function switchTab(name: string) {
+    error.set(""); tab.set(name); confirm.set(""); password.set("");
+    if (name === "Library" && currentRoot()) local("scan");
+    if (name === "Card" && state().connected) browse(0);
+    if (name === "Nearby" && platform.android) radio("status");
+  }
+  function connect(id = "") {
+    if (!currentRoot()) {error.set("Choose a library in Settings"); return;}
+    if (!id && !get("host")) {error.set("Enter the camera IP address"); return;}
+    doCamera("connect", {host: get("host"), port: Number(get("port")), name: get("alias"), id});
+  }
+  function view(original: boolean) {
+    full.set(original);
+    local("view", {original});
+  }
+  return <View style={{flex: 1, paddingHorizontal: 12, gap: 9}}>
+    <View style={{...row, justifyContent: "space-between"}}>
+      <Text style={title}>{state().info?.model || "Camera companion"}</Text>
+      <Text style={note}>{progress() || state().status}</Text>
+    </View>
+    <View style={row}>
+      {["Cameras", "Nearby", "Remote", "Card", "Library", "Tasks", "Settings"].map(s =>
+        <Button text={s} active={tab() === s} press={() => switchTab(s)} />)}
+    </View>
+    {error() ? <Text style={{fontSize: 14, color: "#9c340b"}}>{error()}</Text> : null}
+    <Scroll style={{flex: 1}}>
+      <View style={{gap: 12, paddingBottom: 26}}>
+        {tab() === "Cameras" ? <View style={{gap: 12}}>
+          <View style={card}>
+            <Text style={title}>Saved cameras</Text>
+            {!Object.keys(state().cameras).length ? <Text style={note}>No cameras saved</Text> : null}
+            {Object.keys(state().cameras).map(id => <View style={{gap: 6}}>
+              <Text style={title}>{state().cameras[id].alias}</Text>
+              <Text style={note}>{state().cameras[id].model + "  ·  " + state().cameras[id].address}</Text>
+              <View style={row}>
+                <Button text="Reconnect" press={() => connect(id)} />
+                <Button text="Rename" press={() => doCamera("rename", {id, name: get("alias")})} />
+                <Button text={confirm() === id ? "Confirm removal" : "Forget"} press={() => {
+                  if (confirm() === id) {doCamera("forget", {id}); confirm.set("");} else confirm.set(id);
+                }} />
+              </View>
+            </View>)}
+            {state().connected ? <View style={{gap: 8}}>
+              <Text style={note}>{state().info.make + "  ·  Firmware " + state().info.firmware + "  ·  " + state().info.serial}</Text>
+              <Text style={note}>{"PTP/IP  ·  " + state().address + "  ·  Connected in " + state().connect_ms + " ms"}</Text>
+              <Button text="Disconnect" press={() => doCamera("disconnect")} />
+            </View> : null}
+          </View>
+          <View style={card}>
+            <Text style={title}>Connect over Wi-Fi</Text>
+            <Text style={note}>Enable network control on the camera and join its Wi-Fi. Approve the connection on the camera if prompted.</Text>
+            {field("alias", "Camera name · also used for Rename")}
+            {field("host", "Camera IP address")}
+            {field("port", "PTP port")}
+            <Button text="Connect camera" active press={() => connect()} />
+          </View>
+        </View> : null}
+        {tab() === "Nearby" ? <View style={{gap: 10}}>
+          <View style={card}>
+            <Text style={title}>Nearby cameras</Text>
+            <Text style={note}>Bluetooth identifies nearby cameras. You can connect by Wi-Fi address without Bluetooth.</Text>
+            <View style={row}>
+              <Button text="Allow discovery" press={() => radio("permissions", {purpose: "ble"})} />
+              <Button text="Scan Bluetooth" press={() => radio("scan")} />
+              <Button text="Find on Wi-Fi" press={() => radio("discover")} />
             </View>
-          }
-          title="Camera list"
-        >
-          <View class="flex-1 items-center justify-center gap-2 px-6">
-            <Text class="text-base text-foreground">{scanned.rating}</Text>
-            {scanned.protect === "" ? null : (
-              <Text class="text-base text-foreground">{scanned.protect}</Text>
-            )}
-            {albumNames.map((name) => (
-              <Text class="text-base text-foreground">{name}</Text>
-            ))}
-            {camera() === "" ? (
-              <Text class="text-base text-foreground">No camera is paired.</Text>
-            ) : (
-              <Text class="text-base text-foreground">{camera()}</Text>
-            )}
-            {activity() === "" ? null : (
-              <Text class="text-base text-foreground">{activity()}</Text>
-            )}
-            {elapsedSeconds() === "" ? null : (
-              <Text class="text-base text-foreground">{elapsedSeconds()}</Text>
-            )}
-            {compensation() === "" ? null : (
-              <Text class="text-base text-foreground">{compensation()}</Text>
-            )}
-            {iso() === "" ? null : <Text class="text-base text-foreground">{iso()}</Text>}
-            {shutterSpeed() === "" ? null : (
-              <Text class="text-base text-foreground">{shutterSpeed()}</Text>
-            )}
-            {aperture() === "" ? null : (
-              <Text class="text-base text-foreground">{aperture()}</Text>
-            )}
-            {whiteBalance() === "" ? null : (
-              <Text class="text-base text-foreground">{whiteBalance()}</Text>
-            )}
-            {whiteBalanceFineTune() === "" ? null : (
-              <Text class="text-base text-foreground">{whiteBalanceFineTune()}</Text>
-            )}
-            {focusMode() === "" ? null : (
-              <Text class="text-base text-foreground">{focusMode()}</Text>
-            )}
-            {focusPoint() === "" ? null : (
-              <Text class="text-base text-foreground">{focusPoint()}</Text>
-            )}
-            {selfTimer() === "" ? null : (
-              <Text class="text-base text-foreground">{selfTimer()}</Text>
-            )}
-            {interval() === "" ? null : (
-              <Text class="text-base text-foreground">{interval()}</Text>
-            )}
-            {frameCap() === "" ? null : (
-              <Text class="text-base text-foreground">{frameCap()}</Text>
-            )}
-            {intervalFrames() === "" ? null : (
-              <Text class="text-base text-foreground">{intervalFrames()}</Text>
-            )}
-            {intervalRun() === "" ? null : (
-              <Text class="text-base text-foreground">{intervalRun()}</Text>
-            )}
-            {preset() === "" ? null : (
-              <Text class="text-base text-foreground">{preset()}</Text>
-            )}
-            {flashCompensation() === "" ? null : (
-              <Text class="text-base text-foreground">{flashCompensation()}</Text>
-            )}
-            {frames() === "" ? null : <Text class="text-base text-foreground">{frames()}</Text>}
-            {shot() === "" ? null : <Text class="text-base text-foreground">{shot()}</Text>}
-            <View class="rounded-lg border border-border px-3 py-3" onPress={press} role="button">
-              <Text class="text-base text-foreground">{camera() === "" ? "Pair" : "Shutter"}</Text>
+            <Text style={note}>{state().radio?.ble?.status || ""}</Text>
+            {(state().radio?.ble?.devices || []).map((d: Data) => <View style={{gap: 4}}>
+              <Button text={d.name + "  ·  " + d.rssi + " dBm"} press={() => radio("identify", {address: d.address})} />
+              <Text style={note}>{[d.make, d.model, d.serial, d.firmware].filter(Boolean).join("  ·  ")}</Text>
+            </View>)}
+            <Text style={note}>{state().radio?.discovery || ""}</Text>
+            {(state().radio?.services || []).map((service: Data) => <Button text={service.name + "  ·  " + service.host} press={() => {
+              set("alias", service.name); set("host", service.host); set("port", String(service.port)); switchTab("Cameras");
+            }} />)}
+          </View>
+          <View style={card}>
+            <Text style={title}>Camera Wi-Fi</Text>
+            <Text style={note}>{state().radio?.wifi || "Select a camera access point"}</Text>
+            <Button text="Allow nearby Wi-Fi" press={() => radio("permissions", {purpose: "wifi"})} />
+            {field("ssid", "Network name")}
+            <Field name="WPA2 password · only used to join" value={password()} secret change={v => password.set(v)} />
+            <View style={row}>
+              <Button text="Join" active press={() => {radio("join", {ssid: get("ssid"), password: password()}); password.set("");}} />
+              <Button text="Release network" press={() => radio("release")} />
             </View>
           </View>
-        </NavPage>
-      )}
-    </NavStack>
-      </SyncPanel>
-  );
+        </View> : null}
+        {(tab() === "Card" || tab() === "Remote") && !state().connected ? <View style={card}>
+          <Text style={title}>Connect a camera first</Text>
+          <Button text="Choose camera" active press={() => switchTab("Cameras")} />
+        </View> : null}
+        {tab() === "Remote" && state().connected ? <View style={{gap: 10}}>
+          {state().info.operations.includes(0x100e) ? <View style={card}>
+            <Text style={title}>Shutter</Text>
+            <View style={row}>{[0, 2, 5, 10].map(n => <Button text={n ? n + " s" : "Now"} active={delay() === n} press={() => delay.set(n)} />)}</View>
+            {field("count", "Number of shots")}
+            {field("interval", "Interval · seconds")}
+            <View style={row}>
+              <Button text="Take photo" active press={() => doCamera("capture", {count: Number(get("count")), delay: delay(), interval: Number(get("interval"))})} />
+              <Button text="Stop" press={() => doCamera("stop")} />
+              {state().remaining ? <Text style={note}>{state().remaining + " remaining"}</Text> : null}
+            </View>
+          </View> : null}
+          <View style={card}>
+            <Text style={title}>Camera settings</Text>
+            <Button text="Refresh controls" press={() => doCamera("controls")} />
+            {state().controls.map((p: Data) => <View style={{gap: 7}}>
+              <Text style={title}>{p.name + "   " + setting(p.code, p.current)}</Text>
+              {p.writable && p.choices.length ? <View style={row}>
+                {p.choices.map((v: number) => <Button text={setting(p.code, v)} active={p.current === v} press={() => doCamera("set", {code: p.code, value: v})} />)}
+              </View> : p.writable ? <View style={{gap: 6}}>
+                {field("prop" + p.code, p.range ? "Raw value · min / max / step " + p.range.join(" / ") : "Raw camera value")}
+                <Button text={"Set " + p.name} press={() => doCamera("set", {code: p.code, value: Number(get("prop" + p.code))})} />
+              </View> : null}
+            </View>)}
+            {field("preset", "Preset name")}
+            <Button text="Save current controls" press={() => doCamera("savePreset", {name: get("preset")})} />
+            {state().presets.map((name: string) => <Button text={"Apply " + name} press={() => doCamera("loadPreset", {name})} />)}
+          </View>
+        </View> : null}
+        {tab() === "Card" && state().connected ? <View style={card}>
+          <Text style={title}>Camera storage</Text>
+          <View style={row}>
+            <Button text="Refresh card" press={() => browse(0)} />
+            <Button text="Select page" press={() => handles.set(state().files.map((f: Data) => f.handle))} />
+            <Button text="JPEG only" press={() => handles.set(state().files.filter((f: Data) => /\.jpe?g$/i.test(f.name)).map((f: Data) => f.handle))} />
+            <Button text={"Download " + handles().length} active press={() => {
+              doCamera("download", {ids: handles(), reserve: Number(get("reserve"))}); tab.set("Tasks");
+            }} />
+          </View>
+          <View style={row}>
+            {state().files.map((f: Data) => <View role="button" onPress={() => handles.set(toggle(handles(), f.handle))} style={{
+              padding: 7, gap: 5, width: 146, borderRadius: 8, backgroundColor: handles().includes(f.handle) ? "#bde7d9" : "#eef3f0"}}>
+              {remote()[f.handle] ? <Image src={remote()[f.handle]} style={{width: 132, height: 105, objectFit: "contain"}} /> : null}
+              <Text style={note}>{f.name}</Text>
+              <Text style={note}>{(f.bytes / 1048576).toFixed(1) + " MiB" + (f.protected ? " · Protected" : "")}</Text>
+            </View>)}
+          </View>
+          <View style={row}>
+            {state().offset ? <Button text="Previous" press={() => browse(state().offset - 24)} /> : null}
+            {state().offset + 24 < state().total ? <Button text="Next" press={() => browse(state().offset + 24)} /> : null}
+          </View>
+        </View> : null}
+        {tab() === "Tasks" ? <View style={card}>
+          <Text style={title}>Camera downloads</Text>
+          <Text style={note}>{(state().queue?.pending?.length || 0) + " pending  ·  " + (state().queue?.failed?.length || 0) + " failed"}</Text>
+          <View style={row}>
+            <Button text={state().queue?.paused ? "Resume" : "Pause"} press={() => doCamera(state().queue?.paused ? "resume" : "pause")} />
+            <Button text="Retry failed" press={() => doCamera("retry")} />
+          </View>
+          {state().downloaded ? <Text style={note}>{"Last verified   " + state().downloaded.name + "  ·  " + state().downloaded.bytes + " bytes"}</Text> : null}
+          {(state().queue?.pending || []).map((file: Data) => <Text style={note}>{file.name}</Text>)}
+          {(state().queue?.failed || []).map((file: Data) => <Text style={{color: "#973319"}}>{file.name}</Text>)}
+        </View> : null}
+        {tab() === "Library" ? <View style={{gap: 10}}>
+          <View style={card}>
+            <Text style={title}>{"Local library  ·  " + page().total}</Text>
+            {field("query", "Search names and metadata")}
+            <View style={row}>
+              <Button text="Search" press={() => local("list")} />
+              <Button text="All files" active={!album()} press={() => {album.set(""); set("query", ""); local("list");}} />
+              {page().albums.map((name: string) => <Button text={name} active={album() === name} press={() => {album.set(name); local("list");}} />)}
+            </View>
+            {viewer().length ? <View style={{gap: 7}}>
+              <View style={row}>
+                <Button text="Back to grid" press={() => viewer.set([])} />
+                <Button text={full() ? "Fit" : "100%"} press={() => view(!full())} />
+                <Button text="Before" press={() => local("view", {before: true, original: full()})} />
+                <Button text="After" press={() => view(full())} />
+              </View>
+              {viewer().map(item => <View style={{gap: 5}}>
+                <Text style={note}>{item.name}</Text>
+                {full() ? <Scroll horizontal><Image src={item.frame.src} style={{width: item.frame.width, height: item.frame.height}} /></Scroll>
+                  : <Image src={item.frame.src} style={{width: "100%", height: 300, objectFit: "contain"}} />}
+              </View>)}
+            </View> : <View style={row}>
+              {page().files.map((f: Data) => <View role="button" onPress={() => paths.set(toggle(paths(), f.path))}
+                style={{width: 145, padding: 6, borderRadius: 9, gap: 4, backgroundColor: paths().includes(f.path) ? "#bbe7da" : "#eef3f0"}}>
+                {thumbnails()[f.path] ? <Image src={thumbnails()[f.path]} style={{width: 133, height: 100, objectFit: "contain"}} /> : null}
+                <Text style={note}>{f.name}</Text>
+                <Text style={note}>{(f.edits.rating || 0) + " ★   " + (f.linked ? "RAW + JPEG" : f.format)}</Text>
+              </View>)}
+            </View>}
+            <View style={row}>
+              {page().offset ? <Button text="Previous page" press={() => local("list", {filter: {children: true, offset: page().offset - 48, album: album(), query: get("query"), sort: "Modified", descending: true}})} /> : null}
+              {page().offset + 48 < page().total ? <Button text="Next page" press={() => local("list", {filter: {children: true, offset: page().offset + 48, album: album(), query: get("query"), sort: "Modified", descending: true}})} /> : null}
+            </View>
+          </View>
+          {paths().length ? <View style={card}>
+            <Text style={title}>{paths().length + " selected"}</Text>
+            <View style={row}>
+              <Button text="View / Compare" active press={() => view(false)} />
+              <Button text="Deselect" press={() => {paths.set([]); viewer.set([]);}} />
+              <Button text="Undo" press={() => local("undo")} />
+              <Button text="Redo" press={() => local("redo")} />
+            </View>
+            <Text style={{color: "#80531d"}}>Same-name RAW and JPEG share ratings, labels and adjustments.</Text>
+            <Text style={note}>Rating</Text>
+            <View style={row}>{[0,1,2,3,4,5].map(n => <Button text={String(n)} active={original()?.edits.rating === n} press={() => local("edit", {patch: {rating: n}})} />)}</View>
+            <Text style={note}>Color label</Text>
+            <View style={row}>{[0,1,2,3,4,5,6,7,8,9].map(n => <Button text={String(n)} active={original()?.edits.label === n} press={() => local("edit", {patch: {label: n}})} />)}</View>
+            <Button text={original()?.edits.protect ? "Unprotect" : "Protect"} press={() => local("edit", {patch: {protect: !original()?.edits.protect}})} />
+            {field("album", "Album name")}
+            <Button text="Save selection as album" press={() => local("album", {name: get("album")})} />
+            {field("presetName", "Adjustment set name")}
+            <Button text="Apply preset" press={() => local("applyPreset", {name: get("presetName")})} />
+            {["headline","caption","rights","author","subject"].map(k => <View style={{gap: 6}}>
+              {field("meta." + k, k + "  ·  " + (original()?.edits[k] || ""))}
+              <Button text={"Save " + k} press={() => {
+                const s = get("meta." + k);
+                if (s) local("edit", {patch: {[k]: k === "subject" ? s.split(",").map((v: string) => v.trim()) : s}});
+              }} />
+            </View>)}
+            <Text style={title}>EXIF</Text>
+            {Object.entries(original()?.exif || {}).map(([k,v]) => <Text style={note}>{k + "    " + String(v)}</Text>)}
+          </View> : null}
+        </View> : null}
+        {tab() === "Settings" ? <View style={card}>
+          <Text style={title}>Storage and transfers</Text>
+          <Field name="Library directory" value={root()} change={v => root.set(v)} />
+          <Text style={note}>Changing the folder disconnects the camera. Use the same folder in Cloud sync to share edits.</Text>
+          <Button text="Open library" active press={openLibrary} />
+          {field("reserve", "Minimum free space after download · MiB")}
+          <Text style={note}>{(Number(page().cache || 0) / 1048576).toFixed(1) + " MiB of previews"}</Text>
+          <Button text="Clear previews" press={() => local("clear", {name: ""})} />
+          <Button text="Allow transfer notifications" press={() => radio("permissions", {purpose: "notifications"})} />
+        </View> : null}
+      </View>
+    </Scroll>
+  </View>;
 }
 
+function App() {
+  return <SyncPanel bridge={cloud}><Companion /></SyncPanel>;
+}
 mount(App);

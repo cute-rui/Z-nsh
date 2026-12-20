@@ -1,0 +1,172 @@
+package org.znsh.radio;
+
+import android.content.Context;
+import android.content.Intent;
+import android.net.*;
+import android.net.nsd.*;
+import android.net.wifi.WifiNetworkSpecifier;
+import android.os.*;
+import java.net.*;
+import java.io.IOException;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import org.json.*;
+
+public final class CameraRadio {
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final Map<String, JSONObject> services = new ConcurrentHashMap<>();
+    private static final BleDiscovery ble = new BleDiscovery();
+    private static volatile Network requested;
+    private static volatile ConnectivityManager.NetworkCallback callback;
+    private static volatile String wifiStatus = "Use the current Wi-Fi network";
+    private static volatile String discoveryStatus = "";
+    private static NsdManager.DiscoveryListener discovery;
+
+    // Never change the process default route. Both PTP channels use the selected Wi-Fi.
+    private static int socket(ConnectivityManager manager, String host, int port) throws IOException {
+        Network route = requested;
+        if (route == null && callback != null) throw new IOException("Waiting for camera Wi-Fi");
+        if (route == null) {
+            Network active = manager.getActiveNetwork();
+            NetworkCapabilities caps = manager.getNetworkCapabilities(active);
+            if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) route = active;
+        }
+        if (route == null) throw new IOException("Connect to camera Wi-Fi first");
+        try (Socket s = route.getSocketFactory().createSocket()) {
+            s.connect(new InetSocketAddress(InetAddress.getByName(host), port), 3000);
+            // Duplicate before Java closes its socket. The Rust worker takes ownership.
+            try (ParcelFileDescriptor pfd = ParcelFileDescriptor.fromSocket(s)) {
+                return pfd.detachFd();
+            }
+        }
+    }
+
+    private static void release(ConnectivityManager manager) {
+        ConnectivityManager.NetworkCallback previous = callback;
+        callback = null;
+        requested = null;
+        if (previous != null) {
+            try { manager.unregisterNetworkCallback(previous); } catch (IllegalArgumentException ignored) {}
+        }
+        wifiStatus = "Use the current Wi-Fi network";
+    }
+
+    private static void join(ConnectivityManager manager, String ssid, String pass) {
+        if (Build.VERSION.SDK_INT < 29) {
+            wifiStatus = "Choose the camera Wi-Fi in Android settings";
+            return;
+        }
+        WifiNetworkSpecifier.Builder wifi = new WifiNetworkSpecifier.Builder().setSsid(ssid);
+        if (!pass.isEmpty()) wifi.setWpa2Passphrase(pass);
+        NetworkRequest request = new NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .setNetworkSpecifier(wifi.build()).build();
+        release(manager);
+        wifiStatus = "Approve camera Wi-Fi";
+        callback = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network network) {
+                if (callback != this) return;
+                requested = network;
+                wifiStatus = "Camera Wi-Fi connected";
+            }
+            @Override public void onUnavailable() {
+                if (callback == this) wifiStatus = "Wi-Fi declined or timed out. Check the password and retry";
+            }
+            @Override public void onLost(Network network) {
+                if (callback != this) return;
+                requested = null;
+                wifiStatus = "Camera Wi-Fi lost. Join again";
+            }
+        };
+        manager.requestNetwork(request, callback, 30000);
+    }
+
+    private static synchronized void stop(NsdManager manager, NsdManager.DiscoveryListener session) {
+        if (discovery != session || session == null) return;
+        discovery = null;
+        try { manager.stopServiceDiscovery(session); } catch (IllegalArgumentException ignored) {}
+    }
+    private static synchronized void discover(NsdManager manager) {
+        stop(manager, discovery);
+        services.clear();
+        discoveryStatus = "Looking for PTP cameras";
+        NsdManager.DiscoveryListener session = new NsdManager.DiscoveryListener() {
+            final Queue<NsdServiceInfo> pending = new ArrayDeque<>();
+            boolean busy;
+            private synchronized void next() {
+                if (busy || pending.isEmpty() || discovery != this) return;
+                busy = true;
+                manager.resolveService(pending.remove(), new NsdManager.ResolveListener() {
+                    private void advance() {
+                        synchronized (pending) { busy = false; }
+                        next();
+                    }
+                    @Override public void onServiceResolved(NsdServiceInfo info) {
+                        try {
+                            if (info.getHost() != null) {
+                                String host = info.getHost().getHostAddress();
+                                services.put(host + "/" + info.getPort(), new JSONObject().put("host", host)
+                                    .put("name", info.getServiceName()).put("port", info.getPort()));
+                            }
+                        } catch (JSONException ignored) {}
+                        advance();
+                    }
+                    @Override public void onResolveFailed(NsdServiceInfo info, int code) { advance(); }
+                });
+            }
+            @Override public void onDiscoveryStarted(String type) {}
+            @Override public synchronized void onServiceFound(NsdServiceInfo info) {
+                pending.add(info);
+                next();
+            }
+            @Override public void onServiceLost(NsdServiceInfo info) {
+                for (Map.Entry<String, JSONObject> entry : services.entrySet()) {
+                    if (info.getServiceName().equals(entry.getValue().optString("name"))) services.remove(entry.getKey());
+                }
+            }
+            @Override public void onDiscoveryStopped(String type) { discoveryStatus = "Discovery finished"; }
+            @Override public void onStartDiscoveryFailed(String type, int code) { discoveryStatus = "Discovery failed. Enter the camera address"; }
+            @Override public void onStopDiscoveryFailed(String type, int code) {}
+        };
+        discovery = session;
+        manager.discoverServices("_ptp._tcp.", NsdManager.PROTOCOL_DNS_SD, session);
+        MAIN.postDelayed(() -> stop(manager, session), 10000);
+    }
+
+    public static String command(Context context, String input) {
+        try {
+            JSONObject data = new JSONObject(input);
+            ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+            Intent transfer = new Intent(context, Transfers.class);
+            switch (data.getString("operation")) {
+                case "socket": return new JSONObject().put("fd", socket(cm, data.getString("host"), data.getInt("port"))).toString();
+                case "permissions":
+                    context.startActivity(new Intent(context, RequestAccess.class)
+                        .putExtra("purpose", data.getString("purpose")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    break;
+                case "join": join(cm, data.getString("ssid"), data.optString("password")); break;
+                case "release": release(cm); break;
+                case "discover": discover(context.getSystemService(NsdManager.class)); break;
+                case "scan": ble.scan(context); break;
+                case "identify": ble.identify(context, data.getString("address")); break;
+                case "transfer":
+                    transfer.putExtra("percent", data.optInt("percent"));
+                    if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(transfer);
+                    else context.startService(transfer);
+                    return "{}";
+                case "finished": context.stopService(transfer); return "{}";
+                case "status": break;
+                default: return "{\"error\":\"Unknown Android action\"}";
+            }
+            return new JSONObject().put("wifi", wifiStatus).put("discovery", discoveryStatus)
+                .put("services", new JSONArray(services.values())).put("ble", ble.snapshot()).toString();
+        } catch (SecurityException e) {
+            return "{\"error\":\"Allow nearby devices and location for discovery. You can still enter a Wi-Fi address.\"}";
+        } catch (IOException e) {
+            return "{\"error\":\"Camera unavailable. Check camera Wi-Fi, address and pairing.\"}";
+        } catch (Exception e) {
+            return "{\"error\":\"Android could not complete the request. Check permissions and retry.\"}";
+        }
+    }
+}
