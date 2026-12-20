@@ -82,6 +82,9 @@ if (!$IntegrationOnly) {
             Start-Sleep -Milliseconds 100
         }
         if (!(Test-Path "$library\.znsh\library.db")) { throw "Requested library did not open" }
+        # Use Windows PowerShell for the system .NET Framework automation client.
+        & powershell.exe -NoProfile -NonInteractive -File "$PSScriptRoot/verify-accessibility.ps1" -WindowHandle ($ui.MainWindowHandle.ToInt64())
+        if ($LASTEXITCODE) { throw "Installed UI Automation check failed" }
         $forward = Start-Process "$folder\Imaging workstation.exe" -ArgumentList "--znsh-open ""$library""" -PassThru
         if (!$forward.WaitForExit(10000) -or $forward.ExitCode -or $ui.HasExited) {
             if (!$forward.HasExited) { $forward.Kill() }

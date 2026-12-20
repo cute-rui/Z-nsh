@@ -256,9 +256,13 @@ impl Catalog {
         };
         let mut text = fields.join(delimiter);
         text.push_str("\r\n");
-        let mut query = self.db.prepare(
-            "SELECT path,format,exif,document FROM file WHERE path=?1 OR ?1 IS NULL ORDER BY path",
-        )?;
+        // A nullable OR predicate makes SQLite scan the entire catalog for
+        // each selected row. Keep the full export and indexed lookup separate.
+        let mut query = self.db.prepare(if paths.is_empty() {
+            "SELECT path,format,exif,document FROM file WHERE ?1 IS NULL ORDER BY path"
+        } else {
+            "SELECT path,format,exif,document FROM file WHERE path=?1"
+        })?;
         let mut count = 0;
         let selected: Vec<Option<&str>> = if paths.is_empty() {
             vec![None]

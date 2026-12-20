@@ -47,6 +47,37 @@ fn catalog_scale() -> Result<()> {
         })?;
     assert_eq!((count, used), (20_000, bytes));
 
+    let paths = (0..10000)
+        .rev()
+        .map(|id| format!("img-{id:05}.jpg"))
+        .collect::<Vec<_>>();
+    let start = Instant::now();
+    let edited = library.edit(
+        &paths[..100],
+        &json!({"exposure":0.5,"contrast":8}),
+        "paste",
+    )?;
+    let paste = start.elapsed().as_millis();
+    assert_eq!(edited, 100);
+    let written: i64 = db.query_row(
+        "SELECT count(*) FROM file WHERE json_extract(document,'$.adjust.exposure')=0.5",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(written, 100);
+    let csv = root.join("selected.csv");
+    let start = Instant::now();
+    assert_eq!(
+        library.export_table(&paths, &csv, "path,format,camera,lens,width,height")?,
+        10000
+    );
+    let table = start.elapsed().as_millis();
+    let data = fs::read_to_string(csv)?;
+    assert_eq!(data.lines().count(), 10001);
+    for (name, line) in paths.iter().zip(data.lines().skip(1)) {
+        assert!(line.starts_with(&format!("\"{name}\",")));
+    }
+
     // Add metadata rows only. Searching does not open the underlying image.
     db.execute_batch("WITH RECURSIVE copies(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM copies WHERE n<9)
        INSERT INTO file(folder_id,path,name,stem,size,mtime,format,exif,sidecar,sidecar_mtime,document,generation,camera,rating)
@@ -70,7 +101,8 @@ fn catalog_scale() -> Result<()> {
         "build":if cfg!(debug_assertions){"debug"}else{"release"},
         "index_ms":index,"index_and_both_previews_ms":ready,"cache_bytes":bytes,
         "reopen_and_read_48_thumbnails_ms":reopen,"first_100k_page_ms":first,
-        "filter_100k_ms":search,
+        "filter_100k_ms":search,"paste_adjustments_100_ms":paste,"selected_metadata_10k_ms":table,
+        "within_batch_targets_on_fixture":paste<=3000 && table<=10_000,
         "within_reference_times_on_fixture":ready<=480_000 && reopen<=3000 && first<=1000 && search<=300
     });
     println!("{report}");
