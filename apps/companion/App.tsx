@@ -1,6 +1,6 @@
 import { PhotoDialog, type PhotoFrame } from "./PhotoDialog";
 import process from "process";
-import { SyncPanel, language, t, libraryRevision } from "sync-panel";
+import { UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CameraLink, CloudSync, Gallery } from "companion-camera";
 import { cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, signal, Storage, Text, View } from "nsh";
 import { Input } from "nsh/base";
@@ -432,6 +432,7 @@ function Companion() {
           </View>
         </View> : null}
         {tab() === "Tasks" ? <View style={card}>
+          <UploadPanel bridge={cloud} root={currentRoot()} paths={paths()} />
           {exports().length ? <View style={{gap:6}}>
             <Text style={title}>{t("Export")}</Text>
             {exports().map(job => <View style={{gap:5}}>

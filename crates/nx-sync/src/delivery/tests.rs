@@ -1,0 +1,230 @@
+use super::*;
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
+    thread,
+};
+
+#[derive(Default)]
+struct MockVault(Mutex<HashMap<String, Vec<u8>>>);
+impl Vault for MockVault {
+    fn store(&self, key: &str, target: &Target) -> Result<()> {
+        self.0
+            .lock()
+            .unwrap()
+            .insert(key.into(), serde_json::to_vec(target)?);
+        Ok(())
+    }
+    fn load(&self, key: &str) -> Result<Target> {
+        let map = self.0.lock().unwrap();
+        Ok(serde_json::from_slice(map.get(key).ok_or(Error::Keyring)?)?)
+    }
+    fn erase(&self, key: &str) -> Result<()> {
+        self.0.lock().unwrap().remove(key);
+        Ok(())
+    }
+}
+fn target(mode: Mode, url: &str) -> Target {
+    let mut t = Target::default();
+    t.url = url.to_owned();
+    t.mode = mode;
+    t.auth = "Bearer test-secret".into();
+    t.header = "X-Token".into();
+    t.value = "more-secret".into();
+    t
+}
+fn serve<F: FnMut(usize, &str, &[u8]) -> String + Send + 'static>(
+    n: usize,
+    mut respond: F,
+) -> (String, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://{}/upload?ticket=temporary-secret",
+        listener.local_addr().unwrap()
+    );
+    (
+        url,
+        thread::spawn(move || {
+            for i in 0..n {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut head = String::new();
+                while !head.ends_with("\r\n\r\n") {
+                    assert_ne!(reader.read_line(&mut head).unwrap(), 0);
+                }
+                let head = head.to_lowercase();
+                assert!(head.contains("authorization: bearer test-secret"));
+                assert!(head.contains("x-token: more-secret"));
+                let n = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length: "))
+                    .unwrap_or("0")
+                    .parse::<usize>()
+                    .unwrap();
+                let mut data = vec![0; n];
+                reader.read_exact(&mut data).unwrap();
+                let response = respond(i, &head, &data);
+                if !response.is_empty() {
+                    write!(
+                        stream,
+                        "HTTP/1.1 {response}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap()
+                }
+            }
+        }),
+    )
+}
+fn drive(q: &mut Queue) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        q.tick()?;
+        if q.active.is_empty() {
+            return Ok(());
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(15),
+            "stalled upload"
+        );
+        thread::sleep(Duration::from_millis(10))
+    }
+}
+fn command(q: &mut Queue, action: &str, i: usize) -> Result<()> {
+    q.command(Command {
+        action: format!("delivery.{action}"),
+        id: q.jobs[i].id.clone(),
+        ..Default::default()
+    })
+}
+
+#[test]
+fn tus_reconciles_lost_ack_after_process_restart_and_clears_secrets() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let len = (4 << 20) + 35;
+    fs::write(root.path().join("photo.nef"), vec![7u8; len])?;
+    let vault = Arc::new(MockVault::default());
+    let (url, worker) = serve(4, move |i, h, b| {
+        assert!(h.contains("tus-resumable: 1.0.0"));
+        match i {
+            0 => {
+                assert!(h.starts_with("post /upload?ticket=temporary-secret "));
+                assert!(h.contains(&format!("upload-length: {len}")));
+                "201 Created\r\nTus-Resumable: 1.0.0\r\nLocation: /id?token=private-ticket".into()
+            }
+            1 => {
+                assert!(h.starts_with("patch /id?token=private-ticket "));
+                assert!(h.contains("upload-offset: 0\r\n"));
+                assert_eq!(b.len(), 4 << 20);
+                assert!(b.iter().all(|&byte| byte == 7));
+                String::new()
+            }
+            2 => {
+                assert!(h.starts_with("head /id?token=private-ticket "));
+                format!("200 OK\r\nTus-Resumable: 1.0.0\r\nUpload-Length: {len}\r\nUpload-Offset: 4194304")
+            }
+            _ => {
+                assert!(h.contains("upload-offset: 4194304\r\n"));
+                assert_eq!(b, &[7; 35]);
+                format!("204 No Content\r\nTus-Resumable: 1.0.0\r\nUpload-Offset: {len}")
+            }
+        }
+    });
+    {
+        let mut q = Queue::open(root.path(), vault.clone())?;
+        q.enqueue(&["photo.nef".into()], target(Mode::Tus, &url))?;
+        drive(&mut q)?;
+        assert_eq!(q.jobs[0].state, State::Waiting);
+        let text = format!("{} {}", fs::read_to_string(&q.file)?, q.snapshot());
+        assert!(!text.contains("secret") && !text.contains("ticket") && !text.contains("Bearer"));
+    }
+    let mut q = Queue::open(root.path(), vault.clone())?;
+    assert_eq!(q.jobs[0].state, State::Paused);
+    command(&mut q, "resume", 0)?;
+    drive(&mut q)?;
+    assert_eq!(q.jobs[0].state, State::Done);
+    assert!(vault.0.lock().unwrap().is_empty());
+    worker.join().unwrap();
+    Ok(())
+}
+#[test]
+fn put_form_retry_policy_and_redirect_refusal() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    fs::write(dir.path().join("photo.jpg"), b"pixels")?;
+    for (code, mode, state) in [
+        (200, Mode::Put, State::Done),
+        (201, Mode::Form, State::Done),
+        (302, Mode::Put, State::Failed),
+        (400, Mode::Form, State::Failed),
+        (403, Mode::Put, State::Failed),
+        (408, Mode::Put, State::Waiting),
+        (429, Mode::Put, State::Waiting),
+        (503, Mode::Put, State::Waiting),
+    ] {
+        let (url, worker) = serve(1, move |_, head, body| {
+            if mode == Mode::Form {
+                assert!(head.contains("idempotency-key: "));
+                assert!(head.contains("multipart/form-data"));
+                assert!(String::from_utf8_lossy(body).contains("filename=\"photo.jpg\""));
+                assert!(String::from_utf8_lossy(body).contains("pixels"));
+            } else {
+                assert!(head.starts_with("put "));
+                assert_eq!(body, b"pixels")
+            }
+            format!("{code} Reply\r\nLocation: https://example.invalid")
+        });
+        let mut q = Queue::open(dir.path(), Arc::new(MockVault::default()))?;
+        q.enqueue(&["photo.jpg".into()], target(mode, &url))?;
+        drive(&mut q)?;
+        assert_eq!(q.jobs[0].state, state, "code {code}");
+        if state != State::Done {
+            command(&mut q, "cancel", 0)?;
+        }
+        command(&mut q, "clear", 0)?;
+        worker.join().unwrap();
+    }
+    Ok(())
+}
+#[test]
+fn reject_unsafe_requests_and_queue_tampering() -> Result<()> {
+    let good = "https://example.org/post";
+    for url in [
+        "http://example.org/",
+        "ftp://example.org/",
+        "https://token@example.org/",
+        "https://example.org/#bad",
+    ] {
+        assert_eq!(
+            http::validate(&target(Mode::Put, url)),
+            Err(Error::InvalidConfig)
+        )
+    }
+    let mut t = target(Mode::Tus, good);
+    t.resource = "https://foreign.invalid/1".into();
+    assert!(http::validate(&t).is_err());
+    t.resource.clear();
+    t.auth = "test\r\nfoo: bar".into();
+    assert!(http::validate(&t).is_err());
+    let dir = tempfile::tempdir()?;
+    let vault = Arc::new(MockVault::default());
+    let mut q = Queue::open(dir.path(), vault.clone())?;
+    for name in ["1.jpg", "2.jpg", "3.jpg"] {
+        fs::write(dir.path().join(name), b"data")?
+    }
+    for name in ["../1.jpg", "1.nxs", ".znsh/1.jpg"] {
+        assert!(q.enqueue(&[name.into()], target(Mode::Put, good)).is_err())
+    }
+    q.enqueue(&["1.jpg".into(), "2.jpg".into()], target(Mode::Form, good))?;
+    command(&mut q, "up", 1)?;
+    assert_eq!(q.jobs[0].path, "2.jpg");
+    command(&mut q, "pause", 0)?;
+    command(&mut q, "cancel", 1)?;
+    assert_eq!(vault.0.lock().unwrap().len(), 1);
+    q.jobs[0].path = "3.jpg".into();
+    command(&mut q, "resume", 0)?;
+    drive(&mut q)?;
+    assert_eq!(q.jobs[0].error, "Keyring");
+    Ok(())
+}

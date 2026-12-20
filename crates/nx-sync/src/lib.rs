@@ -1,6 +1,7 @@
 //! Offline-first synchronization of an explicitly selected library.
 //! No credentials, absolute paths, caches or media bytes enter the Git tree.
 mod crypto;
+mod delivery;
 mod engine;
 mod git;
 mod media;

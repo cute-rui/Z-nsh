@@ -178,6 +178,9 @@ fn kind(path: &str) -> Option<Kind> {
         _ => None,
     }
 }
+pub(crate) fn is_media(path: &str) -> bool {
+    matches!(kind(path), Some(Kind::Media))
+}
 fn validate(path: &str, value: &Value) -> Result<()> {
     if !value.is_object() {
         return Err(Error::InvalidDocument);
@@ -208,7 +211,7 @@ fn digest(path: &Path) -> Result<String> {
     std::io::copy(&mut File::open(path)?, &mut sha)?;
     Ok(format!("{:x}", sha.finalize()))
 }
-fn guard_link(path: &Path) -> Result<()> {
+pub(crate) fn guard_link(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_symlink() => Err(Error::InvalidPath),
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),

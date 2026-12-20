@@ -19,7 +19,7 @@ use keyring::Entry;
 #[cfg(target_os = "android")]
 use keyring_core::Entry;
 
-fn keyring(app: &str) -> Result<Entry> {
+pub(crate) fn keyring(app: &str) -> Result<Entry> {
     #[cfg(target_os = "android")]
     keyring_core::set_default_store(
         android_native_keyring_store::Store::new().map_err(|_| Error::Keyring)?,
@@ -233,6 +233,7 @@ fn run(
 /// A single background worker serializes all mutations. Requests made during a
 /// transfer are queued. A large file never blocks a UI callback.
 pub struct SyncService {
+    delivery: crate::delivery::Delivery,
     tx: mpsc::SyncSender<Request>,
     status: Status,
     next: Instant,
@@ -282,6 +283,7 @@ impl SyncService {
             }
         });
         Self {
+            delivery: crate::delivery::Delivery::new(app),
             tx,
             status,
             next: Instant::now(),
@@ -297,6 +299,9 @@ impl SyncService {
     }
     fn call(&mut self, input: &str) -> Result<Value> {
         let mut request: Request = serde_json::from_str(input)?;
+        if request.action.starts_with("delivery.") {
+            return self.delivery.call(input);
+        }
         match request.action.as_str() {
             "diagnosticLevel" | "clearReport" | "reviewReport" => {
                 use nx_core::diagnostics::{self, Level};

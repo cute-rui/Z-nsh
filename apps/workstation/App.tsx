@@ -1,5 +1,5 @@
 import { bindings, chord, type Binding, type Keymap } from "./Shortcuts";
-import { SyncPanel, language, t, libraryRevision } from "sync-panel";
+import { UploadPanel, SyncPanel, language, t, libraryRevision } from "sync-panel";
 import { CloudSync, Workstation } from "workstation-render";
 import { cleanup, Image, mount, openUrl, Scroll, signal, Storage, Text, Video, View, type VideoRef } from "nsh";
 import { Input } from "nsh/base";
@@ -780,6 +780,7 @@ function Studio() {
             }} /> : null}
           </View> : null}
           {right() === "Tasks" ? <View style={{gap: 10}}>
+          <UploadPanel bridge={cloud} root={page().root} paths={selected()} />
             <Button text="Save failure report" press={() => submit("failures")} />
             {jobs().length === 0 ? <Text style={small}>{t("No export tasks")}</Text> : null}
             {jobs().map(j => <View style={{padding: 8, backgroundColor: "#edf4f0", gap: 5}}>

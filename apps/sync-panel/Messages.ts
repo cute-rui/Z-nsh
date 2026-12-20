@@ -3,6 +3,15 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Uploads":["上传任务","アップロード"],"Upload originals":["上传原片","オリジナルを送信"],"Close upload setup":["关闭上传设置","送信設定を閉じる"],
+  "Reload queue":["重新加载队列","キューを再読込"],"Original files may contain GPS and camera details. Uploads use the current network.":["原片可能包含 GPS 和相机信息，将通过当前网络上传。","位置情報やカメラ情報を含む可能性があります。現在のネットワークを使用します。"],
+  "Presigned PUT":["预签名 PUT","署名付き PUT"],"Multipart POST":["表单 POST","フォーム POST"],"Resumable · tus":["断点续传 · tus","再開可能 · tus"],
+  "HTTPS upload URL":["HTTPS 上传地址","HTTPS 送信先 URL"],"HTTPS collection URL":["HTTPS 集合地址","HTTPS コレクション URL"],
+  "Authorization · optional":["Authorization 请求头（可选）","Authorization ヘッダー（任意）"],"Header name · X-… or API-Key":["自定义请求头名 · X-… 或 API-Key","ヘッダー名 · X-… または API-Key"],"Header value":["请求头值","ヘッダー値"],
+  "Content-Type · optional":["内容类型（可选）","Content-Type（任意）"],"Choose one original for PUT or up to 32 for other targets.":["PUT 请选择一份原片，其余类型最多选择 32 份。","PUT は 1 件、他の方式は最大 32 件選択してください。"],
+  "Simultaneous uploads · 1–4":["并发数 · 1–4","同時送信数 · 1–4"],"KiB/s per transfer · 0 for unlimited":["单任务限速 KiB/s · 0 为不限速","転送速度 KiB/s · 0 は無制限"],"Apply to new transfers":["应用到新传输","新しい転送に適用"],
+  "Review upload":["检查上传内容","送信内容の確認"],"Start upload":["开始上传","送信開始"],"Clear task":["清除任务","タスクを消去"],
+  "Queued":["已排队","待機中"],"Running":["进行中","実行中"],"Waiting":["等待重试","再試行待ち"],"Paused":["已暂停","一時停止中"],"Failed":["失败","失敗"],"Done":["已完成","完了"],"Cancelled":["已取消","キャンセル済み"],"Open a library first":["请先打开图库","先にライブラリを開いてください"],
   "Auto contrast and white balance":["自动对比度和白平衡","コントラストとホワイトバランスを自動補正"],
   "Rank by sharpness":["按清晰度排序","鮮明度で並べ替え"],
   "Automatic downloads":["自动下载","自動ダウンロード"],"Auto-connect on Wi-Fi":["Wi-Fi 自动连接","Wi-Fi で自動接続"],

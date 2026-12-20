@@ -34,6 +34,14 @@ Camera files go under `Pictures/Z-nsh/<camera>/<date>` inside the selected libra
 
 The PR workflow assembles the radio library with `apps/companion/android/prepare.py` before packaging. It uses JDK 17 and Android SDK platform 35 or newer. The generated AAR is excluded from version control.
 
+## Deliver originals
+
+In either library select files, then open **Tasks → Upload originals**. Review the host and file list before starting. This is a separate delivery queue. It sends the original bytes with any embedded EXIF and GPS over the current network. A presigned PUT can replace the object named by the URL. Use a fresh URL for each object. Enter the exact signed content type if applicable.
+
+A multipart POST endpoint must accept a field named `file` and honor `Idempotency-Key` across retries. Choose a [tus 1.0 collection](https://tus.io/protocols/resumable-upload) with Creation support for resumable uploads. Resource URLs must be same-origin. A network failure, HTTP 408, 429 or 5xx schedules up to four retries. Ordinary PUT and form transfers restart from byte zero. A tus retry checks the remote length and offset before sending more data.
+
+**Apply to new transfers** sets the session's concurrency and rate per transfer. Pause or cancel stops the next read. A request already accepted by the server can still complete. Cancel does not delete a remote file. After a restart, review interrupted jobs and resume them individually. Signed URLs and custom headers remain in the system keyring until completion or cancellation. Replace expired credentials by cancelling the task and starting a new upload.
+
 ## Connect a private library
 
 1. Open **Cloud sync → Connect storage**. Select a dedicated local library folder. Enter the HTTPS URL of a private Git repository, a username and a repository-scoped access token with read and write access. Reserve an unused branch such as `znsh-sync`.

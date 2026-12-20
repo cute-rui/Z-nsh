@@ -381,3 +381,104 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
     </View>
   );
 }
+
+type Upload = { id:string, path:string, host:string, bytes:number, sent:number, state:string, error:string, retries:number };
+type Outbox = { root?:string, jobs?:Upload[], active?:string[], workers?:number, limit?:number, error?:string, state?:string, host?:string, accepted?:boolean };
+export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[]}) {
+  const status=signal<Outbox>({});
+  const expanded=signal(false);
+  const message=signal("");
+  const mode=signal("Put");
+  const url=signal("");
+  const auth=signal("");
+  const header=signal("");
+  const value=signal("");
+  const mime=signal("");
+  const workers=signal("1");
+  const rate=signal("0");
+  const host=signal("");
+  const reviewed=signal<string[]>([]);
+  let root="";
+  function send(action:string, options:Record<string,unknown>={}):Outbox {
+    const text=props.bridge.command(JSON.stringify({action:"delivery."+action,root:props.root,...options}));
+    const result:Outbox=text?JSON.parse(text):{};
+    if (action!=="status") message.set(result.state || "");
+    return result;
+  }
+  function clear(){
+    auth.set(""); url.set(""); header.set(""); value.set(""); mime.set(""); host.set(""); reviewed.set([]);
+  }
+  function poll(){
+    if (root!==props.root) {
+      clear(); status.set({}); root=props.root;
+      send("open");
+    }
+    if (!props.root) return;
+    const data=send("status");
+    if (data.root===props.root) status.set(data);
+    else if(data.root && data.error==="Locked" && !data.active?.length) send("open");
+  }
+  poll();
+  const timer=setInterval(poll,500);
+  cleanup(()=>{clearInterval(timer);clear();});
+  function submit(review:boolean){
+    if (!props.root || root!==props.root) {message.set("Open a library first");return;}
+    const paths=review ? [...props.paths] : reviewed();
+    if (!paths.length || paths.length>32 || (mode()==="Put" && paths.length!==1)) {
+      message.set("Choose one original for PUT or up to 32 for other targets."); return;
+    }
+    const data=send(review?"review":"add",{paths,target:{mode:mode(),url:url(),auth:auth(),header:header(),value:value(),mime:mime()}});
+    if (review && data.host) {host.set(data.host);reviewed.set(paths);}
+    if (!review && data.accepted) {clear();expanded.set(false);}
+  }
+  const problem=()=>message()||status().error||"";
+  return <View style={{gap:9,padding:10,backgroundColor:"#f3f7f6",borderRadius:10}}>
+    <Text style={heading}>{t("Uploads")}</Text>
+    <View style={row}>
+      <Action text={expanded()?"Close upload setup":"Upload originals"} active={!expanded()} press={()=>{clear();expanded.set(!expanded());message.set("");}}/>
+      {props.root ? <Action text="Reload queue" press={()=>send("open")}/> : null}
+    </View>
+    {expanded() ? <View style={{gap:8}}>
+      <Text style={note}>{t("Original files may contain GPS and camera details. Uploads use the current network.")}</Text>
+      {host() ? <View style={{gap:7}}>
+        <Text style={heading}>{host()}</Text>
+        {reviewed().map(path=><Text style={note}>{path}</Text>)}
+        <View style={row}>
+          <Action text="Start upload" active press={()=>submit(false)}/>
+          <Action text="Back" press={()=>host.set("")}/>
+        </View>
+      </View> : <View style={{gap:7}}>
+        <View style={row}>{[["Put","Presigned PUT"],["Form","Multipart POST"],["Tus","Resumable · tus"]].map(([id,label])=>
+          <Action text={label} active={mode()===id} press={()=>{clear();mode.set(id);}}/>)}</View>
+        <Field label={mode()==="Tus"?"HTTPS collection URL":"HTTPS upload URL"} value={url()} set={url.set} secret/>
+        <Field label="Authorization · optional" value={auth()} set={auth.set} secret/>
+        <Field label="Header name · X-… or API-Key" value={header()} set={header.set}/>
+        <Field label="Header value" value={value()} set={value.set} secret/>
+        {mode()!=="Tus"?<Field label="Content-Type · optional" value={mime()} set={mime.set}/>:null}
+        <Text style={note}>{t("Choose one original for PUT or up to 32 for other targets.")}</Text>
+        <Field label="Simultaneous uploads · 1–4" value={workers()} set={workers.set}/>
+        <Field label="KiB/s per transfer · 0 for unlimited" value={rate()} set={rate.set}/>
+        <View style={row}>
+          <Action text="Apply to new transfers" press={()=>send("limits",{workers:Number(workers()),limit:Number(rate())})}/>
+          <Action text="Review upload" active press={()=>submit(true)}/>
+        </View>
+      </View>}
+    </View> : null}
+    {problem()?<Text style={{color:"#9d331c",fontSize:14}}>{t(messages[problem()]||problem())}</Text>:null}
+    {status().workers?<Text style={note}>{t("Simultaneous uploads · 1–4")+"   "+status().workers+"   ·   "+(status().limit?status().limit+" KiB/s":"∞")}</Text>:null}
+    {(status().jobs||[]).map(job=><View style={{gap:6,padding:8,backgroundColor:"white",borderRadius:6}}>
+      <Text style={heading}>{job.path}</Text>
+      <Text style={note}>{job.host}</Text>
+      <Text style={note}>{t(job.state)+"   "+Math.floor(job.sent*100/job.bytes)+"%   ·   "+t("Retry")+" "+job.retries}</Text>
+      {job.error?<Text style={note}>{t(messages[job.error]||job.error)}</Text>:null}
+      <View style={row}>
+        {["Queued","Running","Waiting"].includes(job.state)?<Action text="Pause" press={()=>send("pause",{id:job.id})}/>:null}
+        {["Queued","Waiting"].includes(job.state)?<Action text="Move up" press={()=>send("up",{id:job.id})}/>:null}
+        {["Paused","Waiting","Failed"].includes(job.state) && !status().active?.includes(job.id)?
+          <Action text="Resume" press={()=>send("resume",{id:job.id})}/>:null}
+        {!["Done","Cancelled"].includes(job.state)?<Action text="Cancel" danger press={()=>send("cancel",{id:job.id})}/>:
+          !status().active?.includes(job.id)?<Action text="Clear task" press={()=>send("clear",{id:job.id})}/>:null}
+      </View>
+    </View>)}
+  </View>;
+}
