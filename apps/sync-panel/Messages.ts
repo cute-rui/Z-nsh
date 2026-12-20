@@ -4,6 +4,20 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Apply to saved cameras":["应用到已保存的相机", "登録済みカメラに適用"],
+  "Choose up to eight cameras of this model. Disconnect parallel downloads first. Stop recording and shooting on every body.":["最多选择八台同型号相机。请先断开并行下载，并停止每台相机的录制和拍摄。", "同じ機種のカメラを8台まで選べます。並行ダウンロードを切断し、すべてのカメラの録画と撮影を停止してください。"],
+  "Review preset":["核对预设", "プリセットを確認"],
+  "Changes are verified on each camera. A failure will not undo changes on other cameras.":["将逐台核验设置。某台失败不会撤销其他相机已完成的变更。", "設定は1台ずつ確認します。1台で失敗しても他のカメラの変更は取り消されません。"],
+  "Apply to listed cameras":["应用到列表中的相机", "一覧のカメラに適用"],
+  "Checking camera settings…":["正在校验相机设置…", "カメラの設定を確認中…"],
+  "Stop after this camera":["完成当前相机后停止", "このカメラの終了後に停止"],
+  "Choose up to eight saved cameras":["最多选择八台已保存的相机", "登録済みのカメラを8台まで選択してください"],
+  "Choose distinct cameras of this model with known serial numbers":["请选择序列号已知且不重复的同型号相机", "同機種でシリアル番号が確認済みの異なるカメラを選んでください"],
+  "Camera identity changed. No settings applied.":["相机身份已变更，未应用设置。", "カメラが変わったため設定は適用されませんでした。"],
+  "Review the cameras again":["请重新核对相机", "カメラをもう一度確認してください"],
+  "This camera is already active in another session":["该相机正在另一个会话中使用", "このカメラは別の接続で使用中です"],
+  "Stop shooting before applying a preset":["请先停止拍摄，再应用预设", "撮影を停止してからプリセットを適用してください"],
+  "Raw value · min / max / step":["原始值 · 最小值 / 最大值 / 步长", "生の値・最小 / 最大 / ステップ"],
   "Camera database unavailable. Check free space and retry.":["无法打开相机数据库。请检查可用空间后重试。", "カメラのデータベースを利用できません。空き容量を確認し、もう一度お試しください。"],
   "Camera migration failed":["相机记录迁移失败", "カメラ情報の移行に失敗しました"],
   "Save":["保存", "保存"],

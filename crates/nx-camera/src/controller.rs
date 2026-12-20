@@ -26,6 +26,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "preset_group.rs"]
+mod preset_group;
+
 pub trait CameraStore {
     fn request(&self, request: Value) -> Result<Value>;
 }
@@ -115,7 +118,7 @@ fn load<T: serde::de::DeserializeOwned + Serialize + Default>(
     }
     Ok(record)
 }
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 struct Target {
     address: Option<SocketAddr>,
     #[serde(default)]
@@ -166,8 +169,9 @@ fn camera_lease(dir: &Path, id: &str) -> Result<fs::File> {
         .read(true)
         .write(true)
         .open(path)?;
+    // A busy local file lock is not a failure on the active PTP socket.
     lock.try_lock()
-        .context("This camera is already active in another session")?;
+        .map_err(|_| anyhow::anyhow!("This camera is already active in another session"))?;
     Ok(lock)
 }
 struct Worker<P: Platform> {
@@ -177,6 +181,7 @@ struct Worker<P: Platform> {
     platform: P,
     dir: PathBuf,
     registry: Registry,
+    group: Option<preset_group::Plan>,
     device: String,
     target: Option<Target>,
     link: Option<Camera<Box<dyn crate::ptp::Transport + Send>>>,
@@ -202,6 +207,7 @@ struct Worker<P: Platform> {
     events: mpsc::SyncSender<String>,
     stop: Arc<AtomicBool>,
     stop_shutter: Arc<AtomicBool>,
+    stop_group: Arc<AtomicBool>,
     cancelling: Arc<AtomicBool>,
     monitor: crate::monitor::Monitor,
     photos: Vec<Photo>,
@@ -286,6 +292,7 @@ impl<P: Platform> Worker<P> {
         }
     }
     fn close(&mut self) {
+        self.group = None;
         self.shooting(false);
         self.external.take();
         if self.live && !self.movie_ack {
@@ -993,6 +1000,7 @@ impl<P: Platform> Worker<P> {
                     })?;
                 self.send(json!({"clock":after,"status":"Camera time verified"}));
             }
+            "reviewGroup" | "applyGroup" => self.preset_group(r)?,
             "savePreset" => {
                 self.settings()?;
                 let root = self.dir.parent().unwrap();
@@ -1490,6 +1498,7 @@ pub struct Controller {
     events: mpsc::Receiver<String>,
     stop: Arc<AtomicBool>,
     stop_shutter: Arc<AtomicBool>,
+    stop_group: Arc<AtomicBool>,
     cancelling: Arc<AtomicBool>,
     frame: Arc<Mutex<Option<String>>>,
 }
@@ -1507,6 +1516,7 @@ impl Controller {
         let (tx, events) = mpsc::sync_channel(128);
         let stop = Arc::new(AtomicBool::new(false));
         let stop_shutter = Arc::new(AtomicBool::new(false));
+        let stop_group = Arc::new(AtomicBool::new(false));
         let cancelling = Arc::new(AtomicBool::new(false));
         let frame = Arc::new(Mutex::new(None));
         let mut worker = Worker {
@@ -1514,6 +1524,7 @@ impl Controller {
             platform,
             dir: PathBuf::new(),
             registry: Registry::default(),
+            group: None,
             secondary: false,
             lease: None,
             device: String::new(),
@@ -1542,6 +1553,7 @@ impl Controller {
             events: tx,
             stop: stop.clone(),
             stop_shutter: stop_shutter.clone(),
+            stop_group: stop_group.clone(),
             cancelling: cancelling.clone(),
             photos: vec![],
             card_revision: 0,
@@ -1596,6 +1608,7 @@ impl Controller {
             events,
             stop,
             stop_shutter,
+            stop_group,
             cancelling,
             frame,
         }
@@ -1613,6 +1626,10 @@ impl Controller {
         let Ok(r) = serde_json::from_str::<Value>(text) else {
             return "Invalid request".into();
         };
+        if r["action"] == "cancelGroup" {
+            self.stop_group.store(true, Ordering::Release);
+            return String::new();
+        }
         let stopping = matches!(
             r["action"].as_str(),
             Some("pause" | "cancelFile" | "disconnect" | "init")

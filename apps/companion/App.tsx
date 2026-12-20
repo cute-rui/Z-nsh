@@ -227,6 +227,14 @@ function Companion() {
   };
   const secondary=signal<Data>({});
   const secondId=signal("");
+  const groupIds=signal<string[]>([]);
+  const groupReview=signal<Data|null>(null);
+  const groupResults=signal<Data[]>([]);
+  const groupRunning=signal(false);
+  const groupCandidates=()=>Object.keys(state().cameras).filter(id=>{
+    const cam=state().cameras[id];
+    return cam.serial && cam.model===state().info?.model && id!==secondId() && (id===state().id || cam.address);
+  });
   const extraFiles=signal<number[]>([]);
   const extraProgress=signal("");
   function secondaryCommand(action:string,options:Data={}){
@@ -287,7 +295,11 @@ function Companion() {
       const raw = camera.command("poll");
       if (!raw) break;
       const event = JSON.parse(raw);
-      if (event.error) {error.set(event.error); progress.set("");}
+      if(event.connected===false||event.root){groupIds.set([]);groupReview.set(null);groupRunning.set(false);groupResults.set([]);}
+      if(event.groupReview)groupReview.set(event.groupReview);
+      if(event.groupResults)groupResults.set(event.groupResults);
+      if(event.groupRunning!=null)groupRunning.set(event.groupRunning);
+      if (event.error) {error.set(event.error); progress.set("");groupRunning.set(false);}
       if (event.connected===false || event.files) {confirm.set("");handles.set([]);remote.set({});}
       if (event.rule) {
         rule.set(event.rule);
@@ -762,7 +774,7 @@ function Companion() {
               {p.writable && p.choices.length ? <View style={row}>
                 {p.choices.map((v: number) => <Button text={setting(p.code, v)} active={p.current === v} press={() => doCamera("set", {code: p.code, value: v})} />)}
               </View> : p.writable ? <View style={{gap: 6}}>
-                {field("prop" + p.code, p.range ? "Raw value · min / max / step " + p.range.join(" / ") : "Raw camera value")}
+                {field("prop" + p.code, p.range ? t("Raw value · min / max / step")+" " + p.range.join(" / ") : "Raw camera value")}
                 <Button literal text={t("Set")+" · "+t(p.name)} press={() => doCamera("set", {code: p.code, value: Number(get("prop" + p.code))})} />
               </View> : null}
             </View>)}
@@ -777,6 +789,42 @@ function Companion() {
               confirm.set("");doCamera("savePreset",{name});
             }}/>
             {state().presets.map((name: string) => <Button literal text={t("Apply")+" · "+name} press={() => doCamera("loadPreset", {name})} />)}
+            {state().presets.length>0 && groupCandidates().length>1?<View style={{gap:7}}>
+              <Text style={title()}>{t("Apply to saved cameras")}</Text>
+              <Text style={note()}>{t("Choose up to eight cameras of this model. Disconnect parallel downloads first. Stop recording and shooting on every body.")}</Text>
+              {!groupReview()&&!groupRunning()?<View style={{gap:8}}>
+                <View style={row}>{groupCandidates().map(id=>{
+                  const cam=state().cameras[id];
+                  return <Button literal active={groupIds().includes(id)} text={cam.alias+" · "+cam.serial+" · "+(cam.address||"USB")}
+                    press={()=>groupIds.set(toggle(groupIds(),id))}/>;
+                })}</View>
+                {groupIds().length>0&&groupIds().length<=8?<View style={row}>{state().presets.map((name:string)=>
+                  <Button literal text={t("Review preset")+" · "+name} press={()=>doCamera("reviewGroup",{name,ids:groupIds()})}/>)}</View>:null}
+              </View>:null}
+              {groupReview()?<View style={{gap:6}}>
+                <Text style={title()}>{groupReview()!.name}</Text>
+                {groupReview()!.cameras.map((cam:Data)=><Text style={note()}>{cam.model+" · "+cam.alias+" · "+cam.serial+" · "+(cam.address||"USB")}</Text>)}
+                {groupReview()!.controls.map((p:Data)=><Text style={note()}>{t(p.name)+" · "+t(setting(p.code,p.value))}</Text>)}
+                <Text style={note()}>{t("Changes are verified on each camera. A failure will not undo changes on other cameras.")}</Text>
+                <View style={row}>
+                  <Button text="Apply to listed cameras" active press={()=>{
+                    const token=groupReview()!.token;
+                    groupReview.set(null);groupResults.set([]);
+                    doCamera("applyGroup",{token});
+                    groupRunning.set(!error());
+                  }}/>
+                  <Button text="Cancel" press={()=>groupReview.set(null)}/>
+                </View>
+              </View>:null}
+              {groupRunning()?<View style={row}>
+                <Text style={note()}>{t("Checking camera settings…")}</Text>
+                <Button text="Stop after this camera" press={()=>doCamera("cancelGroup")}/>
+              </View>:null}
+              {groupResults().map(body=><Text style={{fontSize:14,color:body.verified?palette().text:palette().danger}}>
+                {body.alias+" · "+body.serial+" · "+(body.verified?t("Camera preset verified")+" · "+body.changed:t(body.error))}
+              </Text>)}
+            </View>:null}
+
           </View>
         </View> : null}
         {tab() === "Card" && state().connected ? <View style={card()}>

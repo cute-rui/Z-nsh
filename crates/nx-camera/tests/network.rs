@@ -365,58 +365,70 @@ fn transfer_sessions(desktop: bool, measure: bool) -> Result<()> {
         let (resume, gate) = mpsc::channel();
         let arrived = arrived.clone();
         let server = std::thread::spawn(move || {
-            let (mut command, _) = listener.accept().unwrap();
-            assert_eq!(packet(&mut command, 1)[..16], [8; 16]);
-            let mut ack = vec![0; 26];
-            ack[0] = 37;
-            send(&mut command, 2, &ack);
-            let (mut events, _) = listener.accept().unwrap();
-            assert_eq!(packet(&mut events, 3), [37, 0, 0, 0]);
-            send(&mut events, 4, &[]);
-            let mut card = Card::default();
-            command.set_nodelay(true).unwrap();
-            loop {
-                let req = packet(&mut command, 6);
-                let op = u16::from_le_bytes(req[4..6].try_into().unwrap());
-                let tx = &req[6..10];
-                let params = req[10..]
-                    .chunks_exact(4)
-                    .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
-                    .collect::<Vec<_>>();
-                if op == 0x101b && params[1] == 0 {
-                    arrived.send(serial).unwrap();
-                    gate.recv_timeout(Duration::from_secs(4)).unwrap();
-                }
-                let data = match op {
-                    0x1001 => capabilities_for(serial),
-                    0x1003 => vec![],
-                    0x1014 => vec![15, 80, 4, 0, 1, 100, 0, 100, 0, 2, 2, 0, 100, 0, 200, 0],
-                    0x1008 if measure => {
-                        let mut d = (&mut card).operation(op, &params, None, 8192).unwrap();
-                        d[8..12].copy_from_slice(&PAYLOAD.to_le_bytes());
-                        d
+            let sessions = if serial == "4321" { 2 } else { 1 };
+            let mut iso = if sessions == 2 { 200u8 } else { 100 };
+            for _ in 0..sessions {
+                let (mut command, _) = listener.accept().unwrap();
+                assert_eq!(packet(&mut command, 1)[..16], [8; 16]);
+                let mut ack = vec![0; 26];
+                ack[0] = 37;
+                send(&mut command, 2, &ack);
+                let (mut events, _) = listener.accept().unwrap();
+                assert_eq!(packet(&mut events, 3), [37, 0, 0, 0]);
+                send(&mut events, 4, &[]);
+                let mut card = Card::default();
+                command.set_nodelay(true).unwrap();
+                loop {
+                    let req = packet(&mut command, 6);
+                    let op = u16::from_le_bytes(req[4..6].try_into().unwrap());
+                    let tx = &req[6..10];
+                    let params = req[10..]
+                        .chunks_exact(4)
+                        .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+                        .collect::<Vec<_>>();
+                    if op == 0x101b && params[1] == 0 {
+                        arrived.send(serial).unwrap();
+                        gate.recv_timeout(Duration::from_secs(4)).unwrap();
                     }
-                    0x101b if measure => {
-                        assert_eq!(params[0], 13);
-                        assert_eq!(params[1] % (1 << 20), 0);
-                        assert_eq!(params[2], 1 << 20);
-                        vec![(params[1] >> 20) as u8; params[2] as usize]
+                    let data = match op {
+                        0x1001 => capabilities_for(serial),
+                        0x1003 => vec![],
+                        0x1014 => vec![15, 80, 4, 0, 1, 100, 0, iso, 0, 2, 2, 0, 100, 0, 200, 0],
+                        0x1016 => {
+                            assert_eq!(serial, "4321");
+                            assert_eq!(packet(&mut command, 9)[4], 2);
+                            iso = packet(&mut command, 12)[4];
+                            assert_eq!(iso, 100);
+                            vec![]
+                        }
+                        0x1008 if measure => {
+                            let mut d = (&mut card).operation(op, &params, None, 8192).unwrap();
+                            d[8..12].copy_from_slice(&PAYLOAD.to_le_bytes());
+                            d
+                        }
+                        0x101b if measure => {
+                            assert_eq!(params[0], 13);
+                            assert_eq!(params[1] % (1 << 20), 0);
+                            assert_eq!(params[2], 1 << 20);
+                            vec![(params[1] >> 20) as u8; params[2] as usize]
+                        }
+                        _ => (&mut card).operation(op, &params, None, 8192).unwrap(),
+                    };
+                    if !data.is_empty() {
+                        send(
+                            &mut command,
+                            9,
+                            &[tx, &(data.len() as u64).to_le_bytes()].concat(),
+                        );
+                        send(&mut command, 12, &[tx, &data[..]].concat());
                     }
-                    _ => (&mut card).operation(op, &params, None, 8192).unwrap(),
-                };
-                if !data.is_empty() {
-                    send(
-                        &mut command,
-                        9,
-                        &[tx, &(data.len() as u64).to_le_bytes()].concat(),
-                    );
-                    send(&mut command, 12, &[tx, &data[..]].concat());
-                }
-                send(&mut command, 7, &[&[1, 32][..], tx].concat());
-                if op == 0x1003 {
-                    break;
+                    send(&mut command, 7, &[&[1, 32][..], tx].concat());
+                    if op == 0x1003 {
+                        break;
+                    }
                 }
             }
+            assert_eq!(iso, 100);
         });
         peers.push((
             if desktop {
@@ -469,6 +481,49 @@ fn transfer_sessions(desktop: bool, measure: bool) -> Result<()> {
         }
         request(controller, json!({"action":"browse","offset":0}));
         assert_eq!(wait(controller, "files")["files"][0]["handle"], 13);
+        if paired && i == 0 {
+            request(controller, json!({"action":"savePreset","name":"Linked"}));
+            assert_eq!(wait(controller, "status")["status"], "Camera preset saved");
+            request(
+                controller,
+                json!({"action":"reviewGroup","name":"Linked","ids":[peers[0].1,peers[1].1]}),
+            );
+            let review = wait(controller, "groupReview");
+            request(
+                controller,
+                json!({"action":"applyGroup","token":review["groupReview"]["token"]}),
+            );
+            let first = wait(controller, "groupResults");
+            assert_eq!(first["groupResults"][0]["changed"], 0);
+            let second = wait(controller, "groupResults");
+            assert_eq!(second["groupResults"][1]["changed"], 1, "{second}");
+        }
+    }
+    if paired {
+        let main = &peers[0].0;
+        let review = |ids: Value| {
+            request(
+                main,
+                json!({"action":"reviewGroup","name":"Linked","ids":ids}),
+            );
+            wait(main, "groupReview")["groupReview"].clone()
+        };
+        let group = review(json!([peers[0].1, peers[1].1]));
+        assert_eq!(group["cameras"].as_array().unwrap().len(), 2);
+        assert_eq!(group["controls"][0]["code"], 0x500f);
+        request(main, json!({"action":"applyGroup","token":group["token"]}));
+        assert!(wait(main, "error")["error"]
+            .as_str()
+            .unwrap()
+            .contains("already active"));
+        let one = review(json!([peers[0].1]));
+        request(main, json!({"action":"applyGroup","token":one["token"]}));
+        assert_eq!(
+            wait(main, "groupResults")["groupResults"][0]["verified"],
+            true
+        );
+        request(main, json!({"action":"applyGroup","token":one["token"]}));
+        assert_eq!(wait(main, "error")["error"], "Review the cameras again");
     }
     let start = Instant::now();
     for (controller, _, _, _) in &peers {

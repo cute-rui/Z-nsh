@@ -28,6 +28,15 @@ fn folder(root: &Path) -> Result<PathBuf> {
     Ok(dir)
 }
 impl Profile {
+    pub fn matches_model(&self, model: &str) -> bool {
+        self.model == model
+    }
+    pub fn controls(&self) -> &BTreeMap<u16, i64> {
+        &self.values
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
     fn validate(&self, info: &DeviceInfo) -> Result<()> {
         ensure!(
             self.schema == 1
