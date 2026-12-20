@@ -39,6 +39,9 @@ pub trait Platform: SocketFactory + Send + 'static {
     fn wifi(&self) -> bool {
         false
     }
+    fn interval_service(&self, _: &Value) -> Result<Value> {
+        bail!("Background interval shooting requires Android")
+    }
     fn radio(&self, _: &Value) -> Result<Value> {
         bail!("Radio controls need Android. Connect on the same Wi-Fi network.")
     }
@@ -96,6 +99,8 @@ struct Timer {
     next: Instant,
     interval: u64,
     left: u32,
+    background: Option<String>,
+    check: Instant,
 }
 // Both controller threads use the same saved-camera registry. Only the primary
 // writes it. Each active camera has an exclusive lease on its own queue.
@@ -210,6 +215,19 @@ impl<P: Platform> Worker<P> {
                 .radio(&json!({"operation":"shooting","active":on}));
         }
     }
+    fn end_interval(&self, timer: &Timer) {
+        if let Some(id) = timer.background.as_ref() {
+            let _ = self
+                .platform
+                .interval_service(&json!({"action":"end","id":id}));
+        }
+    }
+    fn cancel_interval(&mut self) {
+        if let Some(job) = self.timer.take() {
+            self.end_interval(&job);
+            self.send(json!({"remaining":0}));
+        }
+    }
     fn close(&mut self) {
         self.shooting(false);
         self.external.take();
@@ -222,7 +240,7 @@ impl<P: Platform> Worker<P> {
         self.movie_ack = false;
         self.restore_view = false;
         self.reset_frame();
-        self.timer = None;
+        self.cancel_interval();
         self.target = None;
         self.photos.clear();
         self.candidates.clear();
@@ -630,7 +648,7 @@ impl<P: Platform> Worker<P> {
                 }
                 if text("operation") == "updates" {
                     self.interactive = response["interactive"].as_bool().unwrap_or(true);
-                    self.send(json!({"updates":response}));
+                    self.send(json!({"updates":response,"remaining":self.timer.as_ref().map_or(0,|timer|timer.left)}));
                 } else if text("operation") == "externalList" {
                     self.send(json!({"videoSources":response}));
                 } else if text("operation") == "locate" {
@@ -840,17 +858,37 @@ impl<P: Platform> Worker<P> {
                 );
                 ensure!(self.timer.is_none(), "Stop the current sequence first");
                 self.link()?.require(0x100e)?;
+                let background = if r["background"] == true {
+                    ensure!(
+                        count >= 2 && !self.movie_ack && !self.secondary,
+                        "Choose at least two shots on the primary camera"
+                    );
+                    let reply = self.platform.interval_service(
+                        &json!({"action":"start","remaining":count,"language":text("language")}),
+                    )?;
+                    Some(
+                        reply["id"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .context("Enable camera notifications or turn off background shooting")?
+                            .to_owned(),
+                    )
+                } else {
+                    None
+                };
                 self.timer = Some(Timer {
+                    background,
+                    check: Instant::now(),
                     next: Instant::now() + Duration::from_secs(delay),
                     interval: seconds,
                     left: count as u32,
                 });
                 self.shooting(true);
-                self.status("Shutter scheduled");
+                self.send(json!({"status":"Shutter scheduled","remaining":count}));
             }
             "stop" => {
                 self.stop_shutter.store(false, Ordering::Release);
-                self.timer = None;
+                self.cancel_interval();
                 self.shooting(self.movie_ack);
                 self.send(json!({"remaining":0,"status":"Shooting stopped"}));
             }
@@ -1091,6 +1129,23 @@ impl<P: Platform> Worker<P> {
         for event in self.link()?.events()? {
             self.event(event);
         }
+        if let Some(timer) = self.timer.as_mut() {
+            let now = Instant::now();
+            if let Some(id) = &timer.background {
+                if now >= timer.check || now >= timer.next {
+                    timer.check = now + Duration::from_millis(400);
+                    let running = self
+                        .platform
+                        .interval_service(&json!({"action":"poll","id":id,"remaining":timer.left}));
+                    if !running.is_ok_and(|r| r["active"] == true) {
+                        self.cancel_interval();
+                        self.shooting(false);
+                        self.status("Background shooting stopped");
+                        return Ok(());
+                    }
+                }
+            }
+        }
         if !self.stop_shutter.load(Ordering::Acquire)
             && self
                 .timer
@@ -1100,6 +1155,7 @@ impl<P: Platform> Worker<P> {
             let mut timer = self.timer.take().unwrap();
             let shutter = self.link()?.capture();
             if shutter.is_err() || timer.left == 1 {
+                self.end_interval(&timer);
                 self.shooting(false);
             }
             if shutter.is_err() {
@@ -1327,7 +1383,7 @@ impl<P: Platform> Worker<P> {
             self.live = false;
             self.reset_frame();
             self.link = None;
-            self.timer = None;
+            self.cancel_interval();
             self.next = Instant::now()
                 + if self.restore_view {
                     Duration::from_millis(200)

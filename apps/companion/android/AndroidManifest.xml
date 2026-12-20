@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
@@ -43,6 +45,7 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
         <activity android:name="org.znsh.radio.OpenTransfers" android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+        <service android:name="org.znsh.radio.IntervalShooting" android:exported="false" android:foregroundServiceType="connectedDevice"/>
         <service android:name="org.znsh.radio.Transfers" android:exported="false" android:foregroundServiceType="dataSync"/>
     </application>
 </manifest>

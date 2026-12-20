@@ -23,7 +23,7 @@ public final class Transfers extends Service {
         return notification(ctx,"transfer");
     }
 
-    private static Notification.Builder notification(Context ctx, String channel) {
+    static Notification.Builder notification(Context ctx, String channel) {
         NotificationManager manager = ctx.getSystemService(NotificationManager.class);
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(new NotificationChannel("transfer", "Transfers", NotificationManager.IMPORTANCE_LOW));

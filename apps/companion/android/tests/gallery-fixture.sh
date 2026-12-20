@@ -22,6 +22,7 @@ javac -classpath "$jar" -target 8 -source 8 -d classes "$source_file"
 "$sdk/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android fixture.apk
 adb install -t fixture.apk
 trap 'adb uninstall org.znsh.galleryfixture' EXIT
+adb shell pm grant com.example.cameracompanion android.permission.POST_NOTIFICATIONS
 adb shell am instrument -w org.znsh.galleryfixture/.SeedGallery | tee result.txt
 grep -q 'seeded=999' result.txt
 grep -q 'INSTRUMENTATION_CODE: -1' result.txt

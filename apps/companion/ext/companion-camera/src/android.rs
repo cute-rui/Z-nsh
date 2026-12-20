@@ -148,6 +148,11 @@ impl Platform for Wifi {
     fn wifi(&self) -> bool {
         invoke(&json!({"operation":"network"})).is_ok_and(|v| v["wifi"] == true)
     }
+    fn interval_service(&self, request: &Value) -> Result<Value> {
+        let mut data = request.clone();
+        data["operation"] = json!("intervalService");
+        invoke(&data)
+    }
     fn radio(&self, request: &Value) -> Result<Value> {
         ensure!(
             matches!(
@@ -167,6 +172,7 @@ impl Platform for Wifi {
                         | "pickMedia"
                         | "keepMedia"
                         | "storageSettings"
+                        | "powerSettings"
                         | "notice"
                         | "recordMemo"
                         | "releaseMemo"

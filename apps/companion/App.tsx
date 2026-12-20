@@ -77,6 +77,7 @@ function Companion() {
   const frame = signal<Data|null>(null);
   const grid = signal(false);
   const logFamily=signal("Library LUT");
+  const backgroundShots=signal(false);
   const frozen = signal(false);
   const frameWidth = signal(240);
   const externalEdge=signal(1280);
@@ -716,8 +717,18 @@ function Companion() {
             <View style={row}>{[0, 2, 5, 10].map(n => <Button text={n ? n + " s" : "Now"} active={delay() === n} press={() => delay.set(n)} />)}</View>
             {field("count", "Number of shots")}
             {field("interval", "Interval · seconds")}
+            {platform.android&&Number(get("count"))>1&&!state().remaining?<View style={{gap:6}}>
+              <Button text="Keep shooting in background" active={backgroundShots()} press={()=>backgroundShots.set(!backgroundShots())}/>
+              {backgroundShots()?<View style={{gap:6}}>
+                <Text style={note()}>{t("The connected camera can keep shooting with the screen off. This uses battery. Stop from the camera notification or here. Closing the task ends the sequence.")}</Text>
+                <View style={row}>
+                  <Button text="Allow notifications" press={()=>radio("permissions",{purpose:"notifications"})}/>
+                  <Button text="Battery optimization settings" press={()=>radio("powerSettings")}/>
+                </View>
+              </View>:null}
+            </View>:null}
             <View style={row}>
-              {!state().bracketing?<Button text="Take photo" active press={() => doCamera("capture", {count: Number(get("count")), delay: delay(), interval: Number(get("interval"))})} />:null}
+              {!state().remaining&&!state().bracketing?<Button text="Take photo" active press={() => doCamera("capture", {background:backgroundShots()&&Number(get("count"))>1,language:language(),count: Number(get("count")), delay: delay(), interval: Number(get("interval"))})} />:null}
               <Button text="Stop" press={() => doCamera("stop")} />
               {state().remaining ? <Text style={note()}>{state().remaining + " remaining"}</Text> : null}
             </View>

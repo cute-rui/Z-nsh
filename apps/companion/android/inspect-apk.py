@@ -51,7 +51,7 @@ receiver = (companion / "android/src/CameraRadio.java").read_text()
 receiver += (companion / "android/src/UsbHost.java").read_text()
 for action in calls:
     assert action in allowed and f'"{action}"' in receiver, f"Unreachable camera action {action}"
-assert not allowed.intersection({"socket","installRelease","decodeStill","usbOpen","usbRead","usbWrite"})
+assert not allowed.intersection({"intervalService","sessionHealth","socket","installRelease","decodeStill","usbOpen","usbRead","usbWrite"})
 
 for item in manifest.findall("uses-permission"):
     name=item.get(android+"name")
@@ -60,3 +60,9 @@ for item in manifest.findall("uses-permission"):
         assert flags=="neverForLocation" or int(flags,0)==65536,(name,flags)
     if name in {"android.permission.BLUETOOTH","android.permission.BLUETOOTH_ADMIN"}:
         assert item.get(android+"maxSdkVersion")=="30",name
+
+service=next(s for s in application.findall("service") if s.get(android+"name")=="org.znsh.radio.IntervalShooting")
+assert service.get(android+"exported")=="false" and service.get(android+"foregroundServiceType")=="connectedDevice"
+assert "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" in permissions
+assert "android.permission.WAKE_LOCK" in permissions
+assert "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" not in permissions

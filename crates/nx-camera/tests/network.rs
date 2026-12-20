@@ -282,6 +282,30 @@ fn single_ptpip_transfer_rate() -> Result<()> {
     transfer_sessions(false, true)
 }
 
+// An Android notification stop arrives before a delayed exposure. The
+// loopback card intentionally implements no shutter request for this case.
+struct CancelFromNotification(std::sync::mpsc::Sender<String>);
+impl nx_camera::ptpip::SocketFactory for CancelFromNotification {
+    fn connect(&self, address: std::net::SocketAddr) -> Result<TcpStream> {
+        Direct.connect(address)
+    }
+}
+impl nx_camera::controller::Platform for CancelFromNotification {
+    fn interval_service(&self, r: &serde_json::Value) -> Result<serde_json::Value> {
+        use serde_json::json;
+        let action = r["action"].as_str().unwrap();
+        if action != "start" {
+            assert_eq!(r["id"], "sequence");
+        }
+        self.0.send(action.to_owned()).unwrap();
+        Ok(match action {
+            "start" => json!({"id":"sequence"}),
+            "poll" => json!({"active":false}),
+            "end" => json!({}),
+            _ => panic!("Unknown interval operation"),
+        })
+    }
+}
 fn transfer_sessions(desktop: bool, measure: bool) -> Result<()> {
     const PAYLOAD: u32 = 64 << 20;
     let paired = !desktop && !measure;
@@ -322,6 +346,7 @@ fn transfer_sessions(desktop: bool, measure: bool) -> Result<()> {
     let mut registry = json!({"guid":[8,8,8,8,8,8,8,8,8,8,8,8,8,8,8,8],"cameras":{},"presets":{}});
     let (arrived, reads) = mpsc::channel();
     let mut peers = vec![];
+    let (actions, interval_events) = mpsc::channel();
     for serial in ["1234", "4321"]
         .into_iter()
         .take(if paired { 2 } else { 1 })
@@ -396,6 +421,8 @@ fn transfer_sessions(desktop: bool, measure: bool) -> Result<()> {
         peers.push((
             if desktop {
                 Controller::desktop_import()
+            } else if paired && serial == "1234" {
+                Controller::start(CancelFromNotification(actions.clone()))
             } else {
                 Controller::start(Direct)
             },
@@ -428,6 +455,18 @@ fn transfer_sessions(desktop: bool, measure: bool) -> Result<()> {
         }
         request(controller, json!({"action":"connect","id":id}));
         assert_eq!(wait(controller, "connected")["id"], *id);
+        if paired && i == 0 {
+            request(
+                controller,
+                json!({"action":"capture","count":3,"delay":2,"interval":1,"background":true}),
+            );
+            for expected in ["start", "poll", "end"] {
+                assert_eq!(
+                    interval_events.recv_timeout(Duration::from_secs(3))?,
+                    expected
+                );
+            }
+        }
         request(controller, json!({"action":"browse","offset":0}));
         assert_eq!(wait(controller, "files")["files"][0]["handle"], 13);
     }

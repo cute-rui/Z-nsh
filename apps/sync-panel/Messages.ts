@@ -4,6 +4,12 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Keep shooting in background":["切到后台后继续拍摄", "バックグラウンド撮影を続ける"],
+  "The connected camera can keep shooting with the screen off. This uses battery. Stop from the camera notification or here. Closing the task ends the sequence.":["屏幕关闭后已连接相机仍可继续拍摄，这会消耗电量。可通过相机通知或此处停止。划掉应用任务会结束序列。", "画面を消した後も接続したカメラで撮影を続けるため、電力を消費します。カメラ通知またはここで停止できます。アプリのタスクを閉じると撮影を終了します。"],
+  "Battery optimization settings":["电池优化设置", "バッテリー最適化設定"],
+  "Allow notifications":["允许通知", "通知を許可"],
+  "Enable camera notifications or turn off background shooting":["请允许相机通知或关闭后台拍摄", "カメラ通知を許可するかバックグラウンド撮影をオフにしてください"],
+  "Background shooting stopped":["后台拍摄已停止", "バックグラウンド撮影を停止しました"],
   "Library LUT":["图库 LUT", "ライブラリ LUT"],
   "Soft":["柔和", "ソフト"],
   "Muted":["低饱和", "低彩度"],

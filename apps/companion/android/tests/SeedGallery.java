@@ -54,10 +54,42 @@ public final class SeedGallery extends Instrumentation {
         throw new IOException("Process records not removed");
     }
 
+    private void checkStopAction() throws Exception {
+        Context app=getTargetContext();
+        java.lang.reflect.Method command=app.getClassLoader().loadClass("org.znsh.radio.CameraRadio")
+            .getMethod("command",Context.class,String.class);
+        android.content.Intent launcher=app.getPackageManager().getLaunchIntentForPackage(app.getPackageName());
+        launcher.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        Activity host=startActivitySync(launcher);
+        try{
+            waitForIdleSync();
+            JSONObject message=new JSONObject().put("operation","intervalService")
+                .put("action","start").put("remaining",5);
+            String response=(String)command.invoke(null,app,message.toString());
+            message.put("id",new JSONObject(response).getString("id")).put("action","poll");
+            if(!new JSONObject((String)command.invoke(null,app,message.toString())).optBoolean("active"))
+                throw new IOException("Foreground sequence not running");
+            android.app.NotificationManager manager=app.getSystemService(android.app.NotificationManager.class);
+            boolean tapped=false;
+            for(int attempt=0;attempt<60;attempt++){
+                for(android.service.notification.StatusBarNotification item:manager.getActiveNotifications()){
+                    if(item.getId()==62&&!tapped){
+                        item.getNotification().actions[0].actionIntent.send();
+                        tapped=true;
+                    }
+                }
+                if(tapped && !new JSONObject((String)command.invoke(null,app,message.toString())).optBoolean("active"))return;
+                Thread.sleep(100);
+            }
+            throw new IOException("Stop action did not end foreground sequence");
+        }finally{runOnMainSync(host::finish);}
+    }
+
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
             verifySessionPrivacy();
+            checkStopAction();
             File root = find(getTargetContext().getFilesDir(), 4);
             if (root == null) throw new IOException("No indexed library");
             File folder = new File(root,"PR gallery");
