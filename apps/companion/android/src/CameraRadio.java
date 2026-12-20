@@ -136,6 +136,7 @@ public final class CameraRadio {
         MAIN.postDelayed(() -> stop(manager, session), 10000);
     }
 
+    public static byte[] externalFrame(){return ExternalVideo.frame();}
     public static String command(Context context, String input) {
         try {
             JSONObject data = new JSONObject(input);
@@ -143,6 +144,11 @@ public final class CameraRadio {
             ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
             Intent transfer = new Intent(context, Transfers.class);
             switch (data.getString("operation")) {
+                case "externalList":return ExternalVideo.devices(context).toString();
+                case "externalStart":
+                    try { ExternalVideo.start(context,data.getString("id"),data.getInt("edge"));return "{}"; }
+                    catch(Exception e){return "{\"error\":\"External camera unavailable. Check permission and USB video support.\"}";}
+                case "externalStop": ExternalVideo.stop(); return "{}";
                 case "conditions": {
                     BatteryManager battery = context.getSystemService(BatteryManager.class);
                     PowerManager heat = context.getSystemService(PowerManager.class);

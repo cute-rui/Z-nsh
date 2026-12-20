@@ -72,7 +72,25 @@ pub struct Frame {
     pub height: u32,
     pub area: Option<Area>,
 }
+/// Poll the latest frame. An asynchronous source may have no new image yet.
+pub trait FrameSource {
+    fn next_frame(&mut self) -> Result<Option<Frame>>;
+}
+impl<T: Transport> FrameSource for Camera<T> {
+    fn next_frame(&mut self) -> Result<Option<Frame>> {
+        self.live_frame().map(Some)
+    }
+}
 impl Frame {
+    pub fn external(data: Vec<u8>) -> Result<Self> {
+        ensure!(
+            data.starts_with(&[255, 216, 255]) && data.len() <= 8 << 20,
+            "External video unavailable or disconnected"
+        );
+        let mut frame = Self::parse(data)?;
+        frame.area = None;
+        Ok(frame)
+    }
     pub(crate) fn parse(data: Vec<u8>) -> Result<Self> {
         let header = data
             .windows(3)

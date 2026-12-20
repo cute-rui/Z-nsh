@@ -13,7 +13,9 @@ public final class RequestAccess extends Activity {
         int sdk = Build.VERSION.SDK_INT;
         String purpose = getIntent().getStringExtra("purpose");
         ArrayList<String> requested = new ArrayList<>();
-        if ("notifications".equals(purpose)) {
+        if ("external".equals(purpose)) {
+            requested.add("CAMERA");
+        } else if ("notifications".equals(purpose)) {
             if (sdk >= 33) requested.add("POST_NOTIFICATIONS");
         } else if ("wifi".equals(purpose) && sdk >= 33) {
             requested.add("NEARBY_WIFI_DEVICES");

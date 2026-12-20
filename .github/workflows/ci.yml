@@ -92,6 +92,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: python3 .github/scripts/install-nsh.py
+      - name: Check padded and interleaved external camera planes
+        working-directory: apps/companion/android
+        run: |
+          javac -d "$RUNNER_TEMP/planes" src/Nv21.java tests/Nv21Test.java
+          java -cp "$RUNNER_TEMP/planes" org.znsh.radio.Nv21Test
       - name: Assemble the Android radio bridge
         if: matrix.app == 'companion'
         run: python3 apps/companion/android/prepare.py

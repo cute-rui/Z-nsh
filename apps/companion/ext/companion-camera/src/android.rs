@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use jni::{
     JavaVM,
-    objects::{JClass, JObject, JString, JValue},
+    objects::{JByteArray, JClass, JObject, JString, JValue},
 };
 use nx_camera::{controller::Platform, ptpip::SocketFactory};
 use serde_json::{Value, json};
@@ -15,14 +15,16 @@ use std::{
 
 pub struct Wifi;
 
-fn invoke(request: &Value) -> Result<Value> {
+fn with_radio<T>(
+    operation: impl FnOnce(&mut jni::JNIEnv<'_>, &JObject<'_>, &JClass<'_>) -> jni::errors::Result<T>,
+) -> Result<T> {
     let ctx = ndk_context::android_context();
     // SAFETY: NSH owns these process-lifetime handles. The borrowed global
     // context is never released here. JNI locals die with the attachment.
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast())? };
     let mut env = vm.attach_current_thread()?;
     let application = unsafe { JObject::from_raw(ctx.context().cast()) };
-    let result = env.with_local_frame(16, |e| -> jni::errors::Result<String> {
+    let result = env.with_local_frame(16, |e| -> jni::errors::Result<T> {
         let loader = e
             .call_method(
                 &application,
@@ -41,27 +43,55 @@ fn invoke(request: &Value) -> Result<Value> {
             )?
             .l()?,
         );
+        operation(e, &application, &class)
+    });
+    if result.is_err() {
+        let _ = env.exception_clear();
+    }
+    result.context("Android radio library unavailable")
+}
+
+fn invoke(request: &Value) -> Result<Value> {
+    let response = with_radio(|e, application, class| {
         let text = e.new_string(request.to_string())?;
         let output = JString::from(
             e.call_static_method(
-                &class,
+                class,
                 "command",
                 "(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
-                &[JValue::Object(&application), JValue::Object(&text)],
+                &[JValue::Object(application), JValue::Object(&text)],
             )?
             .l()?,
         );
         let response: String = e.get_string(&output)?.into();
         Ok(response)
-    });
-    if result.is_err() {
-        let _ = env.exception_clear();
-    }
-    let value: Value = serde_json::from_str(&result.context("Android radio library unavailable")?)?;
+    })?;
+    let value: Value = serde_json::from_str(&response)?;
     if let Some(error) = value["error"].as_str() {
         anyhow::bail!("{error}");
     }
     Ok(value)
+}
+
+struct External;
+impl nx_camera::live::FrameSource for External {
+    fn next_frame(&mut self) -> Result<Option<nx_camera::live::Frame>> {
+        let bytes = with_radio(|env, _, class| {
+            let data = env
+                .call_static_method(class, "externalFrame", "()[B", &[])?
+                .l()?;
+            if data.is_null() {
+                return Ok(None);
+            }
+            env.convert_byte_array(JByteArray::from(data)).map(Some)
+        })?;
+        bytes.map(nx_camera::live::Frame::external).transpose()
+    }
+}
+impl Drop for External {
+    fn drop(&mut self) {
+        let _ = invoke(&json!({"operation":"externalStop"}));
+    }
 }
 
 struct CameraPipe;
@@ -100,6 +130,14 @@ impl Drop for CameraPipe {
 }
 
 impl Platform for Wifi {
+    fn external(
+        &self,
+        id: &str,
+        edge: u32,
+    ) -> Result<Box<dyn nx_camera::live::FrameSource + Send>> {
+        invoke(&json!({"operation":"externalStart","id":id,"edge":edge}))?;
+        Ok(Box::new(External))
+    }
     fn usb(&self, device: u32) -> Result<Box<dyn nx_camera::ptp::Transport + Send>> {
         invoke(&json!({"operation":"usbOpen","device":device}))?;
         Ok(Box::new(nx_camera::usb::Usb::new(CameraPipe)))
@@ -132,6 +170,7 @@ impl Platform for Wifi {
                         | "releaseMedia"
                         | "usbAccess"
                         | "usbList"
+                        | "externalList"
                         | "transfer"
                         | "finished"
                 )

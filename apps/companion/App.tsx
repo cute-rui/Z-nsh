@@ -50,6 +50,7 @@ function Companion() {
   const grid = signal(false);
   const frozen = signal(false);
   const frameWidth = signal(240);
+  const externalEdge=signal(1280);
   const elapsed = signal(0);
   let tap = [0,0];
   let acknowledged = 0;
@@ -237,7 +238,7 @@ function Companion() {
         lastNetwork = network;
         if (!network) attempted = "";
         const saved = auto();
-        if (network && attempted !== network && !state().connected && !state().usb && saved.id && saved.root === currentRoot() &&
+        if (network && attempted !== network && !state().connected && !state().external && !state().usb && saved.id && saved.root === currentRoot() &&
             saved.address === state().cameras[saved.id]?.address) {
           attempted = network;
           doCamera("connect", {id:saved.id, expectedAddress:saved.address});
@@ -367,6 +368,7 @@ function Companion() {
   function switchTab(name: string) {
     if (state().recording && name!=="Remote") {error.set(t("Stop recording before leaving Remote"));return;}
     if (name!=="Remote" && state().live) doCamera("live",{on:false});
+    if(name==="Remote"&&platform.android&&!state().connected&&!state().external)radio("externalList");
     if(tab()!==name)body?.scrollTo({y:0,animated:false});
     error.set(""); tab.set(name); confirm.set(""); password.set("");
     fixId=0; fixSelection=""; fix.set({});
@@ -498,11 +500,25 @@ function Companion() {
             </View>
           </View>
         </View> : null}
-        {(tab() === "Card" || tab() === "Remote") && !state().connected ? <View style={card()}>
+        {tab()==="Remote"&&platform.android&&!state().connected&&!state().external?<View style={card()}>
+          <Text style={title()}>{t("External video")}</Text>
+          <Text style={note()}>{t("USB video uses external cameras listed by Android. Built-in cameras stay off.")}</Text>
+          <View style={row}>
+            {!state().videoSources?.allowed?<Button text="Allow camera access" press={()=>radio("permissions",{purpose:"external"})}/>:null}
+            <Button text="Find external cameras" press={()=>radio("externalList")}/>
+          </View>
+          {state().videoSources?.allowed&&!state().videoSources.devices.length?<Text style={note()}>{t("No external video source found")}</Text>:null}
+          {state().videoSources?.devices?.length?<View style={row}>
+            {[1280,1920].map(edge=><Button text={edge===1280?"720p":"1080p"} active={externalEdge()===edge} press={()=>externalEdge.set(edge)}/>)}
+          </View>:null}
+          {(state().videoSources?.devices||[]).map((id:string)=><Button literal text={t("Start external video")+" · "+id}
+            press={()=>doCamera("external",{id,edge:externalEdge()})}/>)}
+        </View>:null}
+        {(tab() === "Card" || tab() === "Remote") && !state().connected && !state().external ? <View style={card()}>
           <Text style={title()}>{t("Connect a camera first")}</Text>
           <Button text="Choose camera" active press={() => switchTab("Cameras")} />
         </View> : null}
-        {tab() === "Remote" && state().connected ? <View style={{gap: 10}}>
+        {tab() === "Remote" && (state().connected||state().external) ? <View style={{gap: 10}}>
           {state().unknownRecording ? <View style={card()}>
             <Text style={note()}>{t("Recording state unknown. Check the camera before continuing.")}</Text>
             {state().liveControls?.record ? <Button text="Stop recording" press={() => doCamera("movie",{on:false})} /> : null}
@@ -562,6 +578,8 @@ function Companion() {
               {state().recording ? <Text style={note()}>{t("Time since camera acknowledgement") + " · " + elapsed() + " s"}</Text> : null}
             </View> : null}
           </View> : null}
+        </View>:null}
+        {tab() === "Remote" && state().connected ? <View style={{gap:10}}>
           {state().info.operations.includes(0x100e) ? <View style={card()}>
             <Text style={title()}>{t("Shutter")}</Text>
             <View style={row}>{[0, 2, 5, 10].map(n => <Button text={n ? n + " s" : "Now"} active={delay() === n} press={() => delay.set(n)} />)}</View>

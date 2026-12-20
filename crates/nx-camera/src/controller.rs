@@ -1,6 +1,7 @@
 //! The native shells exchange typed requests with one worker per camera.
 use crate::{
     conditions::{Bandwidth, History, Outcome, Power},
+    live::FrameSource,
     profile::Profile,
     ptp::{Camera, CameraError, Event, Photo, PROPERTIES},
     ptpip::{Direct, PtpIp, SocketFactory},
@@ -28,6 +29,9 @@ use std::{
 pub trait Platform: SocketFactory + Send + 'static {
     fn usb(&self, _device: u32) -> Result<Box<dyn crate::ptp::Transport + Send>> {
         bail!("USB camera control requires the Android USB host")
+    }
+    fn external(&self, _id: &str, _edge: u32) -> Result<Box<dyn FrameSource + Send>> {
+        bail!("External video requires an Android camera provider")
     }
     fn conditions(&self) -> Value {
         Value::Null
@@ -103,6 +107,8 @@ struct Worker<P: Platform> {
     queue: Queue,
     timer: Option<Timer>,
     live: bool,
+    external: Option<Box<dyn FrameSource + Send>>,
+    last_image: Instant,
     restore_view: bool,
     interactive: bool,
     power: Power,
@@ -168,6 +174,7 @@ impl<P: Platform> Worker<P> {
         Ok(())
     }
     fn close(&mut self) {
+        self.external.take();
         if self.live && !self.movie_ack {
             if let Some(link) = self.link.as_mut() {
                 let _ = link.live_view(false);
@@ -191,7 +198,7 @@ impl<P: Platform> Worker<P> {
         if let Some(mut link) = self.link.take() {
             let _ = link.close();
         }
-        self.send(json!({"connected":false,"usb":false,"status":"Disconnected"}));
+        self.send(json!({"connected":false,"usb":false,"external":false,"status":"Disconnected"}));
     }
     fn connect(&mut self, mut target: Target) -> Result<()> {
         let began = Instant::now();
@@ -408,7 +415,21 @@ impl<P: Platform> Worker<P> {
         self.send(json!({"monitor":"Original"}));
         self.bad_frames = 0;
     }
+    fn stop_external(&mut self) {
+        self.external.take();
+        self.live = false;
+        self.reset_frame();
+        self.send(
+            json!({"external":false,"live":false,"liveControls":null,"status":"Disconnected"}),
+        );
+    }
     fn preview(&mut self, on: bool) -> Result<()> {
+        if self.external.is_some() {
+            if !on {
+                self.stop_external()
+            }
+            return Ok(());
+        }
         ensure!(
             on || !self.movie_ack,
             "Stop camera recording before closing live view"
@@ -432,8 +453,23 @@ impl<P: Platform> Worker<P> {
                 Duration::from_secs(1)
             };
         let began = Instant::now();
-        match self.link()?.live_frame() {
-            Ok(frame) => {
+        let poll = if let Some(source) = &mut self.external {
+            source.next_frame()
+        } else {
+            self.link()?.next_frame()
+        };
+        match poll {
+            Ok(None) if self.last_image.elapsed() < Duration::from_secs(4) => Ok(()),
+            Ok(None) => {
+                self.stop_external();
+                bail!("No video frames. Reconnect the external camera.")
+            }
+            Err(e) if self.external.is_some() => {
+                self.stop_external();
+                Err(e)
+            }
+            Ok(Some(frame)) => {
+                self.last_image = Instant::now();
                 self.bad_frames = 0;
                 self.focus_area = frame.area;
                 let elapsed = began.elapsed();
@@ -472,11 +508,32 @@ impl<P: Platform> Worker<P> {
             bail!("Stop camera recording first");
         }
         match text("action") {
+            "external" => {
+                ensure!(
+                    self.link.is_none() && self.target.is_none() && self.external.is_none(),
+                    "Disconnect the current camera first"
+                );
+                ensure!(
+                    self.dir.is_dir() && !id.is_empty(),
+                    "Open a library and choose an external camera"
+                );
+                let edge = number("edge")?;
+                ensure!(matches!(edge, 1280 | 1920), "Choose HD or Full HD");
+                self.external = Some(self.platform.external(id, edge as u32)?);
+                self.reset_frame();
+                self.live = true;
+                self.last_image = Instant::now();
+                self.next_frame = Instant::now();
+                self.bandwidth = Bandwidth::default();
+                self.send(json!({"external":true,"live":true,"liveControls":{"view":true},"status":"External video"}));
+            }
             "radio" => {
                 let response = self.platform.radio(r)?;
                 if text("operation") == "updates" {
                     self.interactive = response["interactive"].as_bool().unwrap_or(true);
                     self.send(json!({"updates":response}));
+                } else if text("operation") == "externalList" {
+                    self.send(json!({"videoSources":response}));
                 } else if text("operation") == "locate" {
                     self.send(json!({"location":response}));
                 } else if matches!(text("operation"), "usbList" | "usbAccess") {
@@ -831,6 +888,9 @@ impl<P: Platform> Worker<P> {
         Ok(())
     }
     fn tick(&mut self) -> Result<()> {
+        if self.external.is_some() {
+            return self.refresh_frame();
+        }
         if self.link.is_none() {
             if let Some(target) = self.target.clone() {
                 if Instant::now() >= self.next {
@@ -1124,6 +1184,8 @@ impl Controller {
             queue: Queue::default(),
             timer: None,
             live: false,
+            external: None,
+            last_image: Instant::now(),
             restore_view: false,
             interactive: true,
             power: Power::Normal,

@@ -90,3 +90,9 @@ Start with a 100% preview to inspect isolated colored hot pixels, edge-preservin
 Dust correction takes a library-relative flat-field JPEG, TIFF or PNG of the same dimensions and orientation as the source before cropping. It identifies local dark spots against a bright surround. Supply this reference on each device that develops the photo. Camera-specific dust files and absolute paths are unsupported. Removal rates on physical sensors remain unmeasured.
 
 The renderer processes sharpening and noise reduction in overlapping strips. Adjacent strips see the original pixels across their boundary. Decoding, geometry and color conversion still require full-frame buffers.
+
+## External video on Android
+
+Disconnect PTP, connect a USB video source, then request camera permission in Remote. Only external cameras enumerated by [Android's camera provider](https://source.android.com/docs/core/camera/external-usb-cameras) are eligible. Phones without this provider need a separate USB implementation. HD and Full HD are upper bounds. The preview uses [the most recent available image](https://developer.android.com/reference/android/media/ImageReader#acquireLatestImage()), converts the YUV planes to a JPEG and shares the display pipeline with PTP. Preview tools and saving a still work independently of camera controls. No focus or recording command goes to a capture card. Stop preview before changing sources.
+
+CI covers chroma layout, frame validation, asynchronous preview, histogram and stop. Measure orientation, unplug behavior, frame loss, delay, power and thermal limits with each intended capture card and phone.
