@@ -3,6 +3,7 @@
 mod account;
 mod files;
 mod http;
+mod parts;
 mod route;
 use crate::{
     atomic,
@@ -32,6 +33,7 @@ enum Mode {
     Put,
     Form,
     Tus,
+    Cloud,
     Sftp,
     Ftps,
 }
@@ -52,6 +54,16 @@ struct Target {
     account: String,
     #[serde(skip)]
     bearer: String,
+    #[serde(default)]
+    committed: u64,
+    #[serde(default)]
+    storage: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    visibility: String,
     #[serde(default)]
     header: String,
     #[serde(default)]
@@ -98,6 +110,8 @@ struct Job {
     next: u64,
     error: String,
     completed: u64,
+    #[serde(default)]
+    page: Option<String>,
 }
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -202,6 +216,7 @@ impl Vault for System {
 struct Control {
     stop: AtomicBool,
     sent: AtomicU64,
+    page: Mutex<Option<String>>,
 }
 struct Progress {
     ctrl: Arc<Control>,
@@ -264,7 +279,7 @@ impl Progress {
             target.bearer = self.vault.bearer(&target.account, &self.job.host)?;
         }
         let plugin: &dyn UploadTarget = match target.mode {
-            Mode::Put | Mode::Form | Mode::Tus => &http::Http,
+            Mode::Put | Mode::Form | Mode::Tus | Mode::Cloud => &http::Http,
             Mode::Sftp | Mode::Ftps => &files::Files,
         };
         plugin.put(&mut target, &mut data, self)
@@ -408,7 +423,8 @@ impl Queue {
     }
     fn enqueue(&mut self, paths: &[String], target: Target) -> Result<()> {
         let host = validate(&target)?;
-        if !target.resource.is_empty()
+        if target.committed != 0
+            || !target.resource.is_empty()
             || !target.sha256.is_empty()
             || paths.is_empty()
             || paths.len() > 32
@@ -452,6 +468,7 @@ impl Queue {
                 next: 0,
                 error: String::new(),
                 completed: 0,
+                page: None,
             });
         }
         let old = self.jobs.len();
@@ -553,6 +570,7 @@ impl Queue {
             if result.is_ok() {
                 job.sent = job.bytes;
                 job.completed = now();
+                job.page = c.page.lock().unwrap().take();
                 job.state = State::Done;
             }
             if matches!(job.state, State::Cancelled | State::Done) {
@@ -589,6 +607,7 @@ impl Queue {
             let ctrl = Arc::new(Control {
                 stop: AtomicBool::new(false),
                 sent: AtomicU64::new(0),
+                page: Mutex::new(None),
             });
             let progress = Progress {
                 ctrl: ctrl.clone(),

@@ -458,7 +458,7 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element, saveRe
   );
 }
 
-type Upload = { id:string, path:string, host:string, bytes:number, sent:number, state:string, error:string, retries:number };
+type Upload = { page?:string,id:string, path:string, host:string, bytes:number, sent:number, state:string, error:string, retries:number };
 type Outbox = { probe?:{error?:string,pin?:string,url?:string,busy?:boolean,trusted?:boolean}, root?:string, jobs?:Upload[], active?:string[], workers?:number, limit?:number, error?:string, state?:string, host?:string, accepted?:boolean };
 export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobile?:boolean}) {
   const status=signal<Outbox>({});
@@ -481,6 +481,10 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
   const header=signal("");
   const value=signal("");
   const mime=signal("");
+  const storage=signal("");
+  const uploadTitle=signal("");
+  const description=signal("");
+  const visibility=signal("private");
   type Login={state:string,id?:string,origin?:string,code?:string,url?:string,issuer?:string,error?:string};
   const login=signal<Login>({state:"Idle"});
   const useLogin=signal(false);
@@ -515,6 +519,7 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
     if(useLogin()&&pendingAuth())account("cancel");
     useLogin.set(false);
     user.set("");folder.set("");camera.set("");date.set("");replace.set(false);pin.set("");proxy.set("");certificates.set("");
+    storage.set("");uploadTitle.set("");description.set("");visibility.set("private");
     auth.set(""); url.set(""); header.set(""); value.set(""); mime.set(""); host.set(""); reviewed.set([]);
   }
   function poll(){
@@ -539,7 +544,8 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
     }
     if (verify()){message.set("HostKey");return;}
     if(useLogin()&&!login().id){message.set("Auth");return;}
-    const data=send(review?"review":"add",{paths,target:{mode:mode(),url:url(),account:useLogin()?login().id:"",proxy:proxy().trim(),certificates:certificates().trim(),auth:auth(),header:header(),value:value(),mime:mime(),pin:pin(),user:user(),camera:camera(),date:date(),folder:folder(),replace:replace()}});
+    const data=send(review?"review":"add",{paths,target:{mode:mode(),url:url(),
+      storage:storage().trim(),title:uploadTitle(),description:description(),visibility:visibility(),account:useLogin()?login().id:"",proxy:proxy().trim(),certificates:certificates().trim(),auth:auth(),header:header(),value:value(),mime:mime(),pin:pin(),user:user(),camera:camera(),date:date(),folder:folder(),replace:replace()}});
     if (review && data.host) {host.set(data.host);reviewed.set(paths);}
     if (!review && data.accepted) {clear();expanded.set(false);}
   }
@@ -556,6 +562,11 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
         <Text style={heading()}>{host()}</Text>
         {files()?<Text style={note()}>{folder()+"  ·  "+t(replace()?"Replace matching names":"Use unique names")}</Text>:null}
         {mode()==="Sftp"?<Text style={note()}>{pin()}</Text>:null}
+        {mode()==="Cloud"?<View style={{gap:4}}>
+          <Text style={note()}>{storage()+" · "+t(visibility())}</Text>
+          {uploadTitle()?<Text style={note()}>{uploadTitle()}</Text>:null}
+          {description()?<Text style={note()}>{description()}</Text>:null}
+        </View>:null}
         {useLogin()?<Text style={note()}>{"OAuth · "+login().issuer+" → "+login().origin}</Text>:null}
         {proxy()?<Text style={note()}>{proxy()}</Text>:null}
         {certificates()?<Text style={note()}>{certificates()}</Text>:null}
@@ -565,7 +576,7 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
           <Action text="Back" press={()=>host.set("")}/>
         </View>
       </View> : <View style={{gap:7}}>
-        <View style={row}>{[["Put","Presigned PUT"],["Form","Multipart POST"],["Tus","Resumable · tus"],["Sftp","SFTP"],["Ftps","Explicit FTPS"]].map(([id,label])=>
+        <View style={row}>{[["Put","Presigned PUT"],["Form","Multipart POST"],["Tus","Resumable · tus"],["Cloud","Cloud delivery"],["Sftp","SFTP"],["Ftps","Explicit FTPS"]].map(([id,label])=>
           <Action text={label} active={mode()===id} press={()=>{clear();mode.set(id);}}/>)}</View>
         {files()?<View style={{gap:7}}>
           <Field label={mode()==="Sftp"?"sftp://host:22":"ftps://host:21"} value={url()} set={v=>{url.set(v);pin.set("");}}/>
@@ -591,6 +602,15 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
           </View>:null}
         </View>:<View style={{gap:7}}>
         <Field label={mode()==="Tus"?"HTTPS collection URL":"HTTPS upload URL"} value={url()} set={url.set} secret/>
+        {mode()==="Cloud"?<View style={{gap:6}}>
+          <Text style={note()}>{t("Requires a compatible upload service. Each part goes to the storage origin shown here.")}</Text>
+          <Field label="Storage origin · https://host" value={storage()} set={storage.set}/>
+          <Field label="Title" value={uploadTitle()} set={uploadTitle.set}/>
+          <Field label="Description" value={description()} set={description.set}/>
+          <View style={row}>
+            {["private","unlisted","public"].map(v=><Action text={v} active={visibility()===v} press={()=>visibility.set(v)}/>)}
+          </View>
+        </View>:null}
         <Action text="Use OAuth account" active={useLogin()} press={()=>{
           if(useLogin()&&pendingAuth())account("cancel");
           useLogin.set(!useLogin());auth.set("");
@@ -648,6 +668,7 @@ export function UploadPanel(props:{bridge:Bridge,root:string,paths:string[],mobi
     {(status().jobs||[]).map(job=><View style={{gap:6,padding:8,backgroundColor:palette().surface,borderRadius:6}}>
       <Text style={heading()}>{job.path}</Text>
       <Text style={note()}>{job.host}</Text>
+      {job.state==="Done"&&job.page?<Text selectable style={note()}>{job.page}</Text>:null}
       <Text style={note()}>{t(job.state)+"   "+Math.floor(job.sent*100/job.bytes)+"%   ·   "+t("Retry")+" "+job.retries}</Text>
       {job.error?<Text style={note()}>{t(messages[job.error]||job.error)}</Text>:null}
       <View style={row}>

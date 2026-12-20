@@ -381,3 +381,106 @@ fn network_settings_reject_ambiguous_and_credential_bearing_routes() {
     t.proxy = "http://host:1".to_owned();
     assert!(validate(&t).is_err());
 }
+
+#[test]
+fn cloud_parts_resume_after_restart_without_forwarding_control_credentials() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let fixture = vec![51; (8 << 20) + 7];
+    fs::write(root.path().join("clip.mp4"), &fixture)?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let address = format!("http://{}", listener.local_addr()?);
+    let site = address.clone();
+    let server = thread::spawn(move || {
+        let mut upload = None;
+        for (turn, action) in [
+            "sign", "put", "commit", "busy", "sign", "put", "commit", "complete",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (mut client, _) = listener.accept().unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(6)))
+                .unwrap();
+            let mut reader = BufReader::new(&client);
+            let mut head = String::new();
+            while !head.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut head).unwrap(), 0)
+            }
+            let head = head.to_lowercase();
+            let n = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .unwrap()
+                .parse()
+                .unwrap();
+            let mut body = vec![0; n];
+            reader.read_exact(&mut body).unwrap();
+            let part = if turn < 3 { 1 } else { 2 };
+            if action == "put" {
+                assert!(!head.contains("authorization") && !head.contains("x-token"));
+                assert!(head.starts_with(&format!("put /part/{part}?ticket=secret ")));
+                assert_eq!(body.len(), if part == 1 { 8 << 20 } else { 7 });
+                assert!(body.iter().all(|v| *v == 51));
+                write!(client,"HTTP/1.1 200 OK\r\nETag: \"stored\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                continue;
+            }
+            assert!(
+                head.starts_with("post /control ")
+                    && head.contains("authorization: bearer test-secret")
+            );
+            let command: Value = serde_json::from_slice(&body).unwrap();
+            let id = command["upload"].as_str().unwrap();
+            assert_eq!(upload.get_or_insert_with(|| id.to_owned()), id);
+            if action == "busy" {
+                assert_eq!(command["detail"]["part"], 2);
+                write!(
+                    client,
+                    "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+                continue;
+            }
+            assert_eq!(command["action"], action);
+            let reply=match action{
+                "sign"=>json!({"upload":id,"part":part,"url":format!("{site}/part/{part}?ticket=secret")}),
+                "commit"=>{
+                    assert_eq!(command["detail"]["etag"],"\"stored\"");
+                    json!({"upload":id,"part":part,"stored":true})
+                },
+                _=>{
+                    assert_eq!(command["detail"]["visibility"],"private");
+                    assert_eq!(command["detail"]["title"],"Studio clip");
+                    json!({"upload":id,"completed":true,"sha256":format!("{:x}",Sha256::digest(&fixture)),"page":format!("{site}/view/7")})
+                },
+            }.to_string();
+            write!(
+                client,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                reply.len(),
+                reply
+            )
+            .unwrap();
+        }
+    });
+    let mut destination = target(Mode::Cloud, &format!("{address}/control"));
+    destination.storage = address.clone();
+    destination.title = "Studio clip".into();
+    destination.visibility = "private".into();
+    let vault = Arc::new(MockVault::default());
+    {
+        let mut q = Queue::open(root.path(), vault.clone())?;
+        q.enqueue(&["clip.mp4".into()], destination)?;
+        drive(&mut q)?;
+        assert_eq!(q.jobs[0].state, State::Waiting);
+        assert!(!fs::read_to_string(&q.file)?.contains("Studio clip"));
+    }
+    let mut q = Queue::open(root.path(), vault.clone())?;
+    command(&mut q, "resume", 0)?;
+    drive(&mut q)?;
+    assert_eq!(q.jobs[0].state, State::Done);
+    assert_eq!(q.jobs[0].page, Some(format!("{address}/view/7")));
+    assert!(vault.0.lock().unwrap().is_empty());
+    server.join().unwrap();
+    Ok(())
+}

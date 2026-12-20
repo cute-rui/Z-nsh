@@ -66,6 +66,8 @@ When syncing originals to S3, select a downloaded, synced original and use **Rev
 
 Manage and revoke links on the device that created them before disconnecting. Receipts live in its encrypted local state. Expired copies are cleaned up on later syncs with that S3 location. Configure bucket lifecycle cleanup for abandoned copies, incomplete multipart uploads and previous versions as appropriate. Storage and data transfer charges may apply.
 
+Use [Cloud delivery](docs/cloud-delivery.md) for cooperating services that sign individual parts, accept upload receipts and return a finished photo or video page.
+
 For a provider with public OAuth clients, enter the HTTPS upload URL first. Choose **Use OAuth account**, enter the issuer, client ID and scopes, and check the displayed destination before opening the system browser. The provider must expose [authorization server metadata](https://www.rfc-editor.org/rfc/rfc8414) or OpenID configuration. Desktop supports [PKCE](https://www.rfc-editor.org/rfc/rfc7636) with a [loopback redirect](https://www.rfc-editor.org/rfc/rfc8252) at `http://127.0.0.1:<ephemeral-port>/callback`. Both apps support the [device grant](https://www.rfc-editor.org/rfc/rfc8628). Only approve codes you requested.
 
 A single upload account per app is bound to the reviewed HTTPS origin. Tokens stay in the system keyring. A provider-issued refresh token can renew expiring access before a transfer. Sign out clears the local account. Stop active uploads first, since requests already in flight can still finish. For remote revocation, use the provider's account controls.

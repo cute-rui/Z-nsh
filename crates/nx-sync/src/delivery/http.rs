@@ -33,6 +33,9 @@ pub(super) fn validate(target: &Target) -> Result<String> {
     {
         return Err(Error::InvalidConfig);
     }
+    if target.mode == Mode::Cloud {
+        super::parts::validate(target)?;
+    }
     let origin = parse(&target.url)?.origin();
     if !target.resource.is_empty() && parse(&target.resource)?.origin() != origin {
         return Err(Error::InvalidConfig);
@@ -72,7 +75,9 @@ pub(super) fn validate(target: &Target) -> Result<String> {
 }
 
 pub(super) struct Http;
-fn http(result: std::result::Result<ureq::Response, ureq::Error>) -> Result<ureq::Response> {
+pub(super) fn http(
+    result: std::result::Result<ureq::Response, ureq::Error>,
+) -> Result<ureq::Response> {
     match result {
         Ok(r) if (200..300).contains(&r.status()) => Ok(r),
         Err(ureq::Error::Status(408 | 500..=599, _)) => Err(Error::Network),
@@ -89,7 +94,12 @@ fn offset(response: &ureq::Response, code: u16) -> Result<u64> {
         .and_then(|s| s.parse().ok())
         .ok_or(Error::Integrity)
 }
-fn request(agent: &ureq::Agent, target: &Target, method: &str, url: &str) -> ureq::Request {
+pub(super) fn request(
+    agent: &ureq::Agent,
+    target: &Target,
+    method: &str,
+    url: &str,
+) -> ureq::Request {
     let mut req = agent.request(method, url);
     if !target.bearer.is_empty() {
         req = req.set("Authorization", &target.bearer)
@@ -123,6 +133,7 @@ impl UploadTarget for Http {
         };
         match target.mode {
             Mode::Sftp | Mode::Ftps => return Err(Error::InvalidConfig),
+            Mode::Cloud => return super::parts::put(&agent, target, data, progress),
             Mode::Put => {
                 let mut req = request(&agent, target, "PUT", &target.url)
                     .set("Content-Length", &job.bytes.to_string());
