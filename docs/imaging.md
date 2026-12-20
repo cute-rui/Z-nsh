@@ -64,6 +64,8 @@ The Linux PR job compares cropped Bayer and linear DNG samples against whole-fra
 
 The desktop foreground editor can keep one 2048-pixel RGB16 input in memory, up to 24 MiB of pixels and 4 MiB of embedded profile data. Repeated tone edits reuse the resized input. The source path, file timestamp and size, crop and orientation determine whether it can be reused. A full rescan, clearing previews or changing the cache location releases it. A dust reference requires fresh preparation. Exports, the background thumbnail worker and full-size previews always prepare the original independently. Uniform exposure uses the same channel function at every possible 16-bit input, preserving floating-point values until color mixing.
 
+When the color controls preserve independent RGB channels, the renderer can include final rounding in the channel tables. This uses the same calculation in previews and exports. On multicore desktops a Fit preview can encode up to four horizontal bands concurrently and combine the histograms. The preview JPEG uses restart intervals on eight-row block boundaries. The output module continues to encode exports as a whole image.
+
 The PR job checks that the first 100 MP preview and full-size inspection start two decoders in total. It also reports the median of three different 24 MP JPEG exposure edits at preview size. This timing includes sidecar writes, rendering, JPEG encoding, histograms and preview storage. Compare it with the 80 ms target separately from measuring input handling and drawing a window on a release device.
 
 ## Headless export

@@ -153,6 +153,10 @@ impl Mixer {
             tone,
         })
     }
+    pub fn is_identity(&self) -> bool {
+        self.balance == [0.; 3] && self.mono.is_none()
+    }
+
     pub fn apply(&self, mut rgb: [f64; 3]) -> [f64; 3] {
         for (i, c) in rgb.iter_mut().enumerate() {
             *c += self.balance[i] * 4.0 * *c * (1.0 - *c)

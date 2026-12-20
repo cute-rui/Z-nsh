@@ -50,6 +50,11 @@ impl Default for Output {
     }
 }
 impl Output {
+    pub(crate) fn jpeg_quality(&self) -> Result<u8> {
+        ensure!((1..=5).contains(&self.quality), "JPEG quality must be 1–5");
+        Ok([45, 65, 80, 92, 99][self.quality as usize - 1])
+    }
+
     pub fn dimensions(&self, (w, h): (u32, u32)) -> Result<(u32, u32)> {
         ensure!(w > 0 && h > 0, "Empty frame");
         let mut scale = match self.size.as_str() {
@@ -81,6 +86,17 @@ impl Output {
     }
 }
 
+pub(crate) type Histograms = [[u32; 256]; 4];
+
+pub(crate) fn histograms(bytes: &[u8]) -> Histograms {
+    let (r, g, b) = nx_render::rgb_histogram(bytes);
+    [nx_render::luminance_histogram(bytes), r, g, b]
+}
+
+pub(crate) fn histogram_value([l, r, g, b]: &Histograms) -> Value {
+    serde_json::json!([l.as_slice(), r.as_slice(), g.as_slice(), b.as_slice()])
+}
+
 pub struct Rendered {
     pub pixels: Frame,
     exif: Option<Vec<u8>>,
@@ -106,10 +122,7 @@ impl Rendered {
         })
     }
     pub fn histogram(&self) -> Value {
-        let bytes = self.rgb8();
-        let (r, g, b) = nx_render::rgb_histogram(bytes.as_raw());
-        let l = nx_render::luminance_histogram(bytes.as_raw());
-        serde_json::json!([l.as_slice(), r.as_slice(), g.as_slice(), b.as_slice()])
+        histogram_value(&histograms(self.rgb8().as_raw()))
     }
     pub fn encode(&self, settings: &Output) -> Result<Vec<u8>> {
         let mut output = Cursor::new(Vec::new());
@@ -119,14 +132,8 @@ impl Rendered {
                 return crate::heif::encode(&self.pixels, &settings.format, settings.quality)
             }
             "jpeg" => {
-                ensure!(
-                    (1..=5).contains(&settings.quality),
-                    "JPEG quality must be 1–5"
-                );
-                let mut encoder = JpegEncoder::new_with_quality(
-                    &mut output,
-                    [45, 65, 80, 92, 99][settings.quality as usize - 1],
-                );
+                let mut encoder =
+                    JpegEncoder::new_with_quality(&mut output, settings.jpeg_quality()?);
                 if let Some(profile) = &self.icc {
                     encoder.set_icc_profile(profile.clone())?;
                 }
@@ -580,32 +587,56 @@ fn grade(pixels: &mut Frame, a: &Adjust, profile: Option<&Transform>) -> Result<
     // For uniform exposure each channel has only 65536 possible inputs.
     // Keep f64 precision through the mixer, just like the scalar path.
     let uniform = vignette == 0. && lighting.is_off() && a.local.is_empty();
-    let table = (uniform && u64::from(w) * u64::from(h) >= 262_144).then(|| {
-        [0, 1, 2].map(|channel| {
-            (0..=u16::MAX)
-                .map(|sample| tone(channel, sample, 1.))
-                .collect::<Vec<_>>()
-        })
-    });
-    for (x, y, pixel) in pixels.enumerate_pixels_mut() {
-        let mut input = profile.map_or(pixel.0, |p| p.sample16(pixel.0));
-        let rgb: [f64; 3] = if let Some(t) = &table {
-            std::array::from_fn(|ch| t[ch][input[ch] as usize])
-        } else {
-            let nx = (x as f64 + 0.5) / w as f64;
-            let ny = (y as f64 + 0.5) / h as f64;
-            let radius = 2. * ((nx - 0.5).powi(2) + (ny - 0.5).powi(2));
-            let gain = (1. + vignette * radius)
-                * lighting.gain(input, nx, ny)
-                * masks.apply(nx, ny, &mut input);
-            std::array::from_fn(|ch| tone(ch, input[ch], gain))
-        };
-        let p = (rgb[0] + rgb[1] + rgb[2]) / 3.;
-        let q = (rgb[0] - rgb[1]) / 2f64.sqrt();
-        let r = (rgb[0] + rgb[1] - 2. * rgb[2]) / 6f64.sqrt();
-        let u = (cos * q - sin * r) * saturation / 2f64.sqrt();
-        let v = (sin * q + cos * r) * saturation / 6f64.sqrt();
-        *pixel = Rgb(mixer.apply([p + u + v, p - u + v, p - 2. * v]).map(code));
+    let independent = sin == 0. && cos == 1. && saturation == 1. && mixer.is_identity();
+    let precompute = uniform && u64::from(w) * u64::from(h) >= 262_144;
+    if precompute && independent {
+        // Without a channel mix, final rounding belongs in the same table.
+        // Common white balance and no channel curves need one table only.
+        let shared = multipliers == [multipliers[0]; 3] && curves.iter().all(Option::is_none);
+        let tables = (0..if shared { 1 } else { 3 })
+            .map(|channel| {
+                (0..=u16::MAX)
+                    .map(|sample| code(tone(channel, sample, 1.)))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let [r, g, b] = [0, 1, 2].map(|i| &tables[if shared { 0 } else { i }]);
+        for pixel in pixels.pixels_mut() {
+            let [x, y, z] = profile.map_or(pixel.0, |p| p.sample16(pixel.0));
+            pixel.0 = [r[x as usize], g[y as usize], b[z as usize]];
+        }
+    } else {
+        let table = precompute.then(|| {
+            [0, 1, 2].map(|channel| {
+                (0..=u16::MAX)
+                    .map(|sample| tone(channel, sample, 1.))
+                    .collect::<Vec<_>>()
+            })
+        });
+        for (x, y, pixel) in pixels.enumerate_pixels_mut() {
+            let mut input = profile.map_or(pixel.0, |p| p.sample16(pixel.0));
+            let rgb: [f64; 3] = if let Some(t) = &table {
+                std::array::from_fn(|ch| t[ch][input[ch] as usize])
+            } else {
+                let nx = (x as f64 + 0.5) / w as f64;
+                let ny = (y as f64 + 0.5) / h as f64;
+                let radius = 2. * ((nx - 0.5).powi(2) + (ny - 0.5).powi(2));
+                let gain = (1. + vignette * radius)
+                    * lighting.gain(input, nx, ny)
+                    * masks.apply(nx, ny, &mut input);
+                std::array::from_fn(|ch| tone(ch, input[ch], gain))
+            };
+            if independent {
+                *pixel = Rgb(rgb.map(code));
+                continue;
+            }
+            let p = (rgb[0] + rgb[1] + rgb[2]) / 3.;
+            let q = (rgb[0] - rgb[1]) / 2f64.sqrt();
+            let r = (rgb[0] + rgb[1] - 2. * rgb[2]) / 6f64.sqrt();
+            let u = (cos * q - sin * r) * saturation / 2f64.sqrt();
+            let v = (sin * q + cos * r) * saturation / 6f64.sqrt();
+            *pixel = Rgb(mixer.apply([p + u + v, p - u + v, p - 2. * v]).map(code));
+        }
     }
     if let Some(nr) = &a.nr {
         let l = nr.luma.unwrap_or(0.).clamp(0., 100.) / 100.;
@@ -824,17 +855,21 @@ mod preview_tests {
 
     #[test]
     fn uniform_grade_matches_scalar_channel_math() -> Result<()> {
-        let a = Adjust::from_json(
-            r#"{"exposure":0.33,"contrast":-9,"highlights":11,"saturation":22,"hue":8}"#,
-        )?;
         let row = Frame::from_fn(512, 1, |x, _| {
             Rgb([(x * 127) as u16, (65535 - x * 123) as u16, (x * 81) as u16])
         });
-        let mut expanded = Frame::from_fn(512, 512, |x, _| row[(x, 0)]);
-        let mut small = row;
-        grade(&mut small, &a, None)?;
-        grade(&mut expanded, &a, None)?;
-        assert!(expanded.rows().all(|r| r.eq(small.pixels())));
+        for patch in [
+            json!({"exposure":0.33,"contrast":-9,"highlights":11,"saturation":22,"hue":8}),
+            json!({"exposure":0.33}),
+            json!({"exposure":0.33,"wb":{"gains":[1.2,1.0,0.8]}}),
+        ] {
+            let a = Adjust::from_json(&patch.to_string())?;
+            let mut expanded = Frame::from_fn(512, 512, |x, _| row[(x, 0)]);
+            let mut small = row.clone();
+            grade(&mut small, &a, None)?;
+            grade(&mut expanded, &a, None)?;
+            assert!(expanded.rows().all(|r| r.eq(small.pixels())));
+        }
         Ok(())
     }
 }

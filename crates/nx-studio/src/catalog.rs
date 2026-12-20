@@ -1273,10 +1273,21 @@ impl Catalog {
             simulation,
             self.preview_input.as_ref(),
         )?;
-        let data = frame.encode(&settings)?;
+        let bands = if edge == 2048 {
+            crate::preview_jpeg::fit(&frame, settings.jpeg_quality()?)
+        } else {
+            None
+        };
+        let (data, histogram) = match bands {
+            Some((bytes, hist)) => (bytes, Some(hist)),
+            None => (
+                frame.encode(&settings)?,
+                (edge != 256).then(|| frame.histogram()),
+            ),
+        };
         let mut result = json!({"src":format!("data:image/jpeg;base64,{}",STANDARD.encode(data)),"width":frame.pixels.width(),"height":frame.pixels.height()});
-        if edge != 256 {
-            result["histogram"] = frame.histogram();
+        if let Some(histogram) = histogram {
+            result["histogram"] = histogram;
         }
         if !before && edge != 0 {
             let bytes = serde_json::to_vec(&result)?;
