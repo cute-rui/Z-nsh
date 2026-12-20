@@ -138,7 +138,8 @@ export function SyncPanel(props: { bridge: Bridge, children: JSX.Element }) {
         <Action text={opened() ? "Back to library" : "Cloud sync"} active press={() => {
           clearSecrets(); setup.set(false); opened.set(!opened());
         }} />
-        <Text style={{ ...note, flexShrink: 1 }}>{messages[current().state] || current().state}</Text>
+        {opened() || previous().root || !["Idle", "Keyring"].includes(current().state) ?
+          <Text style={{ ...note, flexShrink: 1 }}>{messages[current().state] || current().state}</Text> : null}
       </View>
       {!opened() ? props.children : (
         <Scroll style={{ flex: 1 }}>

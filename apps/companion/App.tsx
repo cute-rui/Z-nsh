@@ -1,7 +1,7 @@
 import process from "process";
 import { SyncPanel } from "sync-panel";
 import { CameraLink, CloudSync, Gallery } from "companion-camera";
-import { cleanup, Image, mount, Scroll, signal, Text, View } from "nsh";
+import { cleanup, Image, keyboardFrame, mount, safeAreaInsets, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 
 const cloud = new CloudSync();
@@ -352,6 +352,11 @@ function Companion() {
 }
 
 function App() {
-  return <SyncPanel bridge={cloud}><Companion /></SyncPanel>;
+  const insets = safeAreaInsets();
+  return <View style={{flex: 1, backgroundColor: "#edf4f0", paddingTop: insets().top,
+      paddingBottom: keyboardFrame().height > 0 ? 0 : insets().bottom,
+      paddingLeft: insets().left, paddingRight: insets().right}}>
+    <SyncPanel bridge={cloud}><Companion /></SyncPanel>
+  </View>;
 }
 mount(App);

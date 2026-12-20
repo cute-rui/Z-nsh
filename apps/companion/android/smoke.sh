@@ -13,6 +13,7 @@ for attempt in {1..20}; do
     if grep -q 'Saved cameras\|Connect over Wi-Fi\|Camera companion' "$RUNNER_TEMP/home.xml"; then
         sleep 2
         adb shell pidof "$pkg"
+        python3 apps/companion/android/accessibility.py "$RUNNER_TEMP/home.xml"
         exit 0
     fi
 done
