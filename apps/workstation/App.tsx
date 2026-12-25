@@ -172,7 +172,7 @@ function Studio() {
       if (json) programs.set(JSON.parse(json));
     } catch {failure.set("Could not load local programs");}
   }
-  const notice = signal("Open a folder to begin");
+  const notice = signal("");
   const progress = signal("");
   const failure = signal("");
   const thumbnail = signal<Record<string, string>>({});
@@ -642,7 +642,7 @@ function Studio() {
           }
         }
       }
-      if(event.openedLibrary){calibrationRequest++;calibration.set(null);}
+      if(event.openedLibrary){notice.set("");calibrationRequest++;calibration.set(null);}
       if(event.profileReport&&event.source===lookup("profileFile")&&event.root===page().root&&event.token===String(calibrationRequest)){
         calibration.set(event.profileReport);
       }
@@ -832,7 +832,6 @@ function Studio() {
             <Button text="Browse…" press={()=>browse()} />
             <Button text="Refresh" press={() => submit("scan")} />
           </View>
-          {indexing()?<IndexControls state={indexing()!} command={op=>backend.command(op)}/>:null}
           {location()?<View style={{gap:5}}>
             <Text style={title()}>{t("Requested folder")}</Text>
             <Text style={small()}>{location()!.folder}</Text>
@@ -1699,8 +1698,13 @@ function Studio() {
       <Button text="Dismiss" press={()=>submit("acknowledgeRecovery",{name:page().recovered})}/>
     </View> : null}
     <View style={{...row, padding: 10, backgroundColor: palette().surface}}>
-      <Text style={{...small(), flex: 1, color: failure() ? palette().danger : palette().text}}>{libraryMessage(failure()) || progress() || libraryMessage(notice())}</Text>
-      {pending() > 0 && !indexing() ? <Button text="Cancel" press={() => backend.command("cancel")} /> : null}
+      <Text style={{...small(), flex: 1, color: failure() ? palette().danger : palette().text}}>
+        {libraryMessage(failure()) || progress() || (indexing()
+          ? t("You can browse photos. Changes wait for indexing to finish or stop.")
+          : libraryMessage(notice()) || (!page().root ? t("Open a folder to begin") : ""))}
+      </Text>
+      {indexing() ? <IndexControls inline state={indexing()!} command={op=>backend.command(op)}/>
+        : pending() > 0 ? <Button text="Cancel" press={() => backend.command("cancel")} /> : null}
     </View>
   </View>;
 }

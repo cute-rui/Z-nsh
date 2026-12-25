@@ -438,7 +438,10 @@ function Companion() {
       if (event.progress?.startsWith("Organizing"))arranging.set(t(event.progress)+"   "+event.done+" / "+event.total);
       if (event.idle)arranging.set("");
       if (event.scores) scores.set(event.scores);
-      if (event.indexState) indexing.set(event.indexState.active?event.indexState:null);
+      if (event.indexState) {
+        if (event.indexState.active) localMessage.set("");
+        indexing.set(event.indexState.active?event.indexState:null);
+      }
       if (event.presetReview!==undefined) setReview.set(event.presetReview);
       if (event.presetList) setPage.set(event.presetList);
       if (event.openedLibrary){setPage.set(null);setReview.set(null);}

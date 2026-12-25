@@ -130,15 +130,16 @@ export function MetadataFields(props:{
   </View>;
 }
 
-export type IndexState={active:boolean,paused:boolean,rebuild:boolean,done:number};
-export function IndexControls(props:{state:IndexState,command:(control:string)=>void}){
-  return <View style={{gap:6}}>
+export type IndexState={id:number,active:boolean,paused:boolean,rebuild:boolean,done:number};
+export function IndexControls(props:{state:IndexState,command:(control:string)=>void,inline?:boolean}){
+  const send=(action:string)=>props.command(action+":"+props.state.id);
+  return <View style={props.inline?row:{gap:6}}>
     <Text style={note()}>{t(props.state.paused?"Indexing paused":props.state.rebuild?"Rebuilding index":"Indexing")+" · "+props.state.done}</Text>
-    <Text style={note()}>{t("Showing available results. You can browse and view photos. Changes wait until indexing finishes or stops.")}</Text>
+    {props.inline?null:<Text style={note()}>{t("Showing available results. You can browse and view photos. Changes wait until indexing finishes or stops.")}</Text>}
     <View style={row}>
       <Action text={props.state.paused?"Resume indexing":"Pause indexing"} active={props.state.paused}
-        press={()=>props.command(props.state.paused?"resumeIndex":"pauseIndex")}/>
-      <Action text="Stop indexing" press={()=>props.command("cancel")}/>
+        press={()=>send(props.state.paused?"resumeIndex":"pauseIndex")}/>
+      <Action text="Stop indexing" press={()=>send("stopIndex")}/>
     </View>
   </View>;
 }

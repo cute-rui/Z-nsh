@@ -6,28 +6,55 @@ use anyhow::{ensure, Result};
 use serde_json::{json, Value};
 use std::{
     sync::{
-        atomic::{AtomicBool, AtomicU8, Ordering},
-        mpsc, Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex,
     },
     time::{Duration, Instant},
 };
 
-const IDLE: u8 = 0;
-const RUNNING: u8 = 1;
-const PAUSED: u8 = 2;
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Mode {
+    #[default]
+    Idle,
+    Running,
+    Paused,
+    Stopping,
+}
 
+// The UI may still be showing a button from an earlier event. Bind its
+// action to that scan, and never send a generic cancellation to an edit.
 #[derive(Clone, Default)]
-pub(super) struct Control(Arc<AtomicU8>);
+pub(super) struct Control(Arc<Mutex<(u64, Mode)>>);
 impl Control {
-    pub fn pause(&self, pause: bool) {
-        let (from, to) = if pause {
-            (RUNNING, PAUSED)
-        } else {
-            (PAUSED, RUNNING)
+    fn begin(&self) -> u64 {
+        let mut state = self.0.lock().unwrap();
+        state.0 += 1;
+        state.1 = Mode::Running;
+        state.0
+    }
+    pub fn command(&self, text: &str) -> bool {
+        let Some((action, id)) = text.split_once(':') else {
+            return false;
         };
-        let _ = self
-            .0
-            .compare_exchange(from, to, Ordering::AcqRel, Ordering::Acquire);
+        if !matches!(action, "pauseIndex" | "resumeIndex" | "stopIndex") {
+            return false;
+        }
+        let mut state = self.0.lock().unwrap();
+        if id.parse::<u64>() == Ok(state.0) {
+            state.1 = match (action, state.1) {
+                ("pauseIndex", Mode::Running) => Mode::Paused,
+                ("resumeIndex", Mode::Paused) => Mode::Running,
+                ("stopIndex", Mode::Running | Mode::Paused) => Mode::Stopping,
+                (_, mode) => mode,
+            };
+        }
+        true
+    }
+    pub fn close(&self) {
+        let mut state = self.0.lock().unwrap();
+        if state.1 == Mode::Paused {
+            state.1 = Mode::Running;
+        }
     }
 }
 
@@ -51,11 +78,11 @@ impl Queue {
         let mut initial = first && filter.addressed.is_empty() && filter.album.is_empty();
         let by_name = initial && !filter.descending && matches!(filter.sort.as_str(), "" | "Name");
         let rebuild = request.action == "rebuild";
+        let id = self.control.begin();
         let notify = |active, paused, done| {
-            json!({"indexState":{"active":active,"paused":paused,"done":done,"rebuild":rebuild}})
+            json!({"indexState":{"id":id,"active":active,"paused":paused,"done":done,"rebuild":rebuild}})
                 .to_string()
         };
-        self.control.0.store(RUNNING, Ordering::Release);
         events.send(notify(true, false, 0usize))?;
         let mut reported = false;
         let mut last = Instant::now();
@@ -72,10 +99,14 @@ impl Queue {
                 }
             }
             loop {
+                let mode = self.control.0.lock().unwrap().1;
+                if mode == Mode::Stopping {
+                    anyhow::bail!("Indexing stopped. Refresh the library to continue.")
+                }
                 if cancel.load(Ordering::Acquire) {
                     return Ok(false);
                 }
-                let paused = self.control.0.load(Ordering::Acquire) == PAUSED;
+                let paused = mode == Mode::Paused;
                 if paused != reported {
                     events.send(notify(true, paused, n))?;
                     reported = paused;
@@ -124,7 +155,7 @@ impl Queue {
             }
             Ok(true)
         });
-        self.control.0.store(IDLE, Ordering::Release);
+        self.control.0.lock().unwrap().1 = Mode::Idle;
         events.send(notify(false, false, 0))?;
         ensure!(
             count.is_ok() || !cancel.load(Ordering::Acquire),

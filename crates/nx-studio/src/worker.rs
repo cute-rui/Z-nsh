@@ -1077,11 +1077,10 @@ impl Studio {
                 "This task has already started".into()
             };
         }
+        if self.indexing.command(text) {
+            return String::new();
+        }
         match text {
-            "pauseIndex" | "resumeIndex" => {
-                self.indexing.pause(text == "pauseIndex");
-                return String::new();
-            }
             "libraryTasks" => return self.activity.snapshot(),
             "clearLibraryTasks" => {
                 self.activity.clear();
@@ -1134,6 +1133,6 @@ impl Drop for Studio {
     fn drop(&mut self) {
         // A deferred write may occupy the head of the queue when the shell
         // closes. Let the worker leave the pause loop and release its handles.
-        self.indexing.pause(false);
+        self.indexing.close();
     }
 }

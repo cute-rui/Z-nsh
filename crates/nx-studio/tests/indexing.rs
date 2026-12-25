@@ -105,8 +105,9 @@ fn rebuild_allows_browsing_and_preserves_edits_across_a_pause() -> Result<()> {
     // Force pause to arrive after the start event and before the first write.
     db.execute_batch("BEGIN IMMEDIATE")?;
     send(&worker, json!({"action":"rebuild","root":root}));
-    event(&worker, |v| v["indexState"]["rebuild"] == true)?;
-    worker.command("pauseIndex");
+    let opened = event(&worker, |v| v["indexState"]["rebuild"] == true)?;
+    let id = opened["indexState"]["id"].as_u64().unwrap();
+    assert_eq!(worker.command(&format!("pauseIndex:{id}")), "");
     db.execute_batch("COMMIT")?;
     event(&worker, |v| v["indexState"]["paused"] == true)?;
     db.execute_batch("BEGIN IMMEDIATE;ROLLBACK")?;
@@ -122,7 +123,9 @@ fn rebuild_allows_browsing_and_preserves_edits_across_a_pause() -> Result<()> {
         &worker,
         json!({"action":"edit","paths":paths,"patch":{"label":9}}),
     );
-    worker.command("resumeIndex");
+    // A delayed click on the previous scan's Stop cannot cancel this rebuild.
+    assert_eq!(worker.command(&format!("stopIndex:{}", id - 1)), "");
+    assert_eq!(worker.command(&format!("resumeIndex:{id}")), "");
     let indexed = page()?;
     assert!(indexed["page"]["partial"].is_null());
     let after = &indexed["page"]["files"][0];
@@ -136,6 +139,28 @@ fn rebuild_allows_browsing_and_preserves_edits_across_a_pause() -> Result<()> {
         assert_eq!(value["page"]["files"][0]["edits"]["rating"], rating);
         assert!(value["page"]["files"][0]["edits"]["label"].is_null());
     }
+    // Stopping a paused scan must release its queued edit without
+    // cancelling it. A late click on the stopped scan is harmless.
+    db.execute_batch("BEGIN IMMEDIATE")?;
+    send(&worker, json!({"action":"rebuild","root":root}));
+    let opened = event(&worker, |v| v["indexState"]["active"] == true)?;
+    let current = opened["indexState"]["id"].as_u64().unwrap();
+    assert_ne!(id, current);
+    worker.command(&format!("pauseIndex:{current}"));
+    db.execute_batch("COMMIT")?;
+    event(&worker, |v| v["indexState"]["paused"] == true)?;
+    send(
+        &worker,
+        json!({"action":"edit","paths":paths,"patch":{"rating":3}}),
+    );
+    worker.command(&format!("stopIndex:{current}"));
+    let stopped = event(&worker, |v| v.get("error").is_some())?;
+    assert_eq!(
+        stopped["error"],
+        "Indexing stopped. Refresh the library to continue."
+    );
+    worker.command(&format!("stopIndex:{current}"));
+    assert_eq!(page()?["page"]["files"][0]["edits"]["rating"], 3);
     Ok(())
 }
 
