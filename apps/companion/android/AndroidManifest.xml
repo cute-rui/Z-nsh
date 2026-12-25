@@ -1,0 +1,51 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.znsh.radio">
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.external" android:required="false"/>
+    <uses-permission android:name="android.permission.NFC"/>
+    <uses-feature android:name="android.hardware.nfc" android:required="false"/>
+    <application>
+        <activity android:name="org.znsh.radio.KeepMedia" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode|fontScale|locale|layoutDirection"
+            android:theme="@android:style/Theme.Material.NoActionBar"/>
+        <activity android:name="org.znsh.radio.CodeReader" android:exported="false"
+            android:excludeFromRecents="true" android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode|fontScale|locale|layoutDirection"
+            android:theme="@android:style/Theme.Material.NoActionBar"/>
+        <activity android:name="org.znsh.radio.MemoCapture" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode|fontScale|locale|layoutDirection"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+        <receiver android:name="org.znsh.radio.UsbHost" android:exported="false"/>
+        <activity android:name="org.znsh.radio.RequestAccess" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+        <activity android:name="org.znsh.radio.ImportMedia" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+        <activity android:name="org.znsh.radio.SaveReport" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+        <activity android:name="org.znsh.radio.OpenTransfers" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+        <service android:name="org.znsh.radio.IntervalShooting" android:exported="false" android:foregroundServiceType="connectedDevice"/>
+        <service android:name="org.znsh.radio.Transfers" android:exported="false" android:foregroundServiceType="dataSync"/>
+    </application>
+</manifest>

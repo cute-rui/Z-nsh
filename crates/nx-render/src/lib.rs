@@ -86,6 +86,7 @@ impl ToneTable {
 /// 65x65x65 sRGB-16 lattice. Point `(r, g, b)` is index `(r * 65 + g) * 65 + b`.
 #[derive(Clone, Debug)]
 pub struct ProfileLut {
+    size: usize,
     samples: Vec<[u16; 3]>,
 }
 
@@ -99,54 +100,95 @@ impl ProfileLut {
         if samples.len() != points {
             return None;
         }
-        Some(Self { samples })
+        Some(Self {
+            size: size as usize,
+            samples,
+        })
     }
 
     /// Comma-separated sRGB-16 codes, the `lut3d.data` text.
     pub fn data(samples: &[[u16; 3]]) -> String {
-        let mut parts = Vec::with_capacity(samples.len() * 3);
-        for sample in samples {
-            parts.push(sample[0].to_string());
-            parts.push(sample[1].to_string());
-            parts.push(sample[2].to_string());
+        use std::fmt::Write;
+        let mut text = String::with_capacity(samples.len() * 18);
+        for [r, g, b] in samples {
+            if !text.is_empty() {
+                text.push(',')
+            }
+            write!(text, "{r},{g},{b}").unwrap();
         }
-        parts.join(",")
+        text
     }
 
-    fn from_data(text: &str) -> Option<Self> {
+    pub fn from_data(text: &str) -> Option<Self> {
         Self::new(LUT_SIZE, parse_triples(text)?)
     }
 
-    fn sample(&self, rgb: [u8; 3]) -> [u8; 3] {
-        let axis = |channel: u8| -> (usize, usize, f64) {
-            let last = (LUT_SIZE - 1) as f64;
-            let t = (f64::from(channel) * last / 255.0).clamp(0.0, last);
-            let mut index = t.floor() as usize;
-            let mut fraction = t - index as f64;
-            if index >= LUT_SIZE as usize - 1 {
-                index = LUT_SIZE as usize - 2;
-                fraction = 1.0;
-            }
-            (index, index + 1, fraction)
-        };
-        let (r0, r1, rf) = axis(rgb[0]);
-        let (g0, g1, gf) = axis(rgb[1]);
-        let (b0, b1, bf) = axis(rgb[2]);
-        let n = LUT_SIZE as usize;
-        let mut out = [0u8; 3];
-        for channel in 0..3 {
-            let mut acc = 0.0;
-            for (ri, rw) in [(r0, 1.0 - rf), (r1, rf)] {
-                for (gi, gw) in [(g0, 1.0 - gf), (g1, gf)] {
-                    for (bi, bw) in [(b0, 1.0 - bf), (b1, bf)] {
-                        let code = self.samples[(ri * n + gi) * n + bi][channel];
-                        acc += f64::from(code) * rw * gw * bw;
-                    }
-                }
-            }
-            out[channel] = round_code(acc / 65535.0 * 255.0);
+    /// Keep alternate nodes on each axis, including both endpoints. This
+    /// changes only the sampling grid, never the versioned profile on disk.
+    pub fn into_compact(self) -> Self {
+        if self.size == 33 {
+            return self;
         }
-        out
+        let size = (self.size + 1) / 2;
+        let mut samples = Vec::with_capacity(size.pow(3));
+        for r in (0..self.size).step_by(2) {
+            for g in (0..self.size).step_by(2) {
+                let base = (r * self.size + g) * self.size;
+                samples.extend(
+                    self.samples[base..base + self.size]
+                        .iter()
+                        .step_by(2)
+                        .copied(),
+                );
+            }
+        }
+        Self { size, samples }
+    }
+
+    pub fn allocated_bytes(&self) -> usize {
+        self.samples.capacity() * std::mem::size_of::<[u16; 3]>()
+    }
+
+    fn sample(&self, rgb: [u8; 3]) -> [u8; 3] {
+        // An 8-bit code is 257 units wide. Its rounding boundaries lie
+        // exactly halfway between adjacent 16-bit codes.
+        self.sample16(rgb.map(|v| v as u16 * 257))
+            .map(|v| ((u32::from(v) + 128) / 257) as u8)
+    }
+
+    /// Exact trilinear interpolation. The eight corner weights sum to D³.
+    /// Even a full-white cell plus the rounding bias fits in a u64.
+    #[inline]
+    pub fn sample16(&self, rgb: [u16; 3]) -> [u16; 3] {
+        const D: u64 = u16::MAX as u64;
+        const SCALE: u64 = D * D * D;
+        const _: () = assert!(D * SCALE + SCALE / 2 < u64::MAX);
+        let edge = self.size;
+        let axis = |code: u16| {
+            // All loaded grids have 2..=65 nodes per axis. Use the last
+            // cell with weight D at the upper endpoint.
+            let position = u32::from(code) * (edge as u32 - 1);
+            let base = (position / D as u32).min(edge as u32 - 2);
+            (base as usize, u64::from(position - base * D as u32))
+        };
+        let [(r, x), (g, y), (b, z)] = rgb.map(axis);
+        let i = (r * edge + g) * edge + b;
+        let j = i + edge * edge;
+        let row = |k: usize| [self.samples[k], self.samples[k + 1]];
+        let [a0, a1] = row(i);
+        let [b0, b1] = row(i + edge);
+        let [c0, c1] = row(j);
+        let [d0, d1] = row(j + edge);
+        // Share each corner's weight between all three output channels.
+        let weights = |v: u64| [v * (D - z), v * z];
+        let [wa, wb, wc, wd] = [(D - x) * (D - y), (D - x) * y, x * (D - y), x * y].map(weights);
+        std::array::from_fn(|c| {
+            let pair = |a: [u16; 3], b: [u16; 3], w: [u64; 2]| {
+                u64::from(a[c]) * w[0] + u64::from(b[c]) * w[1]
+            };
+            let sum = pair(a0, a1, wa) + pair(b0, b1, wb) + pair(c0, c1, wc) + pair(d0, d1, wd);
+            ((sum + SCALE / 2) / SCALE) as u16
+        })
     }
 }
 
@@ -154,10 +196,14 @@ fn parse_triples(text: &str) -> Option<Vec<[u16; 3]>> {
     if text.is_empty() {
         return None;
     }
-    let mut samples = Vec::new();
+    let count = (LUT_SIZE as usize).pow(3);
+    let mut samples = Vec::with_capacity(count);
     let mut channel = 0;
     let mut pixel = [0u16; 3];
     for part in text.split(',') {
+        if samples.len() == count {
+            return None;
+        }
         pixel[channel] = part.parse().ok()?;
         channel += 1;
         if channel == 3 {
@@ -871,6 +917,61 @@ mod tests {
 
     use super::{render, render_crop, render_nxa, Image, OutputSize};
 
+    #[test]
+    fn exact_lattice_matches_the_floating_point_reference() {
+        fn reference(lut: &super::ProfileLut, rgb: [u16; 3]) -> [f64; 3] {
+            let edge = lut.size;
+            let axis = |v: u16| {
+                let t = f64::from(v) * (edge - 1) as f64 / 65535.0;
+                let base = (t as usize).min(edge - 2);
+                (base, t - base as f64)
+            };
+            let [(r, x), (g, y), (b, z)] = rgb.map(axis);
+            let index = (r * edge + g) * edge + b;
+            let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
+            std::array::from_fn(|c| {
+                let blue =
+                    |i: usize| lerp(lut.samples[i][c] as f64, lut.samples[i + 1][c] as f64, z);
+                let green = |i: usize| lerp(blue(i), blue(i + edge), y);
+                lerp(green(index), green(index + edge * edge), x)
+            })
+        }
+        // Include a non-power-of-two cell count used by imported cubes.
+        for size in [2usize, 6, 33, 65] {
+            let samples = (0..size.pow(3))
+                .map(|i| {
+                    let n = i as u32;
+                    [
+                        n.wrapping_mul(31_337) as u16,
+                        (n ^ (n << 9)) as u16,
+                        u16::MAX,
+                    ]
+                })
+                .collect();
+            let lut = super::ProfileLut { size, samples };
+            for input in [
+                [0; 3],
+                [65535; 3],
+                [0, 65535, 0],
+                [1, 65534, 32768],
+                [1023, 1024, 1025],
+                [13107, 26214, 39321],
+                [32768, 1409, 51817],
+            ] {
+                assert_eq!(
+                    lut.sample16(input),
+                    reference(&lut, input).map(|v| v.round() as u16)
+                );
+                let rgb = input.map(|v| (v >> 8) as u8);
+                let source = rgb.map(|v| u16::from(v) * 257);
+                assert_eq!(
+                    lut.sample(rgb),
+                    reference(&lut, source).map(|v| super::round_code(v / 257.))
+                );
+            }
+        }
+    }
+
     fn frame() -> OutputSize {
         OutputSize {
             width: 1,
@@ -1118,5 +1219,207 @@ mod tests {
             ),
             [255, 118, 0, 255, 118, 0]
         );
+    }
+}
+
+/// A user-supplied .cube file has red as its fastest moving axis.
+/// Reorder once at load time so it uses the calibrated profile interpolator.
+pub struct Cube {
+    lattice: ProfileLut,
+    minimum: [f64; 3],
+    maximum: [f64; 3],
+}
+impl Cube {
+    /// Build a full-domain display LUT, using the same interpolation as a
+    /// library cube. A generated look is never a calibrated camera profile.
+    pub fn monitor_33(sample: impl Fn([f64; 3]) -> [u16; 3]) -> Self {
+        let mut rows = Vec::with_capacity(33usize.pow(3));
+        for r in 0..33 {
+            for g in 0..33 {
+                for b in 0..33 {
+                    rows.push(sample([r, g, b].map(|v| f64::from(v) / 32.0)));
+                }
+            }
+        }
+        Self {
+            lattice: ProfileLut {
+                size: 33,
+                samples: rows,
+            },
+            minimum: [0.; 3],
+            maximum: [1.; 3],
+        }
+    }
+
+    pub fn parse(text: &str) -> Result<Self, &'static str> {
+        let mut size = 0usize;
+        let (mut minimum, mut maximum) = (None, None);
+        let mut rows = Vec::new();
+        let mut count = 0usize;
+        for line in text.trim_start_matches('\u{feff}').lines() {
+            let line = line.split('#').next().unwrap().trim();
+            if line.is_empty() {
+                continue;
+            }
+            let mut tokens = line.split_ascii_whitespace();
+            let first = tokens.next().unwrap();
+            let triple =
+                |mut parts: std::str::SplitAsciiWhitespace| -> Result<[f64; 3], &'static str> {
+                    let mut values = [0f64; 3];
+                    for v in &mut values {
+                        *v = parts
+                            .next()
+                            .ok_or("Missing LUT component")?
+                            .parse()
+                            .map_err(|_| "Invalid LUT component")?;
+                        if !v.is_finite() {
+                            return Err("Invalid LUT component");
+                        }
+                    }
+                    if parts.next().is_some() {
+                        return Err("Unexpected LUT component");
+                    }
+                    Ok(values)
+                };
+            match first {
+                "TITLE" if count == 0 => (),
+                "LUT_3D_SIZE" if size == 0 => {
+                    size = tokens
+                        .next()
+                        .ok_or("Missing LUT size")?
+                        .parse()
+                        .map_err(|_| "Invalid LUT size")?;
+                    if !(2..=65).contains(&size) || tokens.next().is_some() {
+                        return Err("LUT size must be 2 through 65");
+                    }
+                    rows.resize(size.pow(3), [0u16; 3]);
+                }
+                "DOMAIN_MIN" if minimum.is_none() && count == 0 => minimum = Some(triple(tokens)?),
+                "DOMAIN_MAX" if maximum.is_none() && count == 0 => maximum = Some(triple(tokens)?),
+                _ if count < rows.len() => {
+                    let samples = triple(line.split_ascii_whitespace())?;
+                    let (r, g, b) = (count % size, count / size % size, count / size / size);
+                    rows[(r * size + g) * size + b] =
+                        samples.map(|v| (65535. * v.clamp(0., 1.)).round() as u16);
+                    count += 1;
+                }
+                _ => return Err("Unsupported LUT header or extra rows"),
+            }
+        }
+        if count != rows.len() {
+            return Err("Missing LUT rows");
+        }
+        let minimum = minimum.unwrap_or([0.; 3]);
+        let maximum = maximum.unwrap_or([1.; 3]);
+        if size == 0
+            || (0..3).any(|i| minimum[i] >= maximum[i] || !(maximum[i] - minimum[i]).is_finite())
+        {
+            return Err("Invalid LUT domain");
+        }
+        Ok(Self {
+            lattice: ProfileLut {
+                size,
+                samples: rows,
+            },
+            minimum,
+            maximum,
+        })
+    }
+    pub fn sample16(&self, input: [u16; 3]) -> [u16; 3] {
+        self.lattice.sample16(std::array::from_fn(|i| {
+            let v =
+                (input[i] as f64 / 65535. - self.minimum[i]) / (self.maximum[i] - self.minimum[i]);
+            (v.clamp(0., 1.) * 65535.).round() as u16
+        }))
+    }
+}
+
+/// Trilinear sampling for the 8-bit monitor stream only. The high-precision
+/// renderer, export and profile gates always use Cube::sample16.
+pub struct DisplayCube {
+    rows: Vec<u64>,
+    // For each channel and byte, precompute the base offset and 9-bit fraction.
+    axes: [[(usize, u64); 256]; 3],
+    size: usize,
+}
+impl Cube {
+    pub fn for_display(&self) -> DisplayCube {
+        let size = self.lattice.size;
+        let axes = std::array::from_fn(|c| {
+            std::array::from_fn(|code| {
+                let normalized =
+                    (code as f64 / 255. - self.minimum[c]) / (self.maximum[c] - self.minimum[c]);
+                let position =
+                    (normalized.clamp(0., 1.) * 65535.).round() * (size - 1) as f64 / 65535.;
+                let base = (position as usize).min(size - 2);
+                let weight = ((position - base as f64) * 512.).round().clamp(0., 512.);
+                (base * [size * size, size, 1][c], weight as u64)
+            })
+        });
+        // Three 21-bit lanes. Each component ranges from 0 to 255 in Q4.
+        // 4080 * 512 + 256 < 2^21, so even a rounded interpolation cannot
+        // carry into its neighbour.
+        let rows = self
+            .lattice
+            .samples
+            .iter()
+            .map(|p| {
+                let [r, g, b] = p.map(|x| (u64::from(x) * 16 + 128) / 257);
+                r | g << 21 | b << 42
+            })
+            .collect();
+        DisplayCube { rows, axes, size }
+    }
+}
+impl DisplayCube {
+    #[inline]
+    pub fn sample(&self, [r, g, b]: [u8; 3]) -> [u8; 3] {
+        #[inline]
+        fn mix(a: u64, b: u64, t: u64) -> u64 {
+            const ONE: u64 = 1 | 1 << 21 | 1 << 42;
+            ((a * (512 - t) + b * t + 256 * ONE) >> 9) & (4095 * ONE)
+        }
+        let (r, x) = self.axes[0][r as usize];
+        let (g, y) = self.axes[1][g as usize];
+        let (b, z) = self.axes[2][b as usize];
+        let base = r + g + b;
+        let blue = |i: usize| mix(self.rows[i], self.rows[i + 1], z);
+        let green = |i: usize| mix(blue(i), blue(i + self.size), y);
+        let pixel = mix(green(base), green(base + self.size * self.size), x);
+        [0, 21, 42].map(|shift| ((((pixel >> shift) & 4095u64) + 8) >> 4) as u8)
+    }
+}
+
+#[test]
+fn display_interpolation_matches_the_rgb16_reference_within_one_code() {
+    let cube = Cube::monitor_33(|[x, y, z]| {
+        [x + y, y + z, z + x].map(|a| {
+            if (a * 32.).round() as u32 % 2 == 0 {
+                0
+            } else {
+                65535
+            }
+        })
+    });
+    let domain=Cube::parse("LUT_3D_SIZE 2\nDOMAIN_MIN 0.1 0.1 0\nDOMAIN_MAX 1 0.6 0.9\n0 0 1\n0.3 0.9 0.7\n1 0 1\n1 1 1\n0 1 0\n1 0 0\n0.5 0.2 0.9\n0.7 0.8 1\n").unwrap();
+    for source in [&cube, &domain] {
+        let fast = source.for_display();
+        for r in 0..=255u8 {
+            for g in 0..=255u8 {
+                for b in [0, 255, g.wrapping_mul(19).wrapping_add(r)] {
+                    let input = [r, g, b];
+                    let target = source
+                        .sample16(input.map(|v| u16::from(v) * 257))
+                        .map(|n| ((u32::from(n) + 128) / 257) as u8);
+                    let actual = fast.sample(input);
+                    for c in 0..3 {
+                        assert!(
+                            actual[c].abs_diff(target[c]) <= 1,
+                            "{input:?} {actual:?} {target:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "Indigo",
+  "accent": "Indigo",
+  "translations": {
+    "English": { "Info": "Details", "Folders": "Directories" },
+    "中文": { "Info": "详细信息", "Folders": "目录" },
+    "日本語": { "Info": "詳細情報", "Folders": "フォルダー" }
+  }
+}

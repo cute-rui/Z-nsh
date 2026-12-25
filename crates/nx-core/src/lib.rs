@@ -1,5 +1,6 @@
+pub mod diagnostics;
 mod xmp;
-pub use xmp::{sidecar_bytes, sidecar_value};
+pub use xmp::{iptc_keys, sidecar_bytes, sidecar_value};
 mod reserve;
 mod sidecar;
 mod upload;

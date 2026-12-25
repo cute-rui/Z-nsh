@@ -7,4 +7,6 @@ members = [
     "crates/nx-render",
     "crates/nx-library",
     "crates/nx-sync",
+    "crates/nx-studio",
+    "crates/nx-raw",
 ]

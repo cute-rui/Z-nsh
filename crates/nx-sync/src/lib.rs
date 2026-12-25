@@ -1,11 +1,15 @@
 //! Offline-first synchronization of an explicitly selected library.
 //! No credentials, absolute paths, caches or media bytes enter the Git tree.
 mod crypto;
+mod delivery;
 mod engine;
 mod git;
 mod media;
+mod releases;
+mod reports;
+pub use releases::Installer;
 mod service;
-pub use service::SyncService;
+pub use service::{camera_tag, scan_luma, SessionCounts, SyncService};
 
 pub use crypto::Recovery;
 pub use engine::*;
@@ -41,8 +45,10 @@ pub enum Error {
     NotFound,
     NeedsMedia,
     Keyring,
+    HostKey,
     InvalidDocument,
     TooLarge,
+    CatalogLimit,
 }
 
 impl std::fmt::Display for Error {
@@ -62,8 +68,11 @@ impl From<serde_json::Error> for Error {
     }
 }
 impl From<rust_git::Error> for Error {
-    fn from(_: rust_git::Error) -> Self {
-        Self::Integrity
+    fn from(error: rust_git::Error) -> Self {
+        match error {
+            rust_git::Error::TooLarge(_) => Self::CatalogLimit,
+            _ => Self::Integrity,
+        }
     }
 }
 impl From<ureq::Error> for Error {
@@ -100,13 +109,16 @@ pub struct Credentials {
 }
 
 fn client() -> ureq::Agent {
+    client_builder().build()
+}
+
+fn client_builder() -> ureq::AgentBuilder {
     use std::time::Duration;
     ureq::AgentBuilder::new()
         .redirects(0)
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(90))
         .timeout_write(Duration::from_secs(90))
-        .build()
 }
 
 fn endpoint(raw: &str) -> Result<url::Url> {

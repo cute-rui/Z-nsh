@@ -3,6 +3,8 @@
   "id": "com.example.imagingworkstation",
   "version": "1.0.0",
   "build": 1,
+  "singleInstance": true,
+  "application": { "quitMode": "lastWindowClosed" },
   "dependencies": {
     "workstation-render": {
       "path": "ext/workstation-render"
@@ -11,7 +13,13 @@
       "path": "../sync-panel"
     }
   },
+  "window": {
+    "defaultSize": { "width": 1280, "height": 800 },
+    "minSize": { "width": 940, "height": 600 },
+    "restoreBounds": true
+  },
   "capabilities": {
+    "application": true,
     "picker": true,
     "windows": true
   }

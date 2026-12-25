@@ -10,6 +10,7 @@ use nx_contract::{Adjust, CaptureTime, Crop, Gps, Label, Rating};
 use nx_core::{read_sidecar, write_sidecar, SidecarError};
 use serde_json::Value;
 
+pub mod recovery;
 mod sha1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -987,9 +988,9 @@ fn format_of(path: &Path) -> String {
         .unwrap_or("")
         .to_ascii_lowercase();
     match ext.as_str() {
-        "jpg" | "jpeg" => "jpeg",
+        "jpg" | "jpeg" | "mpo" => "jpeg",
         "nef" => "nef",
-        "nrw" | "arw" | "cr2" | "cr3" | "raf" | "dng" | "orf" | "rw2" => "raw",
+        "nrw" | "nefx" | "arw" | "cr2" | "cr3" | "raf" | "dng" | "orf" | "rw2" => "raw",
         "heif" | "heic" => "heif",
         "mov" => "mov",
         _ => "unknown",

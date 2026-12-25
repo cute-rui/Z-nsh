@@ -18,7 +18,38 @@ pub trait ConfigStore {
     fn publish(&mut self, files: &Files) -> Result<()>;
 }
 
-const LIMIT: usize = 128 << 20;
+// A new device fetches the *entire* tip, even if this device only
+// needs to send one changed blob. Keep the pull and push budgets together.
+const TIP: Limits = Limits {
+    objects: 100_000 + 4, // records, vault, two trees and a commit
+    object_size: 32 << 20,
+    expanded_size: 128 << 20,
+    delta_depth: 50,
+};
+// Incompressible age envelopes incur per-object and packet overhead.
+const WIRE_LIMIT: usize = TIP.expanded_size + (16 << 20);
+
+fn check_tip(entries: impl ExactSizeIterator<Item = (usize, usize)>, limits: Limits) -> Result<()> {
+    if entries.len() > limits.objects.saturating_sub(3) {
+        return Err(Error::CatalogLimit);
+    }
+    // Bound the fixed root tree and our single-parent commit together.
+    let mut total = 1024usize;
+    let mut tree = 0usize;
+    for (name, blob) in entries {
+        // Mode, space, name, NUL and up to 32 bytes for an object ID.
+        tree = tree.saturating_add(name).saturating_add(8 + 32);
+        total = total.saturating_add(blob);
+        if tree > limits.object_size
+            || blob > limits.object_size
+            || total.saturating_add(tree) > limits.expanded_size
+        {
+            return Err(Error::CatalogLimit);
+        }
+    }
+    Ok(())
+}
+
 struct Checkout {
     store: MemoryStore,
     head: Option<Oid>,
@@ -76,7 +107,13 @@ impl GitStore {
                 &format!("application/x-git-{service}-pack-result"),
             )
             .send_bytes(body)?;
-        read_limited(response.into_reader(), LIMIT)
+        read_limited(response.into_reader(), WIRE_LIMIT).map_err(|e| {
+            if e == Error::TooLarge {
+                Error::CatalogLimit
+            } else {
+                e
+            }
+        })
     }
 }
 
@@ -168,13 +205,7 @@ impl ConfigStore for GitStore {
             reader.update_shallow(&mut shallow);
             reader.finish()?;
             let mut txn = store.begin();
-            let limits = Limits {
-                objects: 100_000,
-                object_size: 32 << 20,
-                expanded_size: LIMIT,
-                delta_depth: 50,
-            };
-            block_on(pack::ingest(&mut txn, &received, limits, &shallow))?;
+            block_on(pack::ingest(&mut txn, &received, TIP, &shallow))?;
             block_on(txn.finish())?;
             Some(read_tree(&store, tip)?)
         } else {
@@ -189,6 +220,10 @@ impl ConfigStore for GitStore {
     }
 
     fn publish(&mut self, files: &Files) -> Result<()> {
+        check_tip(
+            files.iter().map(|(name, data)| (name.len(), data.len())),
+            TIP,
+        )?;
         let checkout = self.checkout.take().ok_or(Error::RemoteChanged)?;
         let remote = self.advertise("receive")?;
         if remote.get(&self.branch) != checkout.head {
@@ -210,8 +245,8 @@ impl ConfigStore for GitStore {
         if let Some(mut pack) = push.pack {
             while let Some(chunk) = block_on(pack.next())? {
                 request.extend(chunk);
-                if request.len() > LIMIT {
-                    return Err(Error::TooLarge);
+                if request.len() > WIRE_LIMIT {
+                    return Err(Error::CatalogLimit);
                 }
             }
         }
@@ -219,5 +254,24 @@ impl ConfigStore for GitStore {
             return Err(Error::RemoteChanged);
         }
         Ok(())
+    }
+}
+
+#[test]
+fn incremental_push_must_still_fit_a_fresh_checkout() {
+    let limits = Limits {
+        objects: 5,
+        object_size: 4096,
+        expanded_size: 1024 + 2 * (40 + 9 + 1024),
+        ..TIP
+    };
+    let vault = (9, 1024);
+    let item = (9, 1024);
+    assert_eq!(check_tip([vault, item].into_iter(), limits), Ok(()));
+    for next in [vec![vault, (9, 1025)], vec![vault, (9, 1), (9, 1)]] {
+        assert_eq!(
+            check_tip(next.into_iter(), limits),
+            Err(Error::CatalogLimit)
+        );
     }
 }

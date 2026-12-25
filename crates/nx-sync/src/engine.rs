@@ -1,4 +1,6 @@
 use crate::{Error, Result};
+#[path = "shares.rs"]
+mod shares;
 pub(crate) fn relative(path: &str) -> Result<()> {
     if path.split('/').any(|s| {
         s.is_empty()
@@ -47,6 +49,7 @@ pub(crate) fn opaque(key: &str) -> bool {
 use crate::git::Files;
 use crate::{atomic, id, now, read_limited, ConfigStore, MediaStore, Recovery};
 use fs2::FileExt;
+use nx_library::recovery::{sync_document, Receipt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -139,9 +142,21 @@ struct State {
     pending: Records,
     folders: BTreeMap<String, Policy>,
     uploads: BTreeMap<String, Asset>,
+    // Local intent, bound to the exact object selected by the user.
+    #[serde(default)]
+    requested: BTreeMap<String, String>,
     cleanup: BTreeSet<String>,
+    // The remote original was purged while this device excluded the folder.
+    // Remember its last hash without reading or moving an excluded local file.
+    #[serde(default)]
+    excluded_purges: BTreeMap<String, String>,
+    #[serde(default)]
+    shares: BTreeMap<String, shares::Share>,
     #[serde(default)]
     cached: BTreeMap<String, (u64, u128, String)>,
+    /// Hash of each verified age envelope, saved with its authenticated base.
+    #[serde(default)]
+    verified: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Default)]
@@ -151,7 +166,12 @@ pub struct Report {
     pub trash: Vec<String>,
     pub online: Vec<String>,
     pub downloaded: usize,
+    pub local_recoveries: usize,
+    /// Documents, replacements and trash operations applied on this device.
+    pub applied: usize,
     pub uploaded: usize,
+    pub reused: usize,
+    pub upload_checkpoints: usize,
     pub deferred: BTreeMap<String, String>,
     pub published: bool,
 }
@@ -164,19 +184,15 @@ enum Kind {
 fn kind(path: &str) -> Option<Kind> {
     let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
     match ext.as_str() {
-        "nxs" | "nxa" => Some(Kind::Document),
-        "json"
-            if ["albums/", "presets/", "settings/"]
-                .iter()
-                .any(|dir| path.starts_with(dir)) =>
-        {
-            Some(Kind::Document)
-        }
-        "jpg" | "jpeg" | "png" | "tif" | "tiff" | "heic" | "heif" | "avif" | "webp" | "nef"
-        | "nrw" | "dng" | "arw" | "cr2" | "cr3" | "raf" | "orf" | "rw2" | "mov" | "mp4" | "m4v"
-        | "avi" | "mkv" => Some(Kind::Media),
+        _ if sync_document(path) => Some(Kind::Document),
+        "jpg" | "jpeg" | "mpo" | "bmp" | "png" | "tif" | "tiff" | "heic" | "heif" | "avif"
+        | "webp" | "nef" | "nrw" | "nefx" | "dng" | "arw" | "cr2" | "cr3" | "raf" | "orf"
+        | "rw2" | "mov" | "mp4" | "m4v" | "avi" | "mkv" => Some(Kind::Media),
         _ => None,
     }
+}
+pub(crate) fn is_media(path: &str) -> bool {
+    matches!(kind(path), Some(Kind::Media))
 }
 fn validate(path: &str, value: &Value) -> Result<()> {
     if !value.is_object() {
@@ -203,12 +219,21 @@ fn validate(path: &str, value: &Value) -> Result<()> {
     Ok(())
 }
 
+fn media_stamp(path: &Path) -> Result<(u64, u128)> {
+    let metadata = path.metadata()?;
+    let stamp = metadata
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| Error::LocalIo)?
+        .as_nanos();
+    Ok((metadata.len(), stamp))
+}
 fn digest(path: &Path) -> Result<String> {
     let mut sha = Sha256::new();
     std::io::copy(&mut File::open(path)?, &mut sha)?;
     Ok(format!("{:x}", sha.finalize()))
 }
-fn guard_link(path: &Path) -> Result<()> {
+pub(crate) fn guard_link(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_symlink() => Err(Error::InvalidPath),
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
@@ -240,6 +265,42 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<String>) -> Result<()> {
     }
     Ok(())
 }
+/// The catalog groups a JPEG and RAW by ASCII stem in the same directory.
+/// A device that only had the other member may have picked a different
+/// spelling. Use the authenticated Git spelling as the record key while
+/// reading and updating the existing local file in place.
+fn sidecar_key(name: &str) -> Option<(&str, String)> {
+    let (dir, leaf) = name.rsplit_once('/').unwrap_or(("", name));
+    let (stem, ext) = leaf.rsplit_once('.')?;
+    ext.eq_ignore_ascii_case("nxs")
+        .then(|| (dir, stem.to_ascii_lowercase()))
+}
+fn align_sidecars(files: &mut [String], remote: &Records) -> Result<BTreeMap<String, String>> {
+    let mut known = BTreeMap::new();
+    for path in remote.keys() {
+        if let Some(key) = sidecar_key(path) {
+            if known.insert(key, path).is_some() {
+                return Err(Error::Conflict);
+            }
+        }
+    }
+    let mut aliases = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for disk in files {
+        let Some(key) = sidecar_key(disk) else {
+            continue;
+        };
+        let canonical = known.get(&key).copied();
+        if !seen.insert((key.0.to_owned(), key.1)) {
+            return Err(Error::Conflict);
+        }
+        if let Some(record) = canonical.filter(|name| name.as_str() != disk.as_str()) {
+            aliases.insert(record.clone(), std::mem::replace(disk, record.clone()));
+        }
+    }
+    Ok(aliases)
+}
+
 /// Object fields merge independently. Arrays and scalar edits are indivisible.
 fn merge_value(
     base: Option<&Value>,
@@ -320,6 +381,7 @@ fn reconcile(base: &Records, local: &Records, remote: &Records) -> Result<Record
 }
 
 pub struct LibrarySync {
+    pub(super) control: crate::media::TransferControl,
     root: PathBuf,
     work: PathBuf,
     key: Recovery,
@@ -349,6 +411,7 @@ impl LibrarySync {
             State::default()
         };
         Ok(Self {
+            control: Default::default(),
             root,
             work,
             key,
@@ -376,6 +439,18 @@ impl LibrarySync {
             self.path(folder)?;
         }
         self.state.folders.insert(folder.to_owned(), policy);
+        if policy == Policy::Off {
+            for path in self.state.requested.keys().cloned().collect::<Vec<_>>() {
+                if (folder.is_empty()
+                    || path
+                        .strip_prefix(folder)
+                        .is_some_and(|rest| rest.starts_with('/')))
+                    && self.mode(&path) == Policy::Off
+                {
+                    self.state.requested.remove(&path);
+                }
+            }
+        }
         self.save()
     }
     fn mode(&self, path: &str) -> Policy {
@@ -393,12 +468,12 @@ impl LibrarySync {
             .unwrap_or_default()
     }
     pub fn trash(&mut self, path: &str) -> Result<()> {
-        self.mark(path, true)
+        self.mark(path, Some(now()))
     }
     pub fn restore(&mut self, path: &str) -> Result<()> {
-        self.mark(path, false)
+        self.mark(path, None)
     }
-    fn mark(&mut self, path: &str, delete: bool) -> Result<()> {
+    pub(super) fn mark(&mut self, path: &str, deleted: Option<u64>) -> Result<()> {
         let mut item = self
             .state
             .pending
@@ -409,20 +484,22 @@ impl LibrarySync {
         if item.purged() {
             return Err(Error::NotFound);
         }
-        if delete && item.deleted.is_none() {
-            item.deleted = Some(now());
+        if deleted.is_none() || item.deleted.is_none() {
+            item.deleted = deleted;
         }
-        if !delete {
-            item.deleted = None;
+        if self.state.base.get(path) == Some(&item) {
+            self.state.pending.remove(path);
+        } else {
+            self.state.pending.insert(path.to_owned(), item);
         }
-        self.state.pending.insert(path.to_owned(), item);
         self.save()
     }
     pub fn purge(&mut self, path: &str) -> Result<()> {
         let mut item = self.state.base.get(path).cloned().ok_or(Error::NotFound)?;
-        if !item
-            .deleted
-            .is_some_and(|t| now().saturating_sub(t) >= MONTH)
+        if item.purged()
+            || !item
+                .deleted
+                .is_some_and(|t| now().saturating_sub(t) >= MONTH)
             || self.state.pending.contains_key(path)
         {
             return Err(Error::Conflict);
@@ -433,7 +510,17 @@ impl LibrarySync {
         self.save()
     }
 
-    fn unpack(&self, files: &Files) -> Result<(String, Records)> {
+    /// Check an entire candidate checkout before replacing the device's
+    /// working keyring entry. The recovery key alone is not a library ID.
+    pub(super) fn check_setup(&self, files: Option<&Files>, create: bool) -> Result<()> {
+        match files {
+            None if create && self.state.vault.is_none() => Ok(()),
+            Some(data) if !create => self.unpack(data, &mut Report::default()).map(|_| ()),
+            _ => Err(Error::VaultMismatch),
+        }
+    }
+
+    fn unpack(&self, files: &Files, report: &mut Report) -> Result<(String, Records)> {
         let header = files.get("vault.age").ok_or(Error::VaultMismatch)?;
         let vault = String::from_utf8(self.key.open(header)?).map_err(|_| Error::VaultMismatch)?;
         if !opaque(&vault)
@@ -446,14 +533,39 @@ impl LibrarySync {
             return Err(Error::VaultMismatch);
         }
         let mut records = Records::new();
+        report.reused = 0;
+        let known: BTreeMap<_, _> = self
+            .state
+            .base
+            .values()
+            .map(|item| (item.file(), item))
+            .collect();
+
         for (file, data) in files {
             if file == "vault.age" {
                 continue;
             }
-            let (owner, item): (String, Record) = serde_json::from_slice(&self.key.open(data)?)?;
-            if owner != vault || item.file() != *file {
-                return Err(Error::VaultMismatch);
-            }
+            // The vault header is always opened first. Only reuse a record
+            // when its exact ciphertext and its outer identity still match
+            // the last authenticated snapshot for this same library.
+            let item = if let Some(previous) = known.get(file).copied().filter(|_| {
+                self.state.vault.as_ref() == Some(&vault)
+                    && self
+                        .state
+                        .verified
+                        .get(file)
+                        .is_some_and(|hash| *hash == format!("{:x}", Sha256::digest(data)))
+            }) {
+                report.reused += 1;
+                previous.clone()
+            } else {
+                let (owner, item): (String, Record) =
+                    serde_json::from_slice(&self.key.open(data)?)?;
+                if owner != vault || item.file() != *file {
+                    return Err(Error::VaultMismatch);
+                }
+                item
+            };
             item.validate()?;
             self.path(&item.path)?;
             if records.insert(item.path.clone(), item).is_some() {
@@ -471,105 +583,246 @@ impl LibrarySync {
         Ok((vault, records))
     }
 
-    fn scan(&mut self, media: Option<&dyn MediaStore>, report: &mut Report) -> Result<Records> {
+    // Keep hashing a large source or downloaded part interruptible.
+    // Publication and local commit still complete as one operation.
+    fn transfer_digest(&self, path: &Path) -> Result<String> {
+        use std::io::Read;
+        let mut file = File::open(path)?;
+        let mut hash = Sha256::new();
+        let mut buffer = vec![0u8; 256 << 10];
+        loop {
+            self.control.running()?;
+            let n = file.read(&mut buffer)?;
+            if n == 0 {
+                return Ok(format!("{:x}", hash.finalize()));
+            }
+            hash.update(&buffer[..n]);
+        }
+    }
+    // Persist every allocated object ID before the first network write.
+    // Group small files but cap each batch's hashing work for large videos.
+    fn stage(&mut self, paths: &[String], report: &mut Report) -> Result<usize> {
+        let mut dirty = false;
+        let mut bytes = 0u64;
+        let mut count = 0;
+        for path in paths.iter().take(128) {
+            self.control.running()?;
+            count += 1;
+            if kind(path) != Some(Kind::Media) || self.mode(path) == Policy::Off {
+                continue;
+            }
+            let source = self.path(path)?;
+            let (len, stamp) = media_stamp(&source)?;
+            let sha = match self.state.cached.get(path) {
+                Some((size, time, sha)) if *size == len && *time == stamp => sha.clone(),
+                _ => {
+                    bytes = bytes.saturating_add(len);
+                    let sha = self.transfer_digest(&source)?;
+                    self.state
+                        .cached
+                        .insert(path.clone(), (len, stamp, sha.clone()));
+                    sha
+                }
+            };
+            if self.state.excluded_purges.get(path) == Some(&sha) {
+                continue;
+            }
+            if !self
+                .state
+                .base
+                .get(path)
+                .and_then(|item| item.media.as_ref())
+                .is_some_and(|a| a.sha == sha)
+                && !self.state.uploads.get(path).is_some_and(|a| a.sha == sha)
+            {
+                self.state.uploads.insert(
+                    path.clone(),
+                    Asset {
+                        sha,
+                        size: len,
+                        object: id(),
+                    },
+                );
+                dirty = true;
+            }
+            if bytes >= 256 << 20 {
+                break;
+            }
+        }
+        if dirty {
+            self.save()?;
+            report.upload_checkpoints += 1;
+        }
+        Ok(count)
+    }
+    fn scan(
+        &mut self,
+        media: Option<&dyn MediaStore>,
+        report: &mut Report,
+        remote: &Records,
+        aliases: &mut BTreeMap<String, String>,
+    ) -> Result<Records> {
         let mut local = self.state.base.clone();
         let mut files = vec![];
         walk(&self.root, &self.root, &mut files)?;
-        for path in files {
-            let p = self.path(&path)?;
-            let mut item = local
-                .get(&path)
-                .cloned()
-                .unwrap_or_else(|| Record::new(&path));
-            match kind(&path) {
-                Some(Kind::Document) => {
-                    let value = read_document(&p)?;
-                    validate(&path, &value)?;
-                    item.document = Some(value);
-                }
-                Some(Kind::Media) if self.mode(&path) != Policy::Off && media.is_some() => {
-                    let m = p.metadata()?;
-                    let stamp = m
-                        .modified()?
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_err(|_| Error::LocalIo)?
-                        .as_nanos();
-                    let sha = match self.state.cached.get(&path) {
-                        Some((len, t, s)) if *len == m.len() && *t == stamp => s.clone(),
-                        _ => digest(&p)?,
-                    };
-                    self.state
-                        .cached
-                        .insert(path.clone(), (m.len(), stamp, sha.clone()));
-                    if item.media.as_ref().is_none_or(|a| a.sha != sha) {
-                        let asset =
-                            self.state
-                                .uploads
-                                .entry(path.clone())
-                                .or_insert_with(|| Asset {
-                                    sha: sha.clone(),
-                                    size: m.len(),
-                                    object: id(),
-                                });
-                        if asset.sha != sha {
-                            *asset = Asset {
-                                sha,
-                                size: m.len(),
-                                object: id(),
-                            };
-                        }
-                        let asset = asset.clone();
-                        self.save()?;
-                        let checkpoint = self.work.join(format!("{}.upload", asset.object));
-                        guard_link(&checkpoint)?;
-                        let backend = media.ok_or(Error::NeedsMedia)?;
-                        match backend.put(&asset.object, &p, &checkpoint) {
-                            Err(Error::RemoteChanged) => {
-                                // A previous MOVE might have succeeded before a lost reply.
-                                let verify = self.work.join(format!("{}.verify", asset.object));
-                                guard_link(&verify)?;
-                                backend.get(&asset.object, &verify, asset.size)?;
-                                if digest(&verify)? != asset.sha {
-                                    return Err(Error::Integrity);
-                                }
-                                fs::remove_file(verify)?;
-                            }
-                            Err(
-                                error @ (Error::Network
-                                | Error::Auth
-                                | Error::Quota
-                                | Error::RateLimit
-                                | Error::Unsupported
-                                | Error::NotFound),
-                            ) => {
-                                report.deferred.insert(path.clone(), error.to_string());
-                                continue;
-                            }
-                            result => result?,
-                        }
-                        if digest(&p)? != asset.sha {
+        *aliases = align_sidecars(&mut files, remote)?;
+        let mut remaining = files.as_slice();
+        while !remaining.is_empty() {
+            let batch = if media.is_some() {
+                self.stage(remaining, report)?
+            } else {
+                remaining.len()
+            };
+            let (paths, rest) = remaining.split_at(batch);
+            remaining = rest;
+            for path in paths.iter().cloned() {
+                self.control.running()?;
+                let p = self.path(aliases.get(&path).unwrap_or(&path))?;
+                let mut item = local
+                    .get(&path)
+                    .cloned()
+                    .unwrap_or_else(|| Record::new(&path));
+                match kind(&path) {
+                    Some(Kind::Document) => {
+                        let value = read_document(&p)?;
+                        validate(&path, &value)?;
+                        item.document = Some(value);
+                    }
+                    Some(Kind::Media) if self.mode(&path) != Policy::Off && media.is_some() => {
+                        let (len, stamp, sha) =
+                            self.state.cached.get(&path).ok_or(Error::LocalIo)?;
+                        if media_stamp(&p)? != (*len, *stamp) {
                             return Err(Error::Conflict);
                         }
-                        item.media = Some(asset);
-                        report.uploaded += 1;
+                        if self.state.excluded_purges.get(&path) == Some(sha) {
+                            continue;
+                        }
+                        if item.media.as_ref().is_none_or(|a| &a.sha != sha) {
+                            let asset = self
+                                .state
+                                .uploads
+                                .get(&path)
+                                .filter(|a| &a.sha == sha && a.size == *len)
+                                .cloned()
+                                .ok_or(Error::Integrity)?;
+                            let checkpoint = self.work.join(format!("{}.upload", asset.object));
+                            guard_link(&checkpoint)?;
+                            let backend = media.ok_or(Error::NeedsMedia)?;
+                            match backend.put(&asset.object, &p, &checkpoint) {
+                                Err(Error::RemoteChanged) => {
+                                    // A previous MOVE might have succeeded before a lost reply.
+                                    let verify = self.work.join(format!("{}.verify", asset.object));
+                                    guard_link(&verify)?;
+                                    backend.get(&asset.object, &verify, asset.size)?;
+                                    if self.transfer_digest(&verify)? != asset.sha {
+                                        return Err(Error::Integrity);
+                                    }
+                                    fs::remove_file(verify)?;
+                                }
+                                Err(
+                                    error @ (Error::Network
+                                    | Error::NeedsMedia
+                                    | Error::Auth
+                                    | Error::Quota
+                                    | Error::RateLimit
+                                    | Error::Unsupported
+                                    | Error::NotFound),
+                                ) => {
+                                    report.deferred.insert(path.clone(), error.to_string());
+                                    continue;
+                                }
+                                result => result?,
+                            }
+                            if self.transfer_digest(&p)? != asset.sha {
+                                return Err(Error::Conflict);
+                            }
+                            item.media = Some(asset);
+                            report.uploaded += 1;
+                        }
                     }
+                    _ => continue,
                 }
-                _ => continue,
+                if item.deleted.is_some() && self.state.base.get(&path) == Some(&item) {
+                    // An offline or excluded folder can still have the original.
+                    // Only an explicit restore revives an unchanged tombstone.
+                    continue;
+                }
+                item.deleted = None;
+                if self.state.pending.contains_key(&path)
+                    && self.state.base.get(&path) != Some(&item)
+                {
+                    // The item changed after the user reviewed the action.
+                    // Withdraw only that stale request so a retry can sync
+                    // the new content instead of rejecting every future scan.
+                    self.state.pending.remove(&path);
+                    self.save()?;
+                    return Err(Error::Conflict);
+                }
+                local.insert(path, item);
             }
-            if item.deleted.is_some() && self.state.base.get(&path) == Some(&item) {
-                // An offline or excluded folder can still have the original.
-                // Only an explicit restore revives an unchanged tombstone.
-                continue;
-            }
-            item.deleted = None;
-            if self.state.pending.contains_key(&path) && self.state.base.get(&path) != Some(&item) {
-                return Err(Error::Conflict);
-            }
-            local.insert(path, item);
         }
         local.extend(self.state.pending.clone());
         Ok(local)
     }
+    /// A device can miss the entire trash window. Its known active file
+    /// must not turn into a fresh upload at the next scan. Keep a recoverable
+    /// local copy, independently of any edited version saved as a conflict.
+    fn apply_late_purge(
+        &mut self,
+        path: &str,
+        disk_name: &str,
+        local: Option<&Record>,
+        report: &mut Report,
+    ) -> Result<()> {
+        let file = &self.path(disk_name)?;
+        let before = local
+            .filter(|r| !r.purged())
+            .or_else(|| self.state.base.get(path).filter(|r| !r.purged()));
+        if is_media(path) && self.mode(path) == Policy::Off {
+            if let Some(media) = before.and_then(|record| record.media.as_ref()) {
+                self.state
+                    .excluded_purges
+                    .insert(path.to_owned(), media.sha.clone());
+            }
+            return Ok(());
+        }
+        let excluded = self.state.excluded_purges.get(path);
+        if file.try_exists()? && (before.is_some() || excluded.is_some()) {
+            let (bytes, stamp) = media_stamp(file)?;
+            let sha256 = digest(file)?;
+            let matches = if let Some(previous) = before {
+                if let Some(asset) = previous.media.as_ref() {
+                    asset.sha == sha256 && asset.size == bytes
+                } else {
+                    matches_disk(file, Some(previous))?
+                }
+            } else {
+                excluded == Some(&sha256)
+            };
+            if !matches {
+                // For instance, a changed video needs Wi-Fi to publish
+                // a conflict copy before this path may be moved.
+                return Err(Error::Conflict);
+            }
+            let receipt = Receipt {
+                path: disk_name.to_owned(),
+                bytes,
+                sha256,
+                removed: now(),
+                cloud_cleanup: true,
+            };
+            let staged = receipt.stage(&self.work.join("local-trash"))?;
+            if self.path(disk_name)? != *file || media_stamp(file)? != (bytes, stamp) {
+                return Err(Error::Conflict);
+            }
+            staged.park(file)?;
+            report.local_recoveries += 1;
+            report.applied += 1;
+        }
+        self.state.excluded_purges.remove(path);
+        Ok(())
+    }
+
     pub fn sync(
         &mut self,
         git: &mut dyn ConfigStore,
@@ -578,7 +831,9 @@ impl LibrarySync {
     ) -> Result<Report> {
         let mut report = Report::default();
         let mut local = None;
+        let mut aliases = BTreeMap::new();
         for _ in 0..3 {
+            self.control.running()?;
             let checkout = git.pull()?;
             let fresh = checkout.is_none();
             let mut files = checkout.unwrap_or_default();
@@ -590,10 +845,10 @@ impl LibrarySync {
                 files.insert("vault.age".into(), self.key.seal(vault.as_bytes())?);
                 (vault, Records::new())
             } else {
-                self.unpack(&files)?
+                self.unpack(&files, &mut report)?
             };
             if local.is_none() {
-                local = Some(self.scan(media, &mut report)?);
+                local = Some(self.scan(media, &mut report, &remote, &mut aliases)?);
             }
             let current = local.as_ref().ok_or(Error::LocalIo)?;
             let merged = reconcile(&self.state.base, current, &remote)?;
@@ -611,6 +866,7 @@ impl LibrarySync {
                     return Err(Error::Conflict);
                 }
             }
+            self.control.running()?;
             if merged != remote || fresh {
                 for (name, item) in &merged {
                     item.validate()?;
@@ -619,6 +875,7 @@ impl LibrarySync {
                         files.insert(item.file(), self.key.seal(&data)?);
                     }
                 }
+                self.control.running()?;
                 match git.publish(&files) {
                     Err(Error::RemoteChanged) => continue,
                     result => result?,
@@ -626,9 +883,10 @@ impl LibrarySync {
                 report.published = true;
             }
             for (path, item) in &merged {
-                let p = self.path(path)?;
+                let disk_name = aliases.get(path).unwrap_or(path);
                 let old = current.get(path);
                 if item.purged() {
+                    self.apply_late_purge(path, disk_name, old, &mut report)?;
                     if let Some(asset) = self.state.base.get(path).and_then(|r| r.media.as_ref()) {
                         if self.state.pending.get(path).is_some_and(Record::purged) {
                             self.state.cleanup.insert(asset.object.clone());
@@ -641,6 +899,8 @@ impl LibrarySync {
                     }
                     continue;
                 }
+                let p = self.path(disk_name)?;
+                self.state.excluded_purges.remove(path);
                 if item.deleted.is_some() {
                     if p.exists() && (item.document.is_some() || self.mode(path) != Policy::Off) {
                         let prior = self
@@ -655,6 +915,7 @@ impl LibrarySync {
                         let parked = self.work.join(format!("{}.trash", item.id));
                         guard_link(&parked)?;
                         fs::rename(&p, parked)?;
+                        report.applied += 1;
                     }
                 } else if let Some(doc) = &item.document {
                     if p.exists() && matches_disk(&p, Some(item))? {
@@ -670,12 +931,14 @@ impl LibrarySync {
                     } else {
                         atomic(&p, &serde_json::to_vec(doc)?)?;
                     }
+                    report.applied += 1;
                 } else if let Some(ref asset) = item.media {
                     let parked = self.work.join(format!("{}.trash", item.id));
                     guard_link(&parked)?;
                     if !p.exists() && parked.exists() && digest(&parked)? == asset.sha {
                         fs::create_dir_all(p.parent().ok_or(Error::InvalidPath)?)?;
                         fs::rename(parked, &p)?;
+                        report.applied += 1;
                     }
                     if p.exists()
                         && self.mode(path) != Policy::Off
@@ -686,17 +949,25 @@ impl LibrarySync {
                         }
                         let replaced = self.work.join(format!("{}.previous", id()));
                         fs::rename(&p, replaced)?;
+                        report.applied += 1;
                     }
                 }
             }
             self.state.vault = Some(vault);
+            self.state.verified = files
+                .iter()
+                .filter(|(name, _)| name.as_str() != "vault.age")
+                .map(|(name, data)| (name.clone(), format!("{:x}", Sha256::digest(data))))
+                .collect();
             self.state.base = merged;
             self.state.pending.clear();
             self.state
                 .uploads
                 .retain(|path, _| report.deferred.contains_key(path) || media.is_none());
             self.save()?;
+            let mut outstanding = BTreeMap::new();
             for (path, item) in &self.state.base {
+                self.control.running()?;
                 if item.deleted.is_some() {
                     if !item.purged() {
                         report.trash.push(path.clone());
@@ -707,22 +978,37 @@ impl LibrarySync {
                 if item.conflict.is_some() {
                     report.conflicts.push(path.clone());
                 }
-                if item.media.is_some() && !self.path(path)?.exists() {
-                    fs::create_dir_all(self.path(path)?.parent().ok_or(Error::InvalidPath)?)?;
-                    if self.mode(path) == Policy::Offline && media.is_some() {
-                        match self.download(path, media.ok_or(Error::NeedsMedia)?) {
-                            Ok(()) => report.downloaded += 1,
-                            Err(error) => {
-                                report.deferred.insert(path.clone(), error.to_string());
-                                report.online.push(path.clone());
-                            }
+                let Some(asset) = &item.media else { continue };
+                let target = self.path(path)?;
+                if target.try_exists()? {
+                    continue;
+                }
+                fs::create_dir_all(target.parent().ok_or(Error::InvalidPath)?)?;
+                let requested = self.state.requested.get(path) == Some(&asset.object);
+                if let Some(store) =
+                    media.filter(|_| requested || self.mode(path) == Policy::Offline)
+                {
+                    match self.download(path, store) {
+                        Ok(()) => {
+                            report.downloaded += 1;
+                            continue;
                         }
-                    } else {
-                        report.online.push(path.clone());
+                        Err(Error::Paused) => return Err(Error::Paused),
+                        Err(error) => {
+                            report.deferred.insert(path.clone(), error.to_string());
+                        }
                     }
                 }
+                if requested {
+                    outstanding.insert(path.clone(), asset.object.clone());
+                }
+                report.online.push(path.clone());
             }
-            if let Some(backend) = media {
+            if outstanding != self.state.requested {
+                self.state.requested = outstanding;
+                self.save()?;
+            }
+            if let Some(backend) = media.filter(|_| !self.control.no_wifi()) {
                 for object in self.state.cleanup.clone() {
                     if !self
                         .state
@@ -748,11 +1034,19 @@ impl LibrarySync {
             .and_then(|r| r.media.as_ref())
             .ok_or(Error::NotFound)
     }
+    pub(super) fn request_download(&mut self, path: &str) -> Result<()> {
+        let object = self.asset(path)?.object.clone();
+        if self.path(path)?.try_exists()? {
+            return Err(Error::Conflict);
+        }
+        self.state.requested.insert(path.into(), object);
+        self.save()
+    }
     pub fn download(&self, path: &str, media: &dyn MediaStore) -> Result<()> {
         let asset = self.asset(path)?;
         let p = self.path(path)?;
         if p.exists() {
-            return if digest(&p)? == asset.sha {
+            return if self.transfer_digest(&p)? == asset.sha {
                 Ok(())
             } else {
                 Err(Error::Conflict)
@@ -760,18 +1054,51 @@ impl LibrarySync {
         }
         let part = self.work.join(format!("{}.part", asset.object));
         guard_link(&part)?;
-        media.get(&asset.object, &part, asset.size)?;
-        if part.metadata()?.len() != asset.size || digest(&part)? != asset.sha {
-            fs::remove_file(part)?;
-            return Err(Error::Integrity);
+        // A complete part can survive a lost response, a process exit or a
+        // local naming conflict. Reuse it only against the authenticated record.
+        let ready = if part.try_exists()? {
+            let info = part.metadata()?;
+            if !info.is_file() {
+                return Err(Error::InvalidPath);
+            }
+            if info.len() >= asset.size {
+                if info.len() == asset.size && self.transfer_digest(&part)? == asset.sha {
+                    true
+                } else {
+                    fs::remove_file(&part)?;
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !ready {
+            media.get(&asset.object, &part, asset.size)?;
+            guard_link(&part)?;
+            if part.metadata()?.len() != asset.size || self.transfer_digest(&part)? != asset.sha {
+                fs::remove_file(part)?;
+                return Err(Error::Integrity);
+            }
         }
-        fs::create_dir_all(p.parent().ok_or(Error::InvalidPath)?)?;
-        // Refuse to replace an original created during the download.
-        fs::hard_link(&part, &p)?;
-        fs::remove_file(part)?;
+        // Check ancestors again after the network call. Use a no-replace
+        // rename where supported, including volumes without hard links.
+        let target = self.path(path)?;
+        fs::create_dir_all(target.parent().ok_or(Error::InvalidPath)?)?;
+        fs::OpenOptions::new().write(true).open(&part)?.sync_all()?;
+        let mut staged = tempfile::TempPath::try_from_path(part)?;
+        staged.disable_cleanup(true);
+        staged.persist_noclobber(target).map_err(|e| {
+            if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+                Error::Conflict
+            } else {
+                Error::LocalIo
+            }
+        })?;
         Ok(())
     }
-    pub fn evict(&self, path: &str, media: &dyn MediaStore) -> Result<()> {
+    pub fn evict(&mut self, path: &str, media: &dyn MediaStore) -> Result<()> {
         let asset = self.asset(path)?;
         if self.mode(path) == Policy::Offline {
             return Err(Error::Conflict);
@@ -780,14 +1107,18 @@ impl LibrarySync {
         let check = self.work.join(format!("{}.verify", asset.object));
         guard_link(&check)?;
         media.get(&asset.object, &check, asset.size)?;
-        let valid = digest(&check)? == asset.sha;
+        let valid = self.transfer_digest(&check)? == asset.sha;
         fs::remove_file(check)?;
         if !valid {
             return Err(Error::Integrity);
         }
-        if digest(&p)? != asset.sha {
+        if self.transfer_digest(&p)? != asset.sha {
             return Err(Error::Conflict);
         }
+        if self.state.requested.remove(path).is_some() {
+            self.save()?;
+        }
+        self.control.allowed()?;
         fs::remove_file(p)?;
         Ok(())
     }
