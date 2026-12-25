@@ -34,7 +34,7 @@ fn folder_name(path: &str, leaf: &str) -> String {
     path.rsplit_once('/')
         .map_or_else(|| leaf.to_owned(), |(folder, _)| format!("{folder}/{leaf}"))
 }
-fn valid(name: &str) -> bool {
+pub(super) fn valid(name: &str) -> bool {
     let first = name
         .split('.')
         .next()

@@ -502,6 +502,11 @@ fn media_outage_does_not_block_portable_documents() -> Result<()> {
     let result = a.sync(&mut git, Some(&Offline), true)?;
     assert_eq!(result.deferred["photo.NEF"], "Network");
     let result = b.sync(&mut git, None, false)?;
+    let synced =
+        nx_contract::Nxa::from_json(&fs::read_to_string(second.path().join("presets/day.nxa"))?)
+            .expect("load adjustment set on the second device");
+    assert_eq!(synced.name, "day");
+    assert_eq!(synced.adjust.unwrap().exposure.unwrap().value(), 1.);
     assert_eq!(result.items.len(), 4);
     assert_eq!(
         nx_core::read_sidecar(&second.path().join("photo.nxs"))

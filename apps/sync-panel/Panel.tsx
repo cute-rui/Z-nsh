@@ -130,6 +130,80 @@ export function MetadataFields(props:{
   </View>;
 }
 
+export type SetPage={root:string,query:string,offset:number,total:number,pageSize:number,items:string[]};
+export type SetReview={root:string,paths:string[],scope:string,file:string,name:string,token:string,
+  fields:string[],required:string[],groups:number,style?:string,problem?:string};
+export function AdjustmentSets(props:{
+  root:string,paths:string[],scope:string,page:SetPage|null,review:SetReview|null,
+  send:(action:string,args:Record<string,any>)=>void
+}){
+  const open=signal("");
+  const query=signal("");
+  const label=signal("");
+  const chosen=signal("");
+  const replace=signal("");
+  const page=()=>props.page?.root===props.root&&props.page.query===query()?props.page:null;
+  const review=()=>props.review?.root===props.root&&props.review.file===chosen()&&props.review.scope===props.scope&&
+    JSON.stringify(props.review.paths)===JSON.stringify(props.paths)?props.review:null;
+  function send(action:string,args:Record<string,any>={}){
+    replace.set("");
+    chosen.set("");
+    props.send(action,{root:props.root,paths:props.paths,scope:props.scope,pattern:query(),...args});
+  }
+  function browse(id=0){
+    send("presetList",{id});
+  }
+  function commit(action:string){
+    const item=review();
+    if(item)send(action,{token:item.token,name:item.file,id:page()?.offset||0});
+  }
+  return <View style={{gap:7}}>
+    <Action text="Adjustment sets" active={open()===props.root} press={()=>{
+      if(open()===props.root)open.set("");
+      else {open.set(props.root);query.set("");label.set("");browse();}
+    }}/>
+    {open()===props.root?<View style={{gap:7}}>
+      <Text style={note()}>{t("Sets in presets/ sync with your edits. Install custom profiles and LUT files separately on each device.")}</Text>
+      {props.paths.length===1?<View style={{gap:6}}>
+        <Field label="Adjustment set name" value={label()} set={label.set}/>
+        {label().trim()?<Action text="Save set" press={()=>{
+          query.set("");send("savePreset",{name:label().trim()});
+        }}/>:null}
+      </View>:<Text style={note()}>{t("Select one photo to save an adjustment set.")}</Text>}
+      <Field label="Filter by file name" value={query()} set={v=>{query.set(v);chosen.set("");replace.set("");}}/>
+      <Action text="Refresh adjustment sets" press={()=>browse()}/>
+      {page()?.total===0?<Text style={note()}>{t("No matching adjustment sets")}</Text>:null}
+      {(page()?.items||[]).map(file=><View style={{gap:5}}>
+        <Text style={note()}>{file}</Text>
+        <Action text="Review adjustment set" spoken={t("Review adjustment set")+" · "+file} active={chosen()===file} press={()=>{
+          send("reviewPreset",{name:file});chosen.set(file);
+        }}/>
+        {review()?.file===file?<View style={{gap:5,padding:10,backgroundColor:palette().inset,borderRadius:8}}>
+          <Text style={heading()}>{review()!.name}</Text>
+          <Text style={note()}>{t("Photo groups")+" · "+review()!.groups}</Text>
+          <Text style={note()}>{t("Applying replaces adjustments in each group. Ratings, labels and captions stay unchanged. You can undo the edit.")}</Text>
+          {review()!.style?<Text style={note()}>{t("Picture style")+" · "+review()!.style}</Text>:null}
+          <Text style={note()}>{review()!.fields.join("\n")||t("Clear all adjustments")}</Text>
+          {review()!.required.length?<Text style={note()}>{t("Required files")+" · "+review()!.required.join(" · ")}</Text>:null}
+          {review()!.problem?<Text style={{...note(),color:palette().danger}}>{t(review()!.problem!)}</Text>:
+            <Action text="Apply set" spoken={t("Apply set")+" · "+file} press={()=>commit("applyPreset")}/>}
+          {props.paths.length===1&&(!props.scope||props.scope==="Selection")?
+            replace()===review()!.token?<View style={{gap:5}}>
+              <Text style={note()}>{t("Replace this set with the selected photo’s adjustments and style? This change will sync.")}</Text>
+              <View style={row}>
+                <Action text="Confirm replacement" danger press={()=>commit("replacePreset")}/>
+                <Action text="Cancel" press={()=>replace.set("")}/>
+              </View>
+            </View>:<Action text="Replace set" spoken={t("Replace set")+" · "+file} press={()=>replace.set(review()!.token)}/>:null}
+        </View>:null}
+      </View>)}
+      <View style={row}>
+        {page()?.offset?<Action text="Previous page" press={()=>browse(page()!.offset-page()!.pageSize)}/>:null}
+        {page()&&page()!.offset+page()!.pageSize<page()!.total?<Action text="Next page" press={()=>browse(page()!.offset+page()!.pageSize)}/>:null}
+      </View>
+    </View>:null}
+  </View>;
+}
 export type VersionPage={
   root:string,path:string,offset:number,pageSize:number,more:boolean,invalid:number,
   items:{id:string,name:string,created:number,token:string}[]

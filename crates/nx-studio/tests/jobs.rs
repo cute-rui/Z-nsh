@@ -123,7 +123,7 @@ fn receive(worker: &Studio, request: Value, key: &str) -> Result<Value> {
             continue;
         }
         let event = serde_json::from_str::<Value>(&data)?;
-        ensure!(event["error"].is_null(), "{event}");
+        ensure!(key == "error" || event["error"].is_null(), "{event}");
         if let Some(value) = event.get(key) {
             return Ok(value.clone());
         }
@@ -146,17 +146,50 @@ fn studio_worker_opens_edits_previews_and_applies_an_adjustment_set() -> Result<
         "page",
     )?;
     assert_eq!(page["files"][0]["edits"]["rating"], 3);
-    for action in ["savePreset", "reset", "applyPreset"] {
-        let page = receive(
+    let command = |action: &str, name: &str, token: &str, key: &str| {
+        receive(
             &worker,
-            json!({"action":action,"paths":paths,"name":"Light"}),
-            "page",
-        )?;
-        assert_eq!(
-            page["files"][0]["edits"]["adjust"]["exposure"].as_f64(),
-            (action != "reset").then_some(0.5)
-        );
+            json!({"action":action,"root":root.path(),"paths":paths,"name":name,"token":token}),
+            key,
+        )
+    };
+    command("savePreset", "Light", "", "page")?;
+    let list = receive(
+        &worker,
+        json!({"action":"presetList","root":root.path(),"pattern":"LiGh"}),
+        "presetList",
+    )?;
+    assert_eq!(list["items"], json!(["Light.nxa"]));
+    let file = root.path().join("presets/Light.nxa");
+    let saved = fs::read(&file)?;
+    let contents: Value = serde_json::from_slice(&saved)?;
+    assert!(contents.get("rating").is_none());
+    command("reset", "", "", "page")?;
+    let review = command("reviewPreset", "Light.nxa", "", "presetReview")?;
+    assert_eq!(review["groups"], 1);
+    assert_eq!(review["fields"], json!(["exposure = 0.5"]));
+    let token = review["token"].as_str().unwrap();
+    assert!(command("savePreset", "light", "", "error")?
+        .as_str()
+        .unwrap()
+        .contains("already exists"));
+    fs::write(&file, br#"{"schema":1,"name":"Light","styleId":"missing"}"#)?;
+    assert!(command("reviewPreset", "Light.nxa", "", "presetReview")?["problem"].is_string());
+    for action in ["applyPreset", "replacePreset"] {
+        assert!(command(action, "Light.nxa", token, "error")?
+            .as_str()
+            .unwrap()
+            .contains("changed"));
     }
+    fs::write(&file, &saved)?;
+    let page = command("applyPreset", "Light.nxa", token, "page")?;
+    let edits = &page["files"][0]["edits"];
+    assert_eq!(edits["adjust"]["exposure"], 0.5);
+    assert_eq!(edits["rating"], 3);
+    assert!(command("replacePreset", "Light.nxa", token, "error")?
+        .as_str()
+        .unwrap()
+        .contains("changed"));
     let viewer = receive(&worker, json!({"action":"view","paths":paths}), "viewer")?;
     let pair = receive(
         &worker,
@@ -183,6 +216,17 @@ fn studio_worker_opens_edits_previews_and_applies_an_adjustment_set() -> Result<
         .as_str()
         .unwrap()
         .starts_with("data:image/jpeg;base64,"));
+    let undone = command("undo", "", "", "page")?;
+    assert!(undone["files"][0]["edits"]["adjust"]["exposure"].is_null());
+    let review = command("reviewPreset", "Light.nxa", "", "presetReview")?;
+    command(
+        "replacePreset",
+        "Light.nxa",
+        review["token"].as_str().unwrap(),
+        "page",
+    )?;
+    let replaced: Value = serde_json::from_slice(&fs::read(file)?)?;
+    assert_eq!(replaced["adjust"], json!({}));
     Ok(())
 }
 

@@ -319,12 +319,9 @@ impl Catalog {
             "Enter an object of import edits"
         );
         if !plan.preset.is_empty() {
-            ensure!(!plan.preset.contains('/'), "Choose an adjustment set name");
-            let file = relative(&self.root, &format!("presets/{}.nxa", plan.preset))?;
-            let data = String::from_utf8(crate::bounded(&file, 8 << 20)?)?;
-            let preset = nx_contract::Nxa::from_json(&data)?;
-            ensure!(!preset.is_read_only(), "Newer adjustment set");
-            let preset: Value = serde_json::from_str(&preset.to_json()?)?;
+            let set = crate::presets::Preset::read(&self.root, &format!("{}.nxa", plan.preset))?;
+            set.dependencies(&self.root)?;
+            let preset = set.patch;
             edits["adjust"] = preset["adjust"].clone();
             if let Some(style) = preset.get("styleId") {
                 edits["styleId"] = style.clone();

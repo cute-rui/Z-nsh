@@ -1,4 +1,4 @@
-import { PortableVersions, type VersionPage, MetadataFields, metadataKeys, exifGroups as groups, exifCaption, exifField, degrees } from "sync-panel";
+import { AdjustmentSets, type SetPage, type SetReview, PortableVersions, type VersionPage, MetadataFields, metadataKeys, exifGroups as groups, exifCaption, exifField, degrees } from "sync-panel";
 import { timecode, scrub } from "./VideoTime";
 import { ThemePanel, icon } from "sync-panel";
 import { cameraSession } from "./CameraImport";
@@ -442,6 +442,8 @@ function Studio() {
   const custom = signal<Keymap>({});
   const binding = signal("Next photo");
   const versions=signal<VersionPage|null>(null);
+  const setPage=signal<SetPage|null>(null);
+  const setReview=signal<SetReview|null>(null);
   const metadata = signal<Fields>({});
   const commands: Binding[] = [];
   function bind(action: string, key: string, run: () => void) { commands.push({action, key, run}); }
@@ -631,6 +633,9 @@ function Studio() {
       if (event.recipes) {recipes.set(event.recipes);recipe.set(null);}
       if (event.recipe) recipe.set(event.recipe);
       if (event.preferences) preferences(event.preferences);
+      if (event.presetReview!==undefined) setReview.set(event.presetReview);
+      if (event.presetList) setPage.set(event.presetList);
+      if (event.openedLibrary){setPage.set(null);setReview.set(null);}
       if (event.portableVersions!==undefined) versions.set(event.portableVersions);
       if (event.metadata) metadata.set(event.metadata);
       if(event.locations && event.token===String(placeRequest))places.set(event.locations);
@@ -1411,11 +1416,11 @@ function Studio() {
                     <Text style={small()}>{t("Shadow / midtone / highlight RMSE")+" "+p.zoneRmse.map(calibrationError).join(" / ")+" · PSNR "+(p.psnrDb==="infinite"?"∞":p.psnrDb.toFixed(2))+" dB"}</Text>
                   </View>)}
                 </View>:null}
-                {field("preset", "Adjustment set · .nxa name")}
-                <View style={row}>
-                  <Button text="Save set" press={() => submit("savePreset", {name: lookup("preset")})} />
-                  <Button text="Apply set" press={() => apply("applyPreset", {name: lookup("preset")})} />
-                </View>
+                <AdjustmentSets root={page().root} paths={selected()} scope={scope()} page={setPage()} review={setReview()} send={(action,args)=>{
+                  setReview.set(null);
+                  submit(action,args);
+                  if(action==="applyPreset"&&viewer().length)view();
+                }}/>
               </View> : null}
               {section() === "Advanced" ? <View style={{gap: 9}}>
                 {field("patch", "Adjustment fields · JSON")}

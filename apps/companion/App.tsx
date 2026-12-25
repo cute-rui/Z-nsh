@@ -1,4 +1,4 @@
-import { PortableVersions, type VersionPage, MetadataFields, metadataKeys, exifGroups, exifCaption, exifField, degrees } from "sync-panel";
+import { AdjustmentSets, type SetPage, type SetReview, PortableVersions, type VersionPage, MetadataFields, metadataKeys, exifGroups, exifCaption, exifField, degrees } from "sync-panel";
 import { ThemePanel, icon, cloudSource } from "sync-panel";
 import { Application } from "nsh/desktop";
 import { palette, focusRing, highContrast, toggleContrast, byteSize, distance } from "sync-panel";
@@ -190,6 +190,8 @@ function Companion() {
   }
   const tileHeight=()=>Math.max(60,Math.floor((tileWidth()-12)*0.75));
   const versions=signal<VersionPage|null>(null);
+  const setPage=signal<SetPage|null>(null);
+  const setReview=signal<SetReview|null>(null);
   const template = signal<Data>({});
   const scores = signal<[string,number][]>([]);
   const batch=signal<{root:string,active:boolean,summary:string}>({root:'',active:false,summary:''});
@@ -434,6 +436,9 @@ function Companion() {
       if (event.progress?.startsWith("Organizing"))arranging.set(t(event.progress)+"   "+event.done+" / "+event.total);
       if (event.idle)arranging.set("");
       if (event.scores) scores.set(event.scores);
+      if (event.presetReview!==undefined) setReview.set(event.presetReview);
+      if (event.presetList) setPage.set(event.presetList);
+      if (event.openedLibrary){setPage.set(null);setReview.set(null);}
       if (event.portableVersions!==undefined) versions.set(event.portableVersions);
       if (event.metadata) template.set(event.metadata);
       if (event.exportRoot && event.exportRoot!==currentRoot()) continue;
@@ -1172,8 +1177,11 @@ function Companion() {
               }}/>
               <Button text="Clear LUTs" press={()=>changePhoto({adjust:{luts:null}})}/>
             </View>
-            {field("presetName", "Adjustment set name")}
-            <Button text="Apply preset" press={() => local("applyPreset", {name: get("presetName")})} />
+            <AdjustmentSets root={page().root} paths={paths()} scope="" page={setPage()} review={setReview()} send={(action,args)=>{
+              setReview.set(null);
+              local(action,args);
+              if(action==="applyPreset"&&viewer().length)view(full());
+            }}/>
             <MetadataFields selection={JSON.stringify([page().root,paths()])} edits={original()?.edits||{}}
               save={patch=>local("edit",{patch})}/>
             <Text style={title()}>{t("Metadata templates")}</Text>

@@ -98,7 +98,10 @@ fn review(dir: &Path, expected: &serde_json::Value) -> Result<()> {
         fs::remove_file(dir.join(format!("{id}-report.json")))?;
     }
     let request = |action: &str, token: &str, key: &str| -> Result<serde_json::Value> {
-        let cmd = json!({"action":action,"root":library.path(),"token":token,"target":source});
+        let mut cmd = json!({"action":action,"root":library.path(),"token":token});
+        if action != "open" {
+            cmd["target"] = json!(source);
+        }
         assert_eq!(studio.command(&cmd.to_string()), "");
         let start = Instant::now();
         loop {

@@ -482,28 +482,56 @@ impl Worker {
                 }
                 session.edit_immediate(&set, &json!({"styleId":name}))?;
             }
-            "savePreset" | "applyPreset" => {
-                ensure!(
-                    !name.is_empty() && !name.contains('/'),
-                    "Choose a preset name"
-                );
-                let path = relative(&session.root, &format!("presets/{name}.nxa"))?;
-                if request.action == "savePreset" {
-                    let (_, doc) = session.asset(selected()?)?;
-                    let mut value = json!({"schema":1,"name":name,"adjust":doc.get("adjust").cloned().unwrap_or(json!({}))});
-                    if let Some(id) = doc.get("styleId") {
-                        value["styleId"] = id.clone();
+            "presetList" | "savePreset" | "reviewPreset" | "applyPreset" | "replacePreset" => {
+                ensure!(request.root == session.root, "Choose the original library");
+                let action = request.action.as_str();
+                if action == "savePreset" {
+                    ensure!(paths.len() == 1, "Select one photo");
+                    session.save_preset(selected()?, name, None)?;
+                    message = "Adjustment set saved".into();
+                } else if action != "presetList" {
+                    let preset = crate::presets::Preset::read(&session.root, name)?;
+                    let set = targets()?;
+                    let mut review =
+                        preset.review(session, &set, || !cancel.load(Ordering::Acquire))?;
+                    if action == "reviewPreset" {
+                        review["root"] = json!(session.root);
+                        review["file"] = json!(name);
+                        review["paths"] = json!(paths);
+                        review["scope"] = json!(request.scope);
+                        let _ = events.send(json!({"presetReview":review}).to_string());
+                        return Ok(());
                     }
-                    let preset = nx_contract::Nxa::from_json(&value.to_string())?;
-                    fs::create_dir_all(path.parent().unwrap())?;
-                    install(&path, preset.to_json()?.as_bytes())?;
-                } else {
-                    let value = String::from_utf8(bounded(&path, 8 << 20)?)?;
-                    let preset = nx_contract::Nxa::from_json(&value)?;
-                    let mut patch = serde_json::from_str::<Value>(&preset.to_json()?)?;
-                    let obj = patch.as_object_mut().unwrap();
-                    obj.retain(|k, _| k == "styleId" || k == "adjust");
-                    session.edit(&targets()?, &patch, "preset")?;
+                    ensure!(
+                        review["token"] == request.token,
+                        "The selection or adjustment set changed. Review it again."
+                    );
+                    if action == "replacePreset" {
+                        ensure!(paths.len() == 1 && set == *paths, "Select one photo");
+                        session.save_preset(selected()?, name, Some(&preset))?;
+                        message = "Adjustment set saved".into();
+                    } else {
+                        if let Some(problem) = review["problem"].as_str() {
+                            anyhow::bail!("{problem}")
+                        }
+                        session.edit_reporting(&set, &preset.patch, "preset", |done, total| {
+                            activity.progress(task, done, total);
+                            !cancel.load(Ordering::Acquire)
+                        })?;
+                        message = "Adjustment set applied".into();
+                    }
+                    let _ = events.send(json!({"presetReview":null}).to_string());
+                }
+                if action != "applyPreset" {
+                    let page = crate::presets::list(
+                        &session.root,
+                        &request.pattern,
+                        request.id.try_into()?,
+                    )?;
+                    let _ = events.send(json!({"presetList":page}).to_string());
+                    if action == "presetList" {
+                        return Ok(());
+                    }
                 }
             }
             "phoneSettings" | "reviewPhoneSettings" | "exportPhoneSettings" => {

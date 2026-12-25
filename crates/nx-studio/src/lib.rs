@@ -74,6 +74,7 @@ pub mod catalog;
 pub mod external;
 pub mod imaging;
 pub mod jobs;
+mod presets;
 mod previews;
 mod recipe;
 mod rename;

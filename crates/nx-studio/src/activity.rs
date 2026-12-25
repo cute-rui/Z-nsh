@@ -39,6 +39,8 @@ impl Activity {
             "edit" if patch.get("adjust").is_some() => "Save adjustments",
             "edit" => "Update metadata",
             "examineProfile" => "Verify calibration set",
+            "savePreset" | "replacePreset" => "Save set",
+            "reviewPreset" => "Review adjustment set",
             "savePortable" => "Save portable version",
             "restorePortable" => "Restore portable version",
             "portableVersions" => "Portable versions",

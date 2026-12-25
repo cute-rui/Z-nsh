@@ -20,6 +20,14 @@ To keep multiple named copies, select one photo and open **Portable versions** i
 
 Download and index the entire group on both devices, including the matching RAW or JPEG. Refresh versions after sync. Matching reads all the original bytes so renames and timestamp differences are fine, but a missing or modified member will change the match. A byte-identical copy of the group can use the same versions. Confirm a restore to change the linked pair while preserving its current rating, color label and caption. You can undo that change. Refresh and review again if the photo or version changed.
 
+## Portable adjustment sets
+
+Choose **Library → Adjustment sets** on Android or **Edit → Presets → Adjustment sets** on desktop. Select one photo, enter a name and choose **Save set** to create a new `presets/<name>.nxa`. Only the adjustments and optional picture style are copied from the photo. Cloud sync carries the set as an encrypted Git document even if media storage is offline. Camera control presets in Remote are separate.
+
+On either device use **Refresh adjustment sets** after sync. Filter by file name to distinguish copies with the same display name. **Review adjustment set** shows the target group count, adjustment fields, required files and any missing dependencies. Install custom styles, ICC profiles and LUTs separately. Apply replaces the adjustments on the entire group. A style in the set also replaces the current picture style. Ratings, labels, captions, crop and orientation are preserved. Choose **Undo** with the same selection to undo the edit.
+
+To update an existing set, select one photo, review the file and confirm **Replace set**. The replacement will also sync. If the file or the reviewed selection changed, review again before applying or replacing it.
+
 ## Picture Control
 
 Choose **Edit → Presets**. Natural, Flat, Vivid and Portrait use versioned studio curves with a luminance-dependent chroma matrix. Their IDs start with `znsh-v1-`. These are creative styles with no claim of fidelity to a camera manufacturer's processing. **Quick adjustment** replaces contrast, saturation, sharpening, mid-frequency sharpening and clarity together. Undo returns to the previous values.
