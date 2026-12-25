@@ -20,7 +20,9 @@ Opening a library first shows any matching indexed results. For a new library, t
 
 On desktop choose **Cache → Rebuild index** to read metadata again even when file size and modification time are unchanged. It also invalidates cached pixels. New previews replace old entries on demand. Original files, sidecars, history and saved versions are preserved.
 
-The PR scale job opens a new folder containing 100,000 separately written 32 × 24 JPEG files. It measures elapsed time to the first list, the first thumbnail and all 48 thumbnails through the application worker, with a one-second target for the initial page. The fixture also checks final membership and ordering. Window layout, slow network disks and decoding full-size camera originals require separate measurements.
+The PR scale job opens a new folder containing 100,000 separately written 32 × 24 JPEG files. It measures elapsed time to the first list, the first thumbnail and all 48 thumbnails through the application worker, with a one-second target for the initial page. The fixture also checks final membership and ordering.
+
+The installed Linux application opens another new folder with 100,000 generated 160 × 120 JPEGs under virtual X11. The first eight photos have distinct colors. The display job samples the grid until both rows appear in the 1280 × 800 window. The one-second interval starts at catalog creation. The report in `workstation-display/catalog-display.json` also includes the time from process launch. Both measurements use freshly written files on the runner. Physical displays, slow disks and full-size camera originals require separate measurements.
 
 ## Editing and recovery
 

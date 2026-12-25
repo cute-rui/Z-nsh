@@ -56,6 +56,17 @@ struct Request {
     compare: bool,
     original: bool,
 }
+impl Request {
+    fn check_library(&self, catalog: &Catalog) -> Result<()> {
+        // An open can be ahead of a command sent from the previous grid.
+        // Relative photo names alone cannot identify the intended library.
+        ensure!(
+            self.root.as_os_str().is_empty() || self.root == catalog.root,
+            "Choose the original library"
+        );
+        Ok(())
+    }
+}
 struct Worker {
     timeline: Option<crate::frame_times::FrameTimes>,
     activity: Activity,
@@ -120,7 +131,12 @@ impl Worker {
             self.send(json!({"openedLibrary":request.root}));
             let initial = catalog.page(&request.filter)?;
             first = initial["total"] == 0;
-            if !first {
+            if !first
+                || self
+                    .session
+                    .as_ref()
+                    .is_some_and(|old| old.root != catalog.root)
+            {
                 self.previews.show(&catalog, initial, "")?;
             }
             match catalog.preferences(){
@@ -153,6 +169,9 @@ impl Worker {
             true
         };
         let session = self.session.as_mut().context("Open a library first")?;
+        if request.action != "open" {
+            request.check_library(session)?;
+        }
         let paths = &request.paths;
         let targets = || session.sequence_paths(paths, &request.scope);
         let filter = &request.filter;

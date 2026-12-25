@@ -98,12 +98,7 @@ impl Queue {
                 {
                     let selected = self.next.take().unwrap();
                     let result = (|| -> Result<()> {
-                        ensure!(
-                            selected.root.as_os_str().is_empty()
-                                || selected.root == db.root
-                                || selected.root == request.root,
-                            "Choose the original library"
-                        );
+                        selected.check_library(db)?;
                         if selected.action == "list" {
                             let mut page = db.page(&selected.filter)?;
                             page["partial"] = json!(true);

@@ -21,11 +21,53 @@ fn event(worker: &Studio, matches: impl Fn(&Value) -> bool) -> Result<Value> {
             continue;
         }
         let value: Value = serde_json::from_str(&text)?;
-        ensure!(value["error"].is_null(), "{value}");
         if matches(&value) {
             return Ok(value);
         }
+        ensure!(value["error"].is_null(), "{value}");
     }
+}
+
+#[test]
+fn switching_libraries_rejects_queued_actions_for_a_previous_grid() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let worker = Studio::start();
+    let previous = temp.path().join("first");
+    let next = temp.path().join("next");
+    for folder in [&previous, &next] {
+        fs::create_dir(folder)?;
+        image::RgbImage::new(8, 8).save(folder.join("same.jpg"))?;
+    }
+    send(&worker, json!({"action":"open","root":previous}));
+    event(&worker, |v| v["page"]["total"] == 1)?;
+    send(&worker, json!({"action":"open","root":next}));
+    // Both shells send the active grid's root even if a switch is pending.
+    for action in ["list", "view", "edit"] {
+        send(
+            &worker,
+            json!({"action":action,"root":previous,
+            "paths":["same.jpg"],"patch":{"label":9}}),
+        );
+    }
+    event(&worker, |v| v["page"]["total"] == 0)?;
+    // Read commands can be serviced between batches, before the final grid.
+    let mut errors = 0;
+    for _ in 0..4 {
+        let reply = event(&worker, |v| {
+            v.get("error").is_some() || v.get("page").is_some()
+        })?;
+        if reply.get("error").is_some() {
+            assert_eq!(reply["error"], "Choose the original library");
+            errors += 1;
+        } else {
+            assert_eq!(reply["page"]["root"], json!(next.canonicalize()?));
+            assert_eq!(reply["page"]["total"], 1);
+        }
+    }
+    assert_eq!(errors, 3);
+    assert!(!next.join("same.nxs").exists());
+    assert!(!previous.join("same.nxs").exists());
+    Ok(())
 }
 
 #[test]

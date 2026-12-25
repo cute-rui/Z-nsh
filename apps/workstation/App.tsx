@@ -541,6 +541,9 @@ function Studio() {
   function poll() {
     camera.poll();
     if(right()==="Tasks"&&Date.now()>=nextJobs)readJobs();
+    // Publish all images received in one tick together, dropping any from
+    // the previous page if a new revision arrives midway through the tick.
+    let incomingImages:Record<string,string>|undefined;
     for (let i = 0; i < 8; i++) {
       const raw = backend.command("poll");
       if (!raw) break;
@@ -652,7 +655,7 @@ function Studio() {
         if(event.page.root!==page().root||event.page.cacheLimit!==page().cacheLimit)change("cache",String(event.page.cacheLimit));
         cacheSizes.set([]);
         page.set(event.page);
-        thumbnail.set({});
+        incomingImages = {};
         const stillSelected = selected().filter(s => page().files.some(a => a.path === s));
         if (stillSelected.length !== selected().length || !stillSelected.some(s => page().files.find(a => a.path === s)?.sequence)) scope.set("Selection");
         selected.set(event.page.addressed?page().files.map(f=>f.path):stillSelected);
@@ -662,8 +665,12 @@ function Studio() {
         if(layout()==="Map") regions(places()?.selected??null);
         if (viewer().length && !selected().length) stopViewing();
       }
-      if (event.path && event.thumbnail) thumbnail.set({...thumbnail(), [event.path]: event.thumbnail});
+      if (event.path && event.thumbnail) {
+        if (!incomingImages) incomingImages = {...thumbnail()};
+        incomingImages[event.path] = event.thumbnail;
+      }
     }
+    if (incomingImages) thumbnail.set(incomingImages);
   }
   const timer = setInterval(() => {
     poll();

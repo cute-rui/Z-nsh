@@ -309,7 +309,7 @@ function Companion() {
     }
   }
   function local(action: string, options: Data = {}) {
-    const problem = gallery.command(JSON.stringify({action, paths: paths(), filter: {children: true, offset: page().offset,
+    const problem = gallery.command(JSON.stringify({action, root: page().root || currentRoot(), paths: paths(), filter: {children: true, offset: page().offset,
       album: album(), query: get("query"), sort: "Modified", descending: true}, ...options}));
     error.set(problem);
     if(problem && action==="import")ingestId.set("");
@@ -418,6 +418,7 @@ function Companion() {
       }
       if (!event.preview && !event.idle && !event.error) state.set({...state(), ...event});
     }
+    let incomingImages:Record<string,string>|undefined;
     for (let i = 0; i < 6; i++) {
       const raw = gallery.command("poll");
       if (!raw) break;
@@ -469,7 +470,7 @@ function Companion() {
       if (event.page) {
         namePlan.set(null);
         if (event.page.root!==page().root) {trash.set([]);credit.set(null);sample.set({token:"",src:""});}
-        cacheSizes.set([]);page.set(event.page); thumbnails.set({});
+        cacheSizes.set([]);page.set(event.page); incomingImages = {};
         paths.set(paths().filter(s => page().files.some((f: Data) => f.path === s)));
         if(!paths().length) dismissViewer();
       }
@@ -477,9 +478,13 @@ function Companion() {
       if ((event.revision===page().revision || (event.cacheSizes && event.cacheRoot===page().root)) && event.cacheBytes!=null) {
         page.set({...page(),cache:event.cacheBytes});cacheSizes.set(event.cacheSizes||[]);
       }
-      if (event.thumbnail && event.revision===page().revision) thumbnails.set({...thumbnails(), [event.path]: event.thumbnail});
+      if (event.thumbnail && event.revision===page().revision) {
+        if (!incomingImages) incomingImages = {...thumbnails()};
+        incomingImages[event.path] = event.thumbnail;
+      }
       if (event.error) error.set(event.error);
     }
+    if (incomingImages) thumbnails.set(incomingImages);
   }
   const viewTimer = setInterval(() => {
     if (state().live && tab()==="Remote") {
