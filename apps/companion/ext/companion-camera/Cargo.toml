@@ -10,7 +10,7 @@ description = "PTP camera sessions, transfers and a shared local photo library."
 keywords = ["nshm"]
 
 [dependencies]
-nsh-core = "=0.8.1"
+nsh-core = "=0.9.0"
 nx-camera = { path = "../../../../crates/nx-camera" }
 nx-sync = { path = "../../../../crates/nx-sync" }
 nx-studio = { path = "../../../../crates/nx-studio" }

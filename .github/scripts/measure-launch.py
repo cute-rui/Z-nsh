@@ -4,12 +4,14 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 
 from Xlib import X
 from Xlib.display import Display
 from Xlib.error import BadDrawable, BadMatch, BadWindow
+from Xlib.protocol.event import ClientMessage
 
 
 # These eight colors fall in separate bins with room for JPEG rounding.
@@ -92,6 +94,40 @@ def measure_grid(app, folder, launch):
                 fromLaunchMs=round((time.monotonic() - launch) * 1000))
 
 
+def close_app(app, session_end):
+    if app.poll() is not None:
+        raise RuntimeError("Workstation exited before the close request")
+    if session_end:
+        # Reproduce the session shutdown that used to hit gtk_widget_unparent.
+        app.terminate()
+        method = "SIGTERM"
+    else:
+        display = Display()
+        method = "WM_DELETE_WINDOW"
+        try:
+            delete = display.intern_atom(method)
+            for window in display.screen().root.query_tree().children:
+                if window.get_attributes().map_state != X.IsViewable:
+                    continue
+                if delete not in (window.get_wm_protocols() or []):
+                    continue
+                if window.get_geometry().width < 930:
+                    continue
+                window.send_event(ClientMessage(
+                    window=window, client_type=display.intern_atom("WM_PROTOCOLS"),
+                    data=(32, [delete, X.CurrentTime, 0, 0, 0])))
+                display.sync()
+                break
+            else:
+                raise RuntimeError("No closeable workstation window")
+        finally:
+            display.close()
+    code = app.wait(timeout=10)
+    if code != 0:
+        raise RuntimeError(f"Workstation exited with {code} following {method}")
+    return dict(method=method, exitCode=code, fatalCriticals=True)
+
+
 out = Path(os.environ["RUNNER_TEMP"]) / "display"
 out.mkdir(exist_ok=True)
 binary = Path.cwd() / "Imagingworkstation"
@@ -100,7 +136,8 @@ for scale, font in [(1, "1"), (1, "1.5"), (2, "1")]:
     with tempfile.TemporaryDirectory() as home:
         env = dict(os.environ, HOME=home, XDG_CACHE_HOME=home+"/cache", XDG_CONFIG_HOME=home+"/config",
                    XDG_DATA_HOME=home+"/data", GDK_SCALE=str(scale), GDK_DPI_SCALE=font,
-                   GDK_BACKEND="x11", GSK_RENDERER="cairo", LIBGL_ALWAYS_SOFTWARE="1")
+                   GDK_BACKEND="x11", GSK_RENDERER="cairo", LIBGL_ALWAYS_SOFTWARE="1",
+                   GTK_A11Y="atspi", G_DEBUG="fatal-criticals")
         command = [str(binary)]
         library = Path(home) / "Studio trial"
         large = font == "1.5"
@@ -118,6 +155,8 @@ for scale, font in [(1, "1"), (1, "1.5"), (2, "1")]:
                 grid = measure_grid(app, library, started)
                 print(json.dumps(grid), flush=True)
                 (out / "catalog-display.json").write_text(json.dumps(grid, indent=2))
+                subprocess.run([sys.executable, Path(__file__).with_name("linux-accessibility.py"),
+                                str(app.pid)], check=True, timeout=45)
             seen = None
             while not large and time.monotonic() - started < 12:
                 if app.poll() is not None:
@@ -149,9 +188,10 @@ for scale, font in [(1, "1"), (1, "1.5"), (2, "1")]:
             if colors < 32:
                 raise SystemExit("Blank workstation surface")
             timing = dict(grid=grid) if large else dict(windowMs=seen, targetMs=4000)
-            report.append(dict(**timing, gdkScale=scale, gdkDpiScale=font,
+            closed = close_app(app, session_end=large)
+            report.append(dict(**timing, close=closed, gdkScale=scale, gdkDpiScale=font,
                                width=width, height=height, colors=colors))
-            print(json.dumps(report[-1]))
+            print(json.dumps(report[-1]), flush=True)
         finally:
             if app.poll() is None:
                 app.terminate()

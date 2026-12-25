@@ -26,6 +26,10 @@ The PR scale job opens a new folder containing 100,000 separately written 32 × 
 
 The installed Linux application opens another new folder with 100,000 generated 160 × 120 JPEGs under virtual X11. The first eight photos have distinct colors. The display job samples the grid until both rows appear in the 1280 × 800 window. The one-second interval starts at catalog creation. The report in `workstation-display/catalog-display.json` also includes the time from process launch. Both measurements use freshly written files on the runner. Physical displays, slow disks and full-size camera originals require separate measurements.
 
+The same Linux job uses desktop accessibility actions through [AT-SPI](https://gnome.pages.gitlab.gnome.org/at-spi2-core/libatspi/method.Action.do_action.html) to pause indexing, hide and restore the panels, open search, return to folder navigation and resume. It checks that the next control appears after each action. Full screen reader trials and keyboard navigation on physical displays remain separate acceptance tasks.
+
+The workstation runs with fatal GTK criticals in this job. CI requests a window close at normal and double scale and ends the session during the large-folder trial. Each exit must return zero. The CLI, linkers and native modules use Native Shell 0.9.0, which includes the [window teardown fix](https://github.com/longbridge/nsh/pull/4694). The exit results accompany the screenshots in `workstation-display/launch.json`.
+
 ## Editing and recovery
 
 **Settings → Save each edit** is the default. **Batch edits after a pause** commits the draft to the local library database and groups consecutive adjustments to the same sidecar into one undo step. The workstation writes the sidecar after 900 ms of inactivity, before export, or when you press **Save now**. On restart it replays unfinished writes. If a different edit reached the file in the meantime, the workspace shows the path of a separate recovered draft. Dismissing that notice keeps the draft.

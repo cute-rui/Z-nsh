@@ -482,7 +482,7 @@ jobs:
       - name: install GTK and nsh
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libpango1.0-dev libwebkitgtk-6.0-dev xvfb xauth x11-utils python3-xlib imagemagick dbus-x11 libheif-dev libheif-plugin-x265 libheif-plugin-libde265
+          sudo apt-get install -y libgtk-4-dev libpango1.0-dev libwebkitgtk-6.0-dev xvfb xauth x11-utils python3-xlib imagemagick dbus-x11 at-spi2-core gir1.2-atspi-2.0 python3-gi libheif-dev libheif-plugin-x265 libheif-plugin-libde265
           python3 .github/scripts/install-nsh.py linux-linker
       - name: package the workstation for Linux
         run: |
@@ -504,10 +504,10 @@ jobs:
           done
           test -s nxraw-source/COPYING.LESSER
           python3 "$GITHUB_WORKSPACE/.github/scripts/verify-desktop.py" "$PWD"
-      - name: Launch the installed UI at multiple scales and measure actual grid painting in a new 100k folder
+      - name: Measure grid painting, exercise AT-SPI and verify clean shutdown at three scales
         run: |
           cd "$RUNNER_TEMP/Imaging workstation"
-          dbus-run-session -- xvfb-run -a -s "-screen 0 3200x2160x24" /usr/bin/python3 "$GITHUB_WORKSPACE/.github/scripts/measure-launch.py"
+          xvfb-run -a -s "-screen 0 3200x2160x24" dbus-run-session -- /usr/bin/python3 "$GITHUB_WORKSPACE/.github/scripts/measure-launch.py"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

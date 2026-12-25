@@ -6,15 +6,17 @@ import subprocess
 import sys
 import zipfile
 
-release = "0.8.1"
+# 0.9.0 includes the Linux window teardown fix in longbridge/nsh#4694.
+# Keep the CLI, linkers and both native extension manifests on one release.
+release = "0.9.0"
 digests = {
-    "macos-arm64.tar.gz": "9ecbf28fb7ecca8793c07adda622df5aaed51bf16bdd148c98738750f2f12c55",
-    "macos-linker.tar.gz": "bd1ee3f38c619407895bdb4d7856f15fca6f49e3d172a3e7acc21acda8ee2ebb",
-    "linux-x86_64.tar.gz": "3c75ac3c33a3e1b589a920e7c13899b412e403387e4882f9ebca5d73a144b076",
-    "windows-x86_64.zip": "8f9f818b5fa36c576adc910689842fe241c919b59fe4fff51d45caacda79d274",
-    "linux-linker.tar.gz": "81c171a359083c927671bc6da4b3619b1f303bf42b12f8dba801b4dc1bcf9f13",
-    "windows-linker.tar.gz": "204431c7d3f215195f5a59c8961452ddd9d4c0f0eab21c5c399c0778116dad68",
-    "android.tar.gz": "4e748c4188e55037eba8c2e5c640af8b51366ce352e9e7b2979099df2ecf58b5",
+    "macos-arm64.tar.gz": "eed54ce5bdcafee33fcc99d63203b5bfcae478cb805c72df35c8b65aa27a9913",
+    "macos-linker.tar.gz": "6900b7fe9422ec43207e1e4f2eeff2c982146e9fd36c0939bfad5c077f8e472c",
+    "linux-x86_64.tar.gz": "d6fd87bed647299bafbe81da9b1f5d65a035e4c8af420a237c285cbd632cd200",
+    "windows-x86_64.zip": "2fded0e8d9634a81e4d9cabba297a7e1a17786664f318eb19851c873e856a8c4",
+    "linux-linker.tar.gz": "ecf15c436caa86b54ac39e67694de0a26423bf15b16162ed639926128b444dec",
+    "windows-linker.tar.gz": "eff9e79bee1c2dd226892f99deec64c10f94aab23a23b7c4c8f82865b73fcb44",
+    "android.tar.gz": "7ebe9a4e84ca30f1a9cd2e929b18b80d5037caab5a3ceab03142c523fa492b56",
 }
 work = Path(os.environ["RUNNER_TEMP"]) / "native-shell"
 work.mkdir(exist_ok=True)
