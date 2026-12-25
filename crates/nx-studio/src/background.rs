@@ -216,7 +216,9 @@ fn isolated(
                 started.elapsed() < Duration::from_secs(600),
                 "Export timed out"
             );
-            std::thread::sleep(Duration::from_millis(75));
+            // The wait also delays the start of the next queued original.
+            // Progress events are throttled separately by the export worker.
+            std::thread::sleep(Duration::from_millis(15));
         }
     })();
     if outcome.is_err() {

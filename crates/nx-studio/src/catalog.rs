@@ -1338,7 +1338,7 @@ impl Catalog {
             self.preview_input.as_ref(),
         )?;
         let bands = if edge == 2048 {
-            crate::preview_jpeg::fit(&frame, settings.jpeg_quality()?)
+            crate::jpeg::fit(&frame, settings.jpeg_quality()?)
         } else {
             None
         };

@@ -124,6 +124,20 @@ impl Rendered {
     pub fn histogram(&self) -> Value {
         histogram_value(&histograms(self.rgb8().as_raw()))
     }
+    pub(crate) fn jpeg_encoder<W: std::io::Write>(
+        &self,
+        writer: W,
+        quality: u8,
+    ) -> Result<JpegEncoder<W>> {
+        let mut encoder = JpegEncoder::new_with_quality(writer, quality);
+        if let Some(profile) = &self.icc {
+            encoder.set_icc_profile(profile.clone())?;
+        }
+        if let Some(exif) = &self.exif {
+            encoder.set_exif_metadata(exif.clone())?;
+        }
+        Ok(encoder)
+    }
     pub fn encode(&self, settings: &Output) -> Result<Vec<u8>> {
         let mut output = Cursor::new(Vec::new());
         let (w, h) = self.pixels.dimensions();
@@ -132,16 +146,13 @@ impl Rendered {
                 return crate::heif::encode(&self.pixels, &settings.format, settings.quality)
             }
             "jpeg" => {
-                let mut encoder =
-                    JpegEncoder::new_with_quality(&mut output, settings.jpeg_quality()?);
-                if let Some(profile) = &self.icc {
-                    encoder.set_icc_profile(profile.clone())?;
+                let quality = settings.jpeg_quality()?;
+                if let Some(jpeg) = crate::jpeg::full(self, quality) {
+                    output = Cursor::new(jpeg);
+                } else {
+                    self.jpeg_encoder(&mut output, quality)?
+                        .encode_image(&self.rgb8())?;
                 }
-                if let Some(exif) = &self.exif {
-                    encoder.set_exif_metadata(exif.clone())?;
-                }
-                encoder.encode_image(&self.rgb8())?;
-                drop(encoder);
                 if let Some(packet) = &self.xmp {
                     let marker = b"http://ns.adobe.com/xap/1.0/\0";
                     let n = u16::try_from(marker.len() + packet.len() + 2)

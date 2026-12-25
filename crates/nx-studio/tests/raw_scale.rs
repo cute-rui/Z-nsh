@@ -121,3 +121,76 @@ fn raw_catalog_edit_and_inspect() -> Result<()> {
     )?;
     Ok(())
 }
+
+#[test]
+#[ignore = "100 full-size 24 MP exports using the release queue and installed nxexport"]
+fn full_size_batch() -> Result<()> {
+    use image::ImageDecoder;
+    use nx_studio::imaging::Output;
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let dest = tempfile::tempdir()?;
+    let sources: Vec<_> = (0..100).map(|n| format!("frame-{n:03}.jpg")).collect();
+    let source = root.join(&sources[0]);
+    image::RgbImage::from_fn(6000, 4000, |x, y| {
+        image::Rgb([(x / 24) as u8, (y / 16) as u8, ((x + y) / 40) as u8])
+    })
+    .save(&source)?;
+    for path in &sources[1..] {
+        fs::copy(&source, root.join(path))?;
+    }
+    let input = fingerprint(&source)?;
+    let mut catalog = Catalog::open(root)?;
+    assert_eq!(catalog.scan(|_| true)?, sources.len());
+    let edits = json!({"adjust":{"exposure":0.3,"contrast":8},"label":9});
+    assert_eq!(catalog.edit(&sources, &edits, "edit")?, sources.len());
+    let options = Output {
+        keep_xmp: true,
+        space: "sRGB".into(),
+        ..Default::default()
+    };
+    let available = std::thread::available_parallelism()?.get();
+    let start = Instant::now();
+    catalog.enqueue(&sources, dest.path(), "{stem}", &options)?;
+    let done = catalog.run_queue(|_, _| true)?;
+    let elapsed = start.elapsed().as_millis();
+    let report = json!({
+        "input":"100 separate JPEGs of the same synthetic gradient",
+        "width":6000,"height":4000,"edits":edits,"quality":options.quality,
+        "availableProcessors":available,"encoderWorkers":available.min(8),
+        "completed":done,"queued":sources.len(),"elapsedMs":elapsed,
+        "targetMs":90_000,"referenceWorkers":8,"withinTarget":elapsed <= 90_000
+    });
+    println!("{report}");
+    if let Some(path) = std::env::var_os("NX_BATCH_REPORT") {
+        fs::write(path, serde_json::to_vec_pretty(&report)?)?;
+    }
+    assert_eq!(done, sources.len(), "{}", catalog.jobs()?);
+    assert_eq!(fs::read_dir(dest.path())?.count(), sources.len());
+    for name in &sources {
+        let output = dest.path().join(name);
+        assert_eq!(image::image_dimensions(&output)?, (6000, 4000));
+        assert_eq!(fingerprint(&root.join(name))?, input);
+    }
+    // Decode both ends of the queue outside the timer. Check the actual
+    // markers and visible exposure change as well as the sidecar content.
+    for name in [&sources[0], sources.last().unwrap()] {
+        let bytes = fs::read(dest.path().join(name))?;
+        let mut decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&bytes))?;
+        assert!(!decoder.icc_profile()?.unwrap().is_empty());
+        let packet = fs::read(root.join(name).with_extension("nxs"))?;
+        assert!(bytes.windows(packet.len()).any(|window| window == packet));
+        if available >= 2 {
+            assert!(bytes.windows(2).any(|w| w == [0xff, 0xdd]));
+        }
+        let output = image::load_from_memory(&bytes)?.into_rgb8();
+        assert!(output[(3000, 2000)][0] > 130);
+    }
+    if available >= 8 {
+        assert!(
+            elapsed <= 90_000,
+            "Batch exceeded 90 seconds on eight encoder workers"
+        );
+    }
+    Ok(())
+}

@@ -144,9 +144,10 @@ jobs:
         env:
           NX_EDITOR_REPORT: ${{ runner.temp }}/editor-memory.json
         run: python3 .github/scripts/measure-editor.py
-      - name: Inspect a 100 MP Bayer DNG before and after edits, including the RAW process
+      - name: Inspect a 100 MP Bayer DNG and export 100 edited 24 MP JPEGs through the desktop queue
         env:
           NX_RAW_REPORT: ${{ runner.temp }}/raw-catalog.json
+          NX_BATCH_REPORT: ${{ runner.temp }}/batch-export.json
         run: python3 .github/scripts/measure-raw.py
       - uses: actions/upload-artifact@v4
         if: always()
@@ -154,6 +155,7 @@ jobs:
           name: editor-memory
           path: |
             ${{ runner.temp }}/calibration-fit.json
+            ${{ runner.temp }}/batch-export.json
             ${{ runner.temp }}/cold-open.json
             ${{ runner.temp }}/editor-memory.json
             ${{ runner.temp }}/raw-catalog.json

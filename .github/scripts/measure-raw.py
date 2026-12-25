@@ -1,4 +1,4 @@
-"""Measure a Linux workstation preview and its live RAW helper together."""
+"""Measure the Linux preview and export queues with their packaged helpers."""
 import json
 import os
 from pathlib import Path
@@ -70,3 +70,8 @@ with tempfile.TemporaryDirectory() as directory:
     shutil.copy2(executable, host)
     shutil.copy2("target/release/nxraw", directory)
     run(host, Path(os.environ["NX_RAW_REPORT"]))
+    shutil.copy2("target/release/nxexport", directory)
+    subprocess.run([host, "--ignored", "--exact", "full_size_batch", "--nocapture"],
+                   check=True, timeout=360)
+    if not Path(os.environ["NX_BATCH_REPORT"]).is_file():
+        raise SystemExit("Missing batch export report")

@@ -92,6 +92,12 @@ When the color controls preserve independent RGB channels, the renderer can incl
 
 The PR job checks that the first 100 MP preview and full-size inspection start two decoders in total. It also reports the median of three different 24 MP JPEG exposure edits at preview size. This timing includes sidecar writes, rendering, JPEG encoding, histograms and preview storage. Compare it with the 80 ms target separately from measuring input handling and drawing a window on a release device.
 
+### Full-size JPEG exports
+
+The desktop JPEG encoder divides large RGB16 frames into horizontal bands after rendering. Up to eight workers encode the bands. The saved image uses JPEG restart markers and contains one set of metadata. If the encoder cannot use matching baseline JPEG tables across bands, it encodes the whole image in one pass. Export and preview use the same conversion from 16-bit to 8-bit samples.
+
+The PR job measures the time from queue submission to completion of 100 full-size JPEG exports. Each input is a separate 6000 × 4000 file containing the same generated gradient. The recipe changes exposure and contrast, includes XMP and sRGB, and uses quality level four. The timer includes the child processes and disk writes. After timing, CI checks all dimensions and original digests, decodes the first and last outputs and checks the metadata. The `editor-memory/batch-export.json` report includes the available processor count. The 90-second limit applies on runners with eight or more available processors.
+
 ## Headless export
 
 The `nxexport` executable accepts an input file, a new output filename and a JSON options argument. It resolves the sibling sidecar and uses the source directory as the profile root. Existing files are never replaced.
