@@ -1256,3 +1256,74 @@ fn stale_trash_request_does_not_block_the_next_sync_after_reopening() -> Result<
     assert_eq!(read(other.path())["rating"], 5);
     Ok(())
 }
+
+#[test]
+fn linked_raw_and_jpeg_use_one_record_across_device_spellings() -> Result<()> {
+    use nx_library::Library;
+    let one = tempfile::tempdir()?;
+    let two = tempfile::tempdir()?;
+    let key = Recovery::generate();
+    let secret = key.expose();
+    let mut a = LibrarySync::open(one.path(), key)?;
+    let mut b = LibrarySync::open(two.path(), Recovery::import(&secret)?)?;
+    let mut git = Memory::default();
+    let jpeg = one.path().join("Port.JPG");
+    let raw = two.path().join("port.NEF");
+    fs::write(&jpeg, b"JPEG")?;
+    fs::write(&raw, b"RAW")?;
+    Library::set_rating(&jpeg, 4).unwrap();
+    Library::set_label(&raw, 9).unwrap();
+    Library::set_adjust(&raw, r#"{"exposure":0.5}"#).unwrap();
+    let local = two.path().join("port.NXS");
+    fs::rename(raw.with_extension("nxs"), &local)?;
+    a.sync(&mut git, None, true)?;
+    let report = b.sync(&mut git, None, false)?;
+    assert_eq!(report.items, ["Port.nxs"]);
+    assert!(report.conflicts.is_empty());
+    assert_eq!(git.0.as_ref().unwrap().len(), 2);
+    a.sync(&mut git, None, false)?;
+    for file in [&jpeg.with_extension("nxs"), &local] {
+        let doc = nx_core::sidecar_value(&fs::read(file)?).unwrap();
+        assert_eq!(doc["rating"], 4);
+        assert_eq!(doc["label"], 9);
+        assert_eq!(doc["adjust"]["exposure"], 0.5);
+    }
+    assert_eq!(nx_library::shared_sidecar(&raw)?, local);
+    drop(b);
+    let mut b = LibrarySync::open(two.path(), Recovery::import(&secret)?)?;
+    assert!(!b.sync(&mut git, None, false)?.published);
+    Library::set_rating(&jpeg, 1).unwrap();
+    Library::set_rating(&raw, 5).unwrap();
+    a.sync(&mut git, None, false)?;
+    let conflict = b.sync(&mut git, None, false)?.conflicts;
+    assert_eq!(conflict.len(), 1);
+    assert_eq!(
+        nx_core::sidecar_value(&fs::read(&local)?).unwrap()["rating"],
+        1
+    );
+    assert_eq!(
+        nx_core::sidecar_value(&fs::read(two.path().join(&conflict[0]))?).unwrap()["rating"],
+        5
+    );
+    b.trash("Port.nxs")?;
+    b.sync(&mut git, None, false)?;
+    assert!(!local.exists());
+    b.restore("Port.nxs")?;
+    b.sync(&mut git, None, false)?;
+    assert_eq!(
+        nx_core::sidecar_value(&fs::read(nx_library::shared_sidecar(&raw)?)?).unwrap()["rating"],
+        1
+    );
+    #[cfg(target_os = "linux")]
+    {
+        // A genuine second sidecar is ambiguous, even if it has identical edits.
+        fs::copy(two.path().join("Port.nxs"), &local)?;
+        let before = git.0.clone();
+        assert_eq!(b.sync(&mut git, None, false).err(), Some(Error::Conflict));
+        assert_eq!(git.0, before);
+        assert!(local.is_file() && two.path().join("Port.nxs").is_file());
+    }
+    assert_eq!(fs::read(&jpeg)?, b"JPEG");
+    assert_eq!(fs::read(&raw)?, b"RAW");
+    Ok(())
+}

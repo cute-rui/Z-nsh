@@ -2,7 +2,9 @@
 
 ## Library layout
 
-An asset such as `Trip/Port.jpg` and its sibling `Trip/port.NEF` use a single `Trip/Port.nxs`. The index matches the stem without regard to ASCII case and preserves existing sidecar names. A second matching sidecar makes the pair ambiguous. Refresh after resolving a conflict. Editing a stale selection is rejected.
+An asset such as `Trip/Port.jpg` and its sibling `Trip/port.NEF` use a single `Trip/Port.nxs`. The index matches the stem without regard to ASCII case and preserves existing sidecar names. A second matching sidecar makes the pair ambiguous. Refresh after resolving a conflict.
+
+If one device created `Trip/Port.nxs` from a JPEG and another created `Trip/port.NXS` from a RAW file, the sync worker keeps a single record using the original Git spelling. Each device updates its existing sidecar in place. Independent edits merge. Incompatible edits keep a conflict copy. The pairing rule applies only to the file name within the same directory. Restoring after deletion may recreate the name shown in the sync panel. Editing a stale selection is rejected.
 
 The workstation opens library-relative profile and LUT paths. A custom profile ID identifies `color-profiles/<id>.json`. The renderer processes the source in sRGB, applies the calibrated profile and adjustment fields, then applies enabled user LUTs before output conversion. The **Color** panel accepts a monitor ICC path for display and a soft-proof target. The proof changes the viewer only. For untagged input the working assumption is sRGB. Override it using **Assign source profile**. Choosing an output space converts samples even when embedding is disabled. The built-in RGB spaces are sRGB, Adobe RGB, ProPhoto RGB, Display P3 and BT.2020. Input assignment, output conversion and soft proofing support ProPhoto RGB. The calibration lattice still operates in sRGB. A wider output cannot recover colors clipped at that stage.
 

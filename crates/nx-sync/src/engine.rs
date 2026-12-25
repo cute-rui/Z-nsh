@@ -265,6 +265,42 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<String>) -> Result<()> {
     }
     Ok(())
 }
+/// The catalog groups a JPEG and RAW by ASCII stem in the same directory.
+/// A device that only had the other member may have picked a different
+/// spelling. Use the authenticated Git spelling as the record key while
+/// reading and updating the existing local file in place.
+fn sidecar_key(name: &str) -> Option<(&str, String)> {
+    let (dir, leaf) = name.rsplit_once('/').unwrap_or(("", name));
+    let (stem, ext) = leaf.rsplit_once('.')?;
+    ext.eq_ignore_ascii_case("nxs")
+        .then(|| (dir, stem.to_ascii_lowercase()))
+}
+fn align_sidecars(files: &mut [String], remote: &Records) -> Result<BTreeMap<String, String>> {
+    let mut known = BTreeMap::new();
+    for path in remote.keys() {
+        if let Some(key) = sidecar_key(path) {
+            if known.insert(key, path).is_some() {
+                return Err(Error::Conflict);
+            }
+        }
+    }
+    let mut aliases = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for disk in files {
+        let Some(key) = sidecar_key(disk) else {
+            continue;
+        };
+        let canonical = known.get(&key).copied();
+        if !seen.insert((key.0.to_owned(), key.1)) {
+            return Err(Error::Conflict);
+        }
+        if let Some(record) = canonical.filter(|name| name.as_str() != disk.as_str()) {
+            aliases.insert(record.clone(), std::mem::replace(disk, record.clone()));
+        }
+    }
+    Ok(aliases)
+}
+
 /// Object fields merge independently. Arrays and scalar edits are indivisible.
 fn merge_value(
     base: Option<&Value>,
@@ -619,10 +655,17 @@ impl LibrarySync {
         }
         Ok(count)
     }
-    fn scan(&mut self, media: Option<&dyn MediaStore>, report: &mut Report) -> Result<Records> {
+    fn scan(
+        &mut self,
+        media: Option<&dyn MediaStore>,
+        report: &mut Report,
+        remote: &Records,
+        aliases: &mut BTreeMap<String, String>,
+    ) -> Result<Records> {
         let mut local = self.state.base.clone();
         let mut files = vec![];
         walk(&self.root, &self.root, &mut files)?;
+        *aliases = align_sidecars(&mut files, remote)?;
         let mut remaining = files.as_slice();
         while !remaining.is_empty() {
             let batch = if media.is_some() {
@@ -634,7 +677,7 @@ impl LibrarySync {
             remaining = rest;
             for path in paths.iter().cloned() {
                 self.control.running()?;
-                let p = self.path(&path)?;
+                let p = self.path(aliases.get(&path).unwrap_or(&path))?;
                 let mut item = local
                     .get(&path)
                     .cloned()
@@ -727,10 +770,11 @@ impl LibrarySync {
     fn apply_late_purge(
         &mut self,
         path: &str,
-        file: &Path,
+        disk_name: &str,
         local: Option<&Record>,
         report: &mut Report,
     ) -> Result<()> {
+        let file = &self.path(disk_name)?;
         let before = local
             .filter(|r| !r.purged())
             .or_else(|| self.state.base.get(path).filter(|r| !r.purged()));
@@ -761,14 +805,14 @@ impl LibrarySync {
                 return Err(Error::Conflict);
             }
             let receipt = Receipt {
-                path: path.to_owned(),
+                path: disk_name.to_owned(),
                 bytes,
                 sha256,
                 removed: now(),
                 cloud_cleanup: true,
             };
             let staged = receipt.stage(&self.work.join("local-trash"))?;
-            if self.path(path)? != file || media_stamp(file)? != (bytes, stamp) {
+            if self.path(disk_name)? != *file || media_stamp(file)? != (bytes, stamp) {
                 return Err(Error::Conflict);
             }
             staged.park(file)?;
@@ -787,6 +831,7 @@ impl LibrarySync {
     ) -> Result<Report> {
         let mut report = Report::default();
         let mut local = None;
+        let mut aliases = BTreeMap::new();
         for _ in 0..3 {
             self.control.running()?;
             let checkout = git.pull()?;
@@ -803,7 +848,7 @@ impl LibrarySync {
                 self.unpack(&files, &mut report)?
             };
             if local.is_none() {
-                local = Some(self.scan(media, &mut report)?);
+                local = Some(self.scan(media, &mut report, &remote, &mut aliases)?);
             }
             let current = local.as_ref().ok_or(Error::LocalIo)?;
             let merged = reconcile(&self.state.base, current, &remote)?;
@@ -838,10 +883,10 @@ impl LibrarySync {
                 report.published = true;
             }
             for (path, item) in &merged {
-                let p = self.path(path)?;
+                let disk_name = aliases.get(path).unwrap_or(path);
                 let old = current.get(path);
                 if item.purged() {
-                    self.apply_late_purge(path, &p, old, &mut report)?;
+                    self.apply_late_purge(path, disk_name, old, &mut report)?;
                     if let Some(asset) = self.state.base.get(path).and_then(|r| r.media.as_ref()) {
                         if self.state.pending.get(path).is_some_and(Record::purged) {
                             self.state.cleanup.insert(asset.object.clone());
@@ -854,6 +899,7 @@ impl LibrarySync {
                     }
                     continue;
                 }
+                let p = self.path(disk_name)?;
                 self.state.excluded_purges.remove(path);
                 if item.deleted.is_some() {
                     if p.exists() && (item.document.is_some() || self.mode(path) != Policy::Off) {
