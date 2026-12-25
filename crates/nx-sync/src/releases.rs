@@ -138,7 +138,7 @@ fn policy(dir: &Path, key: &str, feed: &str, startup: bool) -> Result<Catalog> {
         Err(e) => Err(e),
     }
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Installed {
     id: String,
     build: u64,
@@ -435,11 +435,8 @@ pub struct Releases {
     busy: Arc<AtomicBool>,
 }
 impl Releases {
-    pub fn new(
-        meta: &'static str,
-        installer: Option<Installer>,
-        installed_file: Option<PathBuf>,
-    ) -> Self {
+    pub fn new(meta: &str, installer: Option<Installer>, installed_file: Option<PathBuf>) -> Self {
+        let product = serde_json::from_str::<Installed>(meta).ok();
         let key = option_env!("ZNSH_UPDATE_PUBLIC_KEY").unwrap_or("");
         let feed = option_env!("ZNSH_UPDATE_FEED").unwrap_or("");
         let configured = !key.is_empty() && !feed.is_empty();
@@ -469,7 +466,7 @@ impl Releases {
                         return Ok(json!({"state":"Unconfigured"}));
                     }
                     if matches!(r.action.as_str(), "release.check" | "release.start") {
-                        let installed: Installed = serde_json::from_str(meta)?;
+                        let installed = product.as_ref().ok_or(Error::InvalidConfig)?;
                         if !r.root.is_absolute() {
                             return Err(Error::InvalidPath);
                         }
@@ -478,22 +475,20 @@ impl Releases {
                         fs::create_dir_all(&dir)?;
                         r.bucket = bucket(&dir)?;
                         if cfg!(target_os = "android") && !watching && r.action == "release.start" {
-                            watch::start(&news, dir.clone(), meta, key, feed);
+                            watch::start(&news, dir.clone(), installed.clone(), key, feed);
                             watching = true;
                         }
                         let catalog = policy(&dir, key, feed, r.action == "release.start")?;
                         if cfg!(target_os = "android") {
-                            news.lock()
-                                .unwrap()
-                                .accept(&catalog, &installed, r.bucket)?;
+                            news.lock().unwrap().accept(&catalog, installed, r.bucket)?;
                         }
-                        let Some(entry) = select(&catalog, std::env::consts::OS, &installed, &r)?
+                        let Some(entry) = select(&catalog, std::env::consts::OS, installed, &r)?
                         else {
                             offer = None;
                             return Ok(json!({"state":"Current"}));
                         };
                         offer = Some(Offer {
-                            rollback: rollback(&catalog, &installed, &entry),
+                            rollback: rollback(&catalog, installed, &entry),
                             prepared: false,
                             reused: 0,
                             required: entry
@@ -858,6 +853,91 @@ mod tests {
         assert_eq!(check_file(&path, &e), Err(Error::Integrity));
         Ok(())
     }
+    // Serve only the gaps in the signed map. Reject a full download, extra
+    // requests or a range that reads bytes already in the previous package.
+    fn stage_delta(entry: &Entry, dir: &Path, old: &Path, new: &Path) -> Result<(PathBuf, u64)> {
+        let map = entry.reuse.as_ref().unwrap();
+        let mut gaps = Vec::new();
+        let mut cursor = 0;
+        for &[target, _, count] in &map.spans {
+            if cursor < target {
+                gaps.push(cursor..target);
+            }
+            cursor = target + count;
+        }
+        if cursor < entry.size {
+            gaps.push(cursor..entry.size);
+        }
+        let mut e = entry.clone();
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        e.url = format!("http://{}/file", listener.local_addr()?);
+        let payload = fs::read(new)?;
+        let peer = thread::spawn(move || {
+            let mut sent = 0;
+            for gap in gaps {
+                for start in gap.clone().step_by(BLOCK as usize) {
+                    let end = (start + BLOCK).min(gap.end) - 1;
+                    let (mut s, _) = listener.accept().unwrap();
+                    let mut headers = String::new();
+                    let mut input = BufReader::new(&s);
+                    while !headers.ends_with("\r\n\r\n") {
+                        assert_ne!(input.read_line(&mut headers).unwrap(), 0);
+                    }
+                    assert!(headers
+                        .to_lowercase()
+                        .contains(&format!("range: bytes={start}-{end}\r\n")));
+                    let bytes = &payload[start as usize..=end as usize];
+                    write!(s,"HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{}\r\nConnection: close\r\n\r\n",bytes.len(), payload.len()).unwrap();
+                    s.write_all(bytes).unwrap();
+                    sent += bytes.len() as u64;
+                }
+            }
+            sent
+        });
+        let stop = AtomicBool::new(false);
+        let view = Arc::new(Mutex::new(Value::Null));
+        let (path, reused) = stage(dir, &e, &stop, &view, Some(old))?;
+        assert_eq!(peer.join().unwrap() + reused, e.size);
+        assert!(
+            fs::read(&path)? == fs::read(new)?,
+            "Rebuilt package differs"
+        );
+        Ok((path, reused))
+    }
+
+    #[test]
+    #[ignore = "requires two Android packages on the PR runner"]
+    fn stage_signed_companion_upgrade() -> Result<()> {
+        let key = std::env::var("NX_RELEASE_KEY").unwrap();
+        let manifest = PathBuf::from(std::env::var_os("NX_RELEASE_MANIFEST").unwrap());
+        let catalog = verify(&fs::read(&manifest)?, &key)?;
+        let [entry] = catalog.entries.as_slice() else {
+            panic!("Expected one APK")
+        };
+        assert_eq!(entry.platform, "android");
+        let root = manifest.parent().unwrap();
+        let temp = tempfile::tempdir_in(root)?;
+        let (path, reused) = stage_delta(
+            entry,
+            temp.path(),
+            &root.join("companion.apk"),
+            &root.join("next.apk"),
+        )?;
+        let report = json!({
+            "build":entry.build, "apkBytes":entry.size, "transferredBytes":entry.size-reused,
+            "reusedBytes":reused, "reusedPercent":100.0 * reused as f64 / entry.size as f64,
+            "ranges":entry.reuse.as_ref().unwrap().spans.len()
+        });
+        println!("{report}");
+        fs::write(root.join("android-upgrade.json"), report.to_string())?;
+        assert!(
+            reused * 100 >= entry.size * 60,
+            "Expected at least 60% reuse for a build-number change"
+        );
+        fs::rename(path, root.join("rebuilt.apk"))?;
+        Ok(())
+    }
+
     #[test]
     #[ignore = "temporary keys from the PR signing workflow"]
     fn check_release_tool_output() -> Result<()> {
@@ -865,33 +945,14 @@ mod tests {
         let envelope = fs::read(std::env::var_os("NX_RELEASE_MANIFEST").unwrap())?;
         let c = verify(&envelope, &key)?;
         assert_eq!(c.entries.len(), 2);
-        let mut e = c.entries[1].clone();
+        let e = c.entries[1].clone();
         let map = e.reuse.as_ref().unwrap();
         assert_eq!(map.spans, vec![[0, 196608, 131072], [196608, 0, 131072]]);
         let fixture = PathBuf::from(std::env::var_os("NX_RELEASE_PAYLOAD").unwrap());
         let old = fixture.with_file_name("base.apk");
         let new = fixture.with_file_name("target.apk");
         let dir = tempfile::tempdir()?;
-        let stop = AtomicBool::new(false);
-        let view = Arc::new(Mutex::new(Value::Null));
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        e.url = format!("http://{}/file", listener.local_addr()?);
-        let peer = thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
-            let mut headers = String::new();
-            let mut input = BufReader::new(&s);
-            while !headers.ends_with("\r\n\r\n") {
-                assert_ne!(input.read_line(&mut headers).unwrap(), 0);
-            }
-            assert!(headers
-                .to_lowercase()
-                .contains("range: bytes=131072-196607"));
-            s.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 65536\r\nContent-Range: bytes 131072-196607/327680\r\nConnection: close\r\n\r\n").unwrap();
-            s.write_all(&vec![b'X'; 65536]).unwrap();
-        });
-        let (path, reused) = stage(dir.path(), &e, &stop, &view, Some(&old))?;
-        peer.join().unwrap();
-        assert_eq!(fs::read(path)?, fs::read(&new)?);
+        let (_, reused) = stage_delta(&e, dir.path(), &old, &new)?;
         assert_eq!(reused * 100 / e.size, 80);
         assert!(reuse::Source::find(&e, dir.path(), "apk", Some(&new)).is_none());
         let mut broken = e.clone();

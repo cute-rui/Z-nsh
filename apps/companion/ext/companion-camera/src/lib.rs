@@ -72,19 +72,18 @@ impl CloudSync {
         #[cfg(not(target_os = "android"))]
         let installer = None;
         #[cfg(target_os = "android")]
-        let source = if option_env!("ZNSH_UPDATE_FEED").is_some() {
-            android::package_path()
+        let (product, source) = if option_env!("ZNSH_UPDATE_FEED").is_some() {
+            (
+                android::installed_product().unwrap_or_default(),
+                android::package_path(),
+            )
         } else {
-            None
+            (String::new(), None)
         };
         #[cfg(not(target_os = "android"))]
-        let source = None;
-        let service = nx_sync::SyncService::with_installed_package(
-            "companion",
-            include_str!("../../../nsh.json"),
-            installer,
-            source,
-        );
+        let (product, source) = (include_str!("../../../nsh.json"), None);
+        let service =
+            nx_sync::SyncService::with_installed_package("companion", &product, installer, source);
         #[cfg(target_os = "android")]
         let service = service.with_session_counts(android::session_counts);
         Self { service }

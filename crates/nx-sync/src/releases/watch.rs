@@ -116,15 +116,12 @@ fn event(url: &str, timeout: Duration) -> Result<bool> {
 pub(super) fn start(
     state: &State,
     dir: PathBuf,
-    meta: &'static str,
+    installed: Installed,
     key: &'static str,
     feed: &'static str,
 ) {
     let weak = Arc::downgrade(state);
     std::thread::spawn(move || {
-        let Ok(installed) = serde_json::from_str::<Installed>(meta) else {
-            return;
-        };
         let Ok(group) = bucket(&dir) else { return };
         let events = option_env!("ZNSH_UPDATE_EVENTS").unwrap_or("");
         let mut next = Instant::now() + Duration::from_secs(210);

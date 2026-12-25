@@ -286,7 +286,7 @@ jobs:
     name: Install and launch companion on Android 15
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
       CARGO_PROFILE_RELEASE_LTO: "false"
@@ -306,13 +306,22 @@ jobs:
         working-directory: apps/companion
         run: |
           nsh package App.tsx --target android --abi x86_64
-          cp .nsh/out/*.apk "$RUNNER_TEMP/companion.apk"
+          mv .nsh/out/*.apk "$RUNNER_TEMP/companion.apk"
           "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$RUNNER_TEMP/companion.apk" > "$RUNNER_TEMP/manifest.xml"
           python3 android/inspect-apk.py "x86_64 emulator APK"
+      - name: Rebuild a signed companion upgrade from the previous APK and HTTP ranges
+        run: python3 apps/companion/android/tests/upgrade.py
       - uses: actions/download-artifact@v4
         with:
           name: bayer-chart
           path: ${{ runner.temp }}/mobile-chart
+      - name: Install the Perfetto trace processor for startup measurements
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fLsS --retry 3 https://github.com/google/perfetto/releases/download/v60.0/linux-amd64.zip -o perfetto.zip
+          echo "62c848fba22e66fb870e2832f697ba0a6a7ce91305b2b16454dadf20051d8e10  perfetto.zip" | sha256sum --check
+          unzip -j perfetto.zip '*trace_processor_shell'
+          chmod +x trace_processor_shell
       - name: Enable hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -331,6 +340,7 @@ jobs:
           path: |
             android-home.png
             android-startup.json
+            android-upgrade.json
             android-large-dark.png
             android-grid.png
             android-gallery.json

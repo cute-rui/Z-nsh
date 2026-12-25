@@ -6,6 +6,7 @@ import getpass
 import hashlib
 import json
 from pathlib import Path
+import struct
 import sys
 import time
 import zipfile
@@ -16,17 +17,27 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat,
 
 
 def blocks(path):
-    """Align blocks at ZIP entries so unchanged APK assets can move."""
+    """Anchor blocks at ZIP payloads even when zipalign changes the padding."""
     size = path.stat().st_size
     if not 0 < size <= 2**31:
         raise ValueError("Base and target must be between one byte and two GiB")
-    ends = [size]
+    ends = {size}
     if zipfile.is_zipfile(path):
-        with zipfile.ZipFile(path) as archive:
-            ends = sorted({entry.header_offset for entry in archive.infolist()
-                           if 0 < entry.header_offset < size} | {size})
+        with zipfile.ZipFile(path) as archive, path.open("rb") as source:
+            for entry in archive.infolist():
+                # The central directory can omit the local alignment field.
+                source.seek(entry.header_offset)
+                header = source.read(30)
+                if len(header) != 30 or header[:4] != b"PK\x03\x04":
+                    raise ValueError("Invalid ZIP local header")
+                name, extra = struct.unpack_from("<HH", header, 26)
+                start = entry.header_offset + 30 + name + extra
+                end = start + entry.compress_size
+                if end > size:
+                    raise ValueError("ZIP payload exceeds package length")
+                ends.update([entry.header_offset, start, end])
     with path.open("rb") as source:
-        for end in ends:
+        for end in sorted(ends):
             while source.tell() < end:
                 offset = source.tell()
                 data = source.read(min(65536, end - offset))

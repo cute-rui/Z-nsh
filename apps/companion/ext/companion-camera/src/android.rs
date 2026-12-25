@@ -250,7 +250,13 @@ impl SocketFactory for Wifi {
     }
 }
 
-/// Only the signed release worker can call this operation.
+/// Use the same identity for selecting an offer and for checking its APK.
+/// Avoid embedding a different build number in the native library on every release.
+pub fn installed_product() -> Option<String> {
+    let product = invoke(&json!({"operation":"installedProduct"})).ok()?;
+    Some(product.to_string())
+}
+
 /// Only use the package manager's local, read-only base APK for range reuse.
 pub fn package_path() -> Option<std::path::PathBuf> {
     with_radio(|env, application, _| {

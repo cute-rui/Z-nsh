@@ -6,10 +6,27 @@ openssl genpkey -algorithm ED25519 -out "$work/test.pem"
 echo 'test image' > "$work/fixture.bin"
 "$1" - "$work" <<'PYTHON'
 from pathlib import Path
+import runpy
+import struct
 import sys
+import zipfile
 root = Path(sys.argv[1])
 for name, order in [("base.apk", b"ABCDE"), ("target.apk", b"DEXAB")]:
     (root / name).write_bytes(b"".join(bytes([n])*65536 for n in order))
+
+# Moving the native library and changing its local header padding must leave
+# the entire unchanged payload available for reuse, including the last block.
+payload = b"A" * 65536 + b"B" * 4096
+for name, padding in [("first.zip", 4), ("second.zip", 28)]:
+    with zipfile.ZipFile(root / name, "w") as archive:
+        archive.writestr("manifest", name)
+        info = zipfile.ZipInfo("lib/test.so")
+        info.extra = struct.pack("<HH", 0xD935, padding) + bytes(padding)
+        archive.writestr(info, payload)
+base, target = root / "first.zip", root / "second.zip"
+reuse_map = runpy.run_path("tools/sign-release.py")["reuse_map"]
+assert reuse_map(base, target)["spans"] == [[target.read_bytes().index(payload),
+                                             base.read_bytes().index(payload), len(payload)]]
 PYTHON
 cat > "$work/entries.json" <<'JSON'
 [{"platform":"firmware","product":"Fixture","version":"1.2","build":3,"notes":"Temporary test","url":"https://example.org/test.bin","file":"fixture.bin"},

@@ -1,5 +1,7 @@
 """Inspect Android system and app accessibility bounds on a disposable emulator."""
 import os
+import json
+from pathlib import Path
 import re
 import subprocess
 import time
@@ -228,3 +230,20 @@ time.sleep(2)
 sys.path.insert(0,os.path.join(os.path.dirname(__file__),"tests"))
 from gallery import profile
 profile(pkg,width,height)
+
+# Test the reconstructed package after the gallery has real files. The
+# platform verifies the APK signature and permits a data-preserving upgrade.
+report = Path("android-upgrade.json")
+upgrade = json.loads(report.read_text())
+rebuilt = Path(os.environ["RUNNER_TEMP"]) / "rebuilt.apk"
+subprocess.run(["adb", "install", "-r", rebuilt], check=True, timeout=90)
+installed = subprocess.check_output(["adb", "shell", "dumpsys", "package", pkg], text=True)
+assert re.search(r"\bversionCode=" + str(upgrade["build"]) + r"\b", installed), "Upgrade missing"
+subprocess.run(["adb","shell","am","start","-W","-a","android.intent.action.MAIN",
+                "-c","android.intent.category.LAUNCHER","-n",component],check=True)
+wait_for("Cameras")
+tap("Library")
+wait_for("Local library  ·  1000")
+upgrade["galleryAfterInstall"] = 1000
+report.write_text(json.dumps(upgrade, indent=2))
+print("Installed reconstructed upgrade", json.dumps(upgrade))

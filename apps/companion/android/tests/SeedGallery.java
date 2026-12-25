@@ -218,6 +218,12 @@ public final class SeedGallery extends Instrumentation {
     private void checkUpdateCandidates(Bundle result) throws Exception {
         Context app = getTargetContext();
         long current = app.getPackageManager().getPackageInfo(app.getPackageName(), 0).getLongVersionCode();
+        java.lang.reflect.Method command = app.getClassLoader().loadClass("org.znsh.radio.CameraRadio")
+            .getMethod("command", Context.class, String.class);
+        String requestProduct = new JSONObject().put("operation", "installedProduct").toString();
+        JSONObject identity = new JSONObject((String)command.invoke(null, app, requestProduct));
+        if (!app.getPackageName().equals(identity.getString("id")) || identity.getLong("build") != current)
+            throw new IOException("App update selection uses the wrong product or build");
         java.lang.reflect.Method verify = app.getClassLoader().loadClass("org.znsh.radio.ReleaseInstaller")
             .getDeclaredMethod("verify", Context.class, JSONObject.class);
         verify.setAccessible(true);

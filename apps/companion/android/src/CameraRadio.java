@@ -146,6 +146,12 @@ public final class CameraRadio {
             if (data.getString("operation").startsWith("usb")) return UsbHost.command(context, data);
             ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
             switch (data.getString("operation")) {
+                case "installedProduct": {
+                    android.content.pm.PackageInfo info = context.getPackageManager()
+                        .getPackageInfo(context.getPackageName(), 0);
+                    long build = Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+                    return new JSONObject().put("id", info.packageName).put("build", build).toString();
+                }
                 case "sessionHealth":return SessionHealth.read(context,data.getBoolean("enabled"),data.getBoolean("clear"));
                 case "directAccess":
                     try {

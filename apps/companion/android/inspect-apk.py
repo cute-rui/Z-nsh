@@ -63,7 +63,7 @@ receiver = (companion / "android/src/CameraRadio.java").read_text(encoding="utf-
 receiver += (companion / "android/src/UsbHost.java").read_text(encoding="utf-8")
 for action in calls:
     assert action in allowed and f'"{action}"' in receiver, f"Unreachable camera action {action}"
-assert not allowed.intersection({"directRunning","directOpen","directStop","externalStart","externalStop","cameraStore","intervalService","sessionHealth","socket","installRelease","decodeStill","usbOpen","usbRead","usbWrite"})
+assert not allowed.intersection({"directRunning","directOpen","directStop","externalStart","externalStop","cameraStore","intervalService","sessionHealth","socket","installedProduct","installRelease","decodeStill","usbOpen","usbRead","usbWrite"})
 
 for item in manifest.findall("uses-permission"):
     name=item.get(android+"name")

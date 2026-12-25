@@ -463,7 +463,7 @@ impl SyncService {
     }
     pub fn with_installed_package(
         app: &'static str,
-        meta: &'static str,
+        meta: &str,
         installer: Option<crate::Installer>,
         installed: Option<PathBuf>,
     ) -> Self {
