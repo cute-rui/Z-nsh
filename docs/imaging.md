@@ -14,11 +14,13 @@ Three-dimensional `.cube` files use red-fastest order and an edge length of 2 th
 
 ## Opening large folders
 
-Opening a library first shows any matching indexed results. For a new library, the worker checks the names of all files in each directory for linked originals and sidecars. It indexes metadata in batches. A large directory opened in ascending name order gives the first batch priority over the rest of the folder. The first results can appear before indexing completes. Counts, linked indicators, sequence membership and sorting can change as more files are indexed.
+Opening a library first shows any matching indexed results. For a new library, the worker checks the names of all files in each directory for linked originals and sidecars. It indexes metadata in batches. A large directory opened in ascending name order gives the first batch priority over the rest of the folder. **Partial results** indicates that additional results may still appear. The final page count appears after indexing. Linked indicators, sequence membership and sorting can change as more files are indexed.
 
 **Pause indexing** takes effect between transactions or during directory enumeration. You can browse or view indexed photos. Writes stay in the catalog queue, and subsequent requests wait behind the first pending write. Choose **Resume indexing** to continue the same scan. **Stop indexing** keeps completed batches. Use **Refresh** to scan again and reconcile entries that no longer exist. Avoid switching libraries with pending edits.
 
 On desktop choose **Cache → Rebuild index** to read metadata again even when file size and modification time are unchanged. It also invalidates cached pixels. New previews replace old entries on demand. Original files, sidecars, history and saved versions are preserved.
+
+Use shortcuts while the image area has focus. For example, **Alt+J** decreases chromatic aberration correction and **Alt+Shift+J** increases it. In **Settings**, search for a command, choose a binding and select **Assign**. **Defaults** restores all built-in bindings. Choose **Save settings** to retain changes with this library. A conflicting assignment leaves the current shortcuts in effect.
 
 The PR scale job opens a new folder containing 100,000 separately written 32 × 24 JPEG files. It measures elapsed time to the first list, the first thumbnail and all 48 thumbnails through the application worker, with a one-second target for the initial page. The fixture also checks final membership and ordering.
 

@@ -50,12 +50,18 @@ test("private sync exposes storage choices and the linked editing notice", async
   expect(app.texts()).toContain("WebDAV");
 });
 
-test("shortcut editor rejects a collision with a default command", async () => {
+test("shortcut editor loads the full default map and rejects a collision", async () => {
   const app = await open("./App.tsx", {height: 960, width: 1280, platform:"linux"});
   await app.press("text:Settings");
   expect(app.texts()).toContain("Signed updates");
   expect(app.texts()).toContain("Library preferences");
   expect(app.texts()).toContain("Next photo   arrowright");
+  const count = app.texts().find(text=>/^\d+ shortcuts$/.test(text));
+  expect(Number(count?.split(" ")[0]) >= 120).toBe(true);
+  await app.press("text:Defaults");
+  expect(app.texts()).toContain("Decrease lens.ca   alt+j");
+  expect(app.texts()).toContain("Increase lens.ca   alt+shift+j");
+  expect(app.texts()).not.toContain("Error: Use a key with optional Ctrl, Alt and Shift");
   const commands = [{ action:"Next photo", key:"arrowright", run:() => {} },
     { action:"Previous photo", key:"arrowleft", run:() => {} }];
   let rejected = false;

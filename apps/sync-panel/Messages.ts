@@ -4,6 +4,8 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Partial results":["部分结果", "一部の結果"],
+  "files":["个文件", "ファイル"],
   "Indexing paused":["索引已暂停", "インデックス作成を一時停止中"],
   "Rebuilding index":["正在重建索引", "インデックスを再構築中"],
   "Showing available results. You can browse and view photos. Changes wait until indexing finishes or stops.":["当前显示已索引的照片，可浏览和查看。修改会在索引完成或停止后依次执行。", "登録済みの写真を閲覧できます。変更はインデックス作成の完了または停止後に順番に処理されます。"],

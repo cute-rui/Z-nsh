@@ -1041,7 +1041,7 @@ function Companion() {
         }}/>:null}
         {tab() === "Library" ? <View style={{gap: 10}}>
           <View style={card()}>
-            <Text style={title()}>{t("Local library")+"  ·  " + page().total}</Text>
+            <Text style={title()}>{t("Local library")+"  ·  " + (page().partial ? t("Partial results") : page().total)}</Text>
             {indexing()?<IndexControls state={indexing()!} command={op=>gallery.command(op)}/>:null}
             {memo().id?<View style={{gap:7}}>
               <Text style={title()}>{t("Voice memo")}</Text>

@@ -21,7 +21,7 @@ type Asset = { path: string, name: string, bytes: number, format: string, locati
 type Page = {
   cacheLimit?: number, cacheDirectory?:string, deferred?: boolean, recovered?: string | null,
   root: string, revision?: number, raw?: boolean, heif?:boolean, folders: {path: string, favorite: boolean}[], albums: string[],
-  files: Asset[], total: number, offset: number, cache: number,
+  files: Asset[], total: number, offset: number, cache: number, partial?: boolean,
 };
 type Frame = { name: string, before?: boolean, frame: { src: string, width: number, height: number, histogram: number[][] } };
 type Job = { id: number, source: string, state: string, destination?: string, error?: string };
@@ -36,8 +36,19 @@ const baseFilter = { children: true, folder: "", sort: "Name", offset: 0 };
 const editable = ["JPEG", "TIFF", "BMP", "PNG", "WebP"];
 const spaces = ["sRGB", "Adobe RGB", "ProPhoto RGB", "Display P3", "BT.2020"];
 const defaultPanel=Object.values(groups).flat();
-const tone = ["exposure", "brightness", "contrast", "highlights", "shadows", "whitePoint", "blackPoint", "saturation", "hue"];
-const details = ["wb.temp", "wb.tint", "sharpen.amount", "sharpen.radius", "sharpen.threshold", "midSharp", "clarity", "nr.luma", "nr.chroma", "lens.vignette", "lens.distortion", "lens.ca"];
+// Keep each control with its default key. Reordering the panel must not
+// reassign existing commands or leave the final control without a key.
+const lightKeys = {
+  exposure:"e", brightness:"b", contrast:"c", highlights:"h", shadows:"s",
+  whitePoint:"w", blackPoint:"k", saturation:"a", hue:"t",
+};
+const detailKeys = {
+  "wb.temp":"u", "wb.tint":"r", "sharpen.amount":"p", "sharpen.radius":"n",
+  "sharpen.threshold":"d", midSharp:"q", clarity:"l", "nr.luma":"v", "nr.chroma":"z",
+  "lens.vignette":"x", "lens.distortion":"y", "lens.ca":"j",
+};
+const tone = Object.keys(lightKeys);
+const details = Object.keys(detailKeys);
 function Button(props: {spoken?:string, literal?: boolean,  text: string, press: () => void, active?: boolean, dot?: string }) {
   return <View role="button" focusable focusVisibleStyle={focusRing()}
     accessibilityLabel={props.spoken || (props.literal?props.text:t(props.text))}
@@ -497,17 +508,19 @@ function Studio() {
     bind("Panel " + s,"ctrl+f" + (i+1),() => {expanded.set(false);right.set(s);}));
   ["Fit","50%","100%","200%"].forEach((s,i) =>
     bind("Zoom " + s,"alt+shift+" + i,() => {zoom.set(s);view();}));
-  [...tone,...details].forEach((k,i) => {
-    const letter = "ebchswkaturpndqlvzxy"[i];
+  Object.entries({...lightKeys,...detailKeys}).forEach(([k,letter]) => {
     for (const sign of [-1,1]) {
       bind((sign > 0 ? "Increase " : "Decrease ") + k, (sign > 0 ? "alt+shift+" : "alt+") + letter,
         () => {if (renderable()) adjust(k, +(value(k) + sign * step(k)).toFixed(2));});
     }
   });
+  let shortcuts = bindings(commands,custom());
   function setBindings(keymap: Keymap) {
     try {
-      bindings(commands,keymap);
+      // A conflicting import or reassignment leaves the previous map live.
+      shortcuts = bindings(commands,keymap);
       custom.set(keymap);
+      change("shortcut",keymap[binding()] || commands.find(c=>c.action===binding())!.key);
       failure.set("");
       return true;
     } catch (e) { failure.set(String(e)); return false; }
@@ -803,7 +816,7 @@ function Studio() {
       <View focusable style={{flex:1,backgroundColor:"#081315"}} onKeyDown={e=>{
         const key=chord(e);
         if(key==="escape"){closeScreen();return;}
-        bindings(commands,custom()).get(key)?.run();
+        shortcuts.get(key)?.run();
       }}>
         {playing()?<Projection src={viewer()[0].frame.src} mode={transition()} failed={()=>{
           endShow();failure.set(t("Unable to show this image"));
@@ -1063,7 +1076,7 @@ function Studio() {
       </View> : null}
       <View style={{flex: 1, backgroundColor: "#152425", gap: 8, padding: 12}}
         onKeyDown={e => {
-          const command = bindings(commands,custom()).get(chord(e));
+          const command = shortcuts.get(chord(e));
           if (command) command.run();
         }}>
         <View style={row}>
@@ -1096,7 +1109,7 @@ function Studio() {
           <Button text="Previous" press={() => move(-1)} /><Button text="Next" press={() => move(1)} />
         </View>}
         <View style={row}>
-          <Text style={{color: "#d2e5e2", fontSize: 13}}>{page().total + " files   ·   " + selected().length + " selected"}</Text>
+          <Text style={{color: "#d2e5e2", fontSize: 13}}>{(page().partial ? t("Partial results") : page().total + " " + t("files")) + "   ·   " + selected().length + " " + t("selected")}</Text>
           {viewer().length?<Choices values={["Horizontal strip","Vertical strip","Hide filmstrip"]} value={strip()} choose={strip.set}/>:null}
           <Button text="EXIF" active={extra()} press={() => extra.set(!extra())} />
           {viewer().length&&zoom()==="Fit"&&proof()==="Off"&&!mark()&&shadersAvailable()?<View style={row}>
@@ -1188,7 +1201,7 @@ function Studio() {
         </Scroll>}
         {layout()!=="Map" && page().total > 48 ? <View style={row}>
           <Button text="Previous page" press={() => filter({offset: Math.max(0, page().offset - 48)})} />
-          <Text style={{color: "#ffffff"}}>{1 + page().offset / 48 + " / " + Math.ceil(page().total / 48)}</Text>
+          <Text style={{color: "#ffffff"}}>{1 + page().offset / 48 + " / " + (page().partial ? "…" : Math.ceil(page().total / 48))}</Text>
           <Button text="Next page" press={() => filter({offset: page().offset + 48})} />
         </View> : null}
       </View>
