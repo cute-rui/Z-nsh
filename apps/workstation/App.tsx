@@ -1,4 +1,4 @@
-import { AdjustmentSets, type SetPage, type SetReview, PortableVersions, type VersionPage, MetadataFields, metadataKeys, exifGroups as groups, exifCaption, exifField, degrees } from "sync-panel";
+import { IndexControls, type IndexState, AdjustmentSets, type SetPage, type SetReview, PortableVersions, type VersionPage, MetadataFields, metadataKeys, exifGroups as groups, exifCaption, exifField, degrees } from "sync-panel";
 import { timecode, scrub } from "./VideoTime";
 import { ThemePanel, icon } from "sync-panel";
 import { cameraSession } from "./CameraImport";
@@ -443,6 +443,7 @@ function Studio() {
   const binding = signal("Next photo");
   const versions=signal<VersionPage|null>(null);
   const setPage=signal<SetPage|null>(null);
+  const indexing=signal<IndexState|null>(null);
   const setReview=signal<SetReview|null>(null);
   const metadata = signal<Fields>({});
   const commands: Binding[] = [];
@@ -633,6 +634,7 @@ function Studio() {
       if (event.recipes) {recipes.set(event.recipes);recipe.set(null);}
       if (event.recipe) recipe.set(event.recipe);
       if (event.preferences) preferences(event.preferences);
+      if (event.indexState) indexing.set(event.indexState.active?event.indexState:null);
       if (event.presetReview!==undefined) setReview.set(event.presetReview);
       if (event.presetList) setPage.set(event.presetList);
       if (event.openedLibrary){setPage.set(null);setReview.set(null);}
@@ -810,6 +812,7 @@ function Studio() {
             <Button text="Browse…" press={()=>browse()} />
             <Button text="Refresh" press={() => submit("scan")} />
           </View>
+          {indexing()?<IndexControls state={indexing()!} command={op=>backend.command(op)}/>:null}
           {location()?<View style={{gap:5}}>
             <Text style={title()}>{t("Requested folder")}</Text>
             <Text style={small()}>{location()!.folder}</Text>
@@ -1029,6 +1032,10 @@ function Studio() {
           {left() === "Cache" ? <View style={{gap: 10}}>
             <Text style={title()}>{(page().cache / 1048576).toFixed(1) + " MiB in use"}</Text>
             <Text style={small()}>{page().cacheDirectory||cacheBase()}</Text>
+            {page().root&&!indexing()?<View style={{gap:5}}>
+              <Button text="Rebuild index" press={()=>submit("rebuild")}/>
+              <Text style={small()}>{t("Read metadata again and refresh previews on demand. Originals, edits and history are preserved.")}</Text>
+            </View>:null}
             {field("cacheBase","Preview location · existing directory")}
             <Text style={small()}>{t("Switching clears indexed previews. Originals and edits stay in place.")}</Text>
             {page().root && lookup("cacheBase").trim()?<Button text="Use this location" press={()=>submit("changeCache",{target:lookup("cacheBase").trim()})}/>:null}
@@ -1673,7 +1680,7 @@ function Studio() {
     </View> : null}
     <View style={{...row, padding: 10, backgroundColor: palette().surface}}>
       <Text style={{...small(), flex: 1, color: failure() ? palette().danger : palette().text}}>{libraryMessage(failure()) || progress() || libraryMessage(notice())}</Text>
-      {pending() > 0 ? <Button text="Cancel" press={() => backend.command("cancel")} /> : null}
+      {pending() > 0 && !indexing() ? <Button text="Cancel" press={() => backend.command("cancel")} /> : null}
     </View>
   </View>;
 }

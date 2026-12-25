@@ -1,4 +1,4 @@
-import { AdjustmentSets, type SetPage, type SetReview, PortableVersions, type VersionPage, MetadataFields, metadataKeys, exifGroups, exifCaption, exifField, degrees } from "sync-panel";
+import { IndexControls, type IndexState, AdjustmentSets, type SetPage, type SetReview, PortableVersions, type VersionPage, MetadataFields, metadataKeys, exifGroups, exifCaption, exifField, degrees } from "sync-panel";
 import { ThemePanel, icon, cloudSource } from "sync-panel";
 import { Application } from "nsh/desktop";
 import { palette, focusRing, highContrast, toggleContrast, byteSize, distance } from "sync-panel";
@@ -191,6 +191,7 @@ function Companion() {
   const tileHeight=()=>Math.max(60,Math.floor((tileWidth()-12)*0.75));
   const versions=signal<VersionPage|null>(null);
   const setPage=signal<SetPage|null>(null);
+  const indexing=signal<IndexState|null>(null);
   const setReview=signal<SetReview|null>(null);
   const template = signal<Data>({});
   const scores = signal<[string,number][]>([]);
@@ -436,6 +437,7 @@ function Companion() {
       if (event.progress?.startsWith("Organizing"))arranging.set(t(event.progress)+"   "+event.done+" / "+event.total);
       if (event.idle)arranging.set("");
       if (event.scores) scores.set(event.scores);
+      if (event.indexState) indexing.set(event.indexState.active?event.indexState:null);
       if (event.presetReview!==undefined) setReview.set(event.presetReview);
       if (event.presetList) setPage.set(event.presetList);
       if (event.openedLibrary){setPage.set(null);setReview.set(null);}
@@ -1035,6 +1037,7 @@ function Companion() {
         {tab() === "Library" ? <View style={{gap: 10}}>
           <View style={card()}>
             <Text style={title()}>{t("Local library")+"  ·  " + page().total}</Text>
+            {indexing()?<IndexControls state={indexing()!} command={op=>gallery.command(op)}/>:null}
             {memo().id?<View style={{gap:7}}>
               <Text style={title()}>{t("Voice memo")}</Text>
               <Text style={note()}>{memo().path}</Text>

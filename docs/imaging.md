@@ -12,6 +12,16 @@ Camera import and folder sync recognize NEFX and MPO, including mixed-case exten
 
 Three-dimensional `.cube` files use red-fastest order and an edge length of 2 through 65. Domain limits default to 0 and 1. RGB and Lab layers run in the saved order. Bypassed layers need no file. Store portable assets at the same relative path on each device. The sync service does not install third-party ICC files or LUT libraries.
 
+## Opening large folders
+
+Opening a library first shows any matching indexed results. For a new library, the worker checks the names of all files in each directory for linked originals and sidecars. It indexes metadata in batches. A large directory opened in ascending name order gives the first batch priority over the rest of the folder. The first results can appear before indexing completes. Counts, linked indicators, sequence membership and sorting can change as more files are indexed.
+
+**Pause indexing** takes effect between transactions or during directory enumeration. You can browse or view indexed photos. Writes stay in the catalog queue, and subsequent requests wait behind the first pending write. Choose **Resume indexing** to continue the same scan. **Stop indexing** keeps completed batches. Use **Refresh** to scan again and reconcile entries that no longer exist. Avoid switching libraries with pending edits.
+
+On desktop choose **Cache → Rebuild index** to read metadata again even when file size and modification time are unchanged. It also invalidates cached pixels. New previews replace old entries on demand. Original files, sidecars, history and saved versions are preserved.
+
+The PR scale job opens a new folder containing 100,000 separately written 32 × 24 JPEG files. It measures elapsed time to the first list, the first thumbnail and all 48 thumbnails through the application worker, with a one-second target for the initial page. The fixture also checks final membership and ordering. Window layout, slow network disks and decoding full-size camera originals require separate measurements.
+
 ## Editing and recovery
 
 **Settings → Save each edit** is the default. **Batch edits after a pause** commits the draft to the local library database and groups consecutive adjustments to the same sidecar into one undo step. The workstation writes the sidecar after 900 ms of inactivity, before export, or when you press **Save now**. On restart it replays unfinished writes. If a different edit reached the file in the meantime, the workspace shows the path of a separate recovered draft. Dismissing that notice keeps the draft.

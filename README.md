@@ -10,6 +10,8 @@ Use **Folders → Browse…** or enter an existing folder by absolute path. [Ope
 
 Matching content is skipped. A different file at the same path receives a suffix by default. **Skip** skips the entire group. **Replace** requires confirmation, a verified staged copy and an indexed original. It moves the previous original to local trash. Protection, conflicting sidecars and backup collisions prevent replacement. You can open the first imported folder or review uploads in groups of 32. Save a copy of the latest import report to a new JSON file.
 
+Use **Pause indexing** and **Resume indexing** to browse while a [large library opens](docs/imaging.md#opening-large-folders). **Cache → Rebuild index** rereads metadata and refreshes previews on demand.
+
 **Watch this folder** checks the selected directory every two seconds while idle and reindexes that directory after an entry change. Use **Refresh** for edits made in place, nested folders, or a full scan. In the grid, **Sequence** groups nearby exposures. Choose **Set as cover** to pin a representative exposure. The edit scope defaults to the selection. Switch to **Cover** or **Sequence** to edit the representative or the entire group.
 
 **Cache → Prepare library previews** fills both preview sizes while you browse. The current page has priority. Stop preparation at any time. A later run reuses cached images within the configured limit. Unsupported files are counted as skipped.

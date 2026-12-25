@@ -136,6 +136,10 @@ jobs:
         run: cargo test --locked --release -p nx-studio --test calibration four_style_fit_budget -- --ignored --nocapture
       - name: Record 720p monitoring overlay and JPEG pipeline timings
         run: cargo test --locked --release -p nx-camera --lib monitor_latency_720p -- --ignored --nocapture
+      - name: Open an unindexed folder of 100,000 JPEGs and receive all 48 first-page thumbnails
+        env:
+          NX_COLD_OPEN_REPORT: ${{ runner.temp }}/cold-open.json
+        run: cargo test --locked --release -p nx-studio --test indexing cold_directory_first_page -- --ignored --nocapture
       - name: Edit and export 100 million pixels
         env:
           NX_EDITOR_REPORT: ${{ runner.temp }}/editor-memory.json
@@ -150,6 +154,7 @@ jobs:
           name: editor-memory
           path: |
             ${{ runner.temp }}/calibration-fit.json
+            ${{ runner.temp }}/cold-open.json
             ${{ runner.temp }}/editor-memory.json
             ${{ runner.temp }}/raw-catalog.json
             ${{ runner.temp }}/transfer-rate.json

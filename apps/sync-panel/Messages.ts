@@ -4,6 +4,15 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Indexing paused":["索引已暂停", "インデックス作成を一時停止中"],
+  "Rebuilding index":["正在重建索引", "インデックスを再構築中"],
+  "Showing available results. You can browse and view photos. Changes wait until indexing finishes or stops.":["当前显示已索引的照片，可浏览和查看。修改会在索引完成或停止后依次执行。", "登録済みの写真を閲覧できます。変更はインデックス作成の完了または停止後に順番に処理されます。"],
+  "Resume indexing":["继续索引", "インデックス作成を再開"],
+  "Pause indexing":["暂停索引", "インデックス作成を一時停止"],
+  "Stop indexing":["停止索引", "インデックス作成を停止"],
+  "Rebuild index":["重建索引", "インデックスを再構築"],
+  "Read metadata again and refresh previews on demand. Originals, edits and history are preserved.":["重新读取元数据，按需更新预览。保留原件、编辑及历史记录。", "メタデータを再読み込みし、必要に応じてプレビューを更新します。原本、編集内容、履歴は保持されます。"],
+  "Indexing stopped. Refresh the library to continue.":["索引已停止。刷新图库可继续。", "インデックス作成を停止しました。続行するにはライブラリを更新してください。"],
   "Adjustment sets":["调整集", "調整セット"],
   "Sets in presets/ sync with your edits. Install custom profiles and LUT files separately on each device.":["presets/ 中的调整集会随编辑同步。请在每台设备上另行安装自定义配置文件和 LUT。", "presets/ 内のセットは編集と同期されます。カスタムプロファイルと LUT は各端末に別途インストールしてください。"],
   "Select one photo to save an adjustment set.":["请选择一张照片来保存调整集。", "調整セットを保存するには写真を 1 枚選択してください。"],

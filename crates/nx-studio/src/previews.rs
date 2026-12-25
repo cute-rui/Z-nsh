@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::{collections::VecDeque, path::PathBuf, sync::mpsc, time::Instant};
 
 enum Request {
-    Page(PathBuf, PathBuf, u64, VecDeque<String>),
+    Page(PathBuf, PathBuf, u64, VecDeque<String>, bool),
     Prepare(bool),
 }
 pub(crate) struct Previews {
@@ -42,6 +42,7 @@ impl Previews {
             catalog.cache.clone(),
             self.page,
             paths,
+            page["partial"] != true,
         ))?;
         Ok(())
     }
@@ -109,6 +110,7 @@ impl Preparation {
 fn process(rx: mpsc::Receiver<Request>, events: mpsc::SyncSender<String>) {
     let mut db = None::<Catalog>;
     let mut page = 0;
+    let mut write_cache = true;
     let mut monitor = String::from("sRGB");
     let mut relative = false;
     let mut paths = VecDeque::new();
@@ -128,7 +130,8 @@ fn process(rx: mpsc::Receiver<Request>, events: mpsc::SyncSender<String>) {
         };
         if let Some(request) = request {
             match request {
-                Request::Page(root, cache, id, names) => {
+                Request::Page(root, cache, id, names, persist) => {
+                    write_cache = persist;
                     if db
                         .as_ref()
                         .is_none_or(|c| c.root != root || c.cache != cache)
@@ -190,8 +193,19 @@ fn process(rx: mpsc::Receiver<Request>, events: mpsc::SyncSender<String>) {
             continue;
         };
         if let Some(name) = paths.pop_front() {
+            // A partial page must not wait for the indexer's SQLite writer.
+            // The settled page will populate the persistent cache.
             let thumb = catalog
-                .display(&name, 256, false, &monitor, "", relative)
+                .display_with_options(
+                    &name,
+                    256,
+                    false,
+                    &monitor,
+                    "",
+                    relative,
+                    Default::default(),
+                    write_cache,
+                )
                 .ok();
             let mut value = json!({"revision":page,"path":name,"thumbnail":thumb.as_ref().and_then(|v|v["src"].as_str())});
             if paths.is_empty() {

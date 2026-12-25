@@ -274,12 +274,32 @@ impl Catalog {
         })
     }
 
-    pub fn scan(&mut self, progress: impl FnMut(usize) -> bool) -> Result<usize> {
+    pub fn scan(&mut self, mut progress: impl FnMut(usize) -> bool) -> Result<usize> {
+        self.scan_pages(false, false, |_, n, _| Ok(progress(n)))
+    }
+
+    /// Notify the interactive worker only at transaction boundaries. The
+    /// last argument is false after pruning and rebuilding derived groups.
+    pub(crate) fn scan_pages(
+        &mut self,
+        rebuild: bool,
+        first_by_name: bool,
+        progress: impl FnMut(&Self, usize, bool) -> Result<bool>,
+    ) -> Result<usize> {
         self.recover()?;
         if let Some(input) = &self.preview_input {
             input.clear();
         }
-        self.index(None, progress)
+        if rebuild {
+            // Retire cached pixels even if a file was replaced with the same
+            // length and timestamp. Old entries are reclaimed on reuse or LRU.
+            self.db.execute(
+                "INSERT INTO option(name,value) VALUES('image_epoch',1)
+                ON CONFLICT(name) DO UPDATE SET value=value+1",
+                [],
+            )?;
+        }
+        self.index(None, rebuild, first_by_name, progress)
     }
 
     /// Check just the selected directory during tethering. Keep subfolders,
@@ -287,7 +307,7 @@ impl Catalog {
     pub fn watch_folder(
         &mut self,
         folder: &str,
-        progress: impl FnMut(usize) -> bool,
+        mut progress: impl FnMut(usize) -> bool,
     ) -> Result<Option<usize>> {
         self.recover()?;
         let dir = if folder.is_empty() {
@@ -307,13 +327,18 @@ impl Catalog {
         if last == stamp(&dir)? {
             return Ok(None);
         }
-        self.index(Some((folder, id, parent)), progress).map(Some)
+        self.index(Some((folder, id, parent)), false, false, |_, n, _| {
+            Ok(progress(n))
+        })
+        .map(Some)
     }
 
     fn index(
         &mut self,
         scope: Option<(&str, i64, Option<i64>)>,
-        mut progress: impl FnMut(usize) -> bool,
+        rebuild: bool,
+        first_by_name: bool,
+        mut progress: impl FnMut(&Self, usize, bool) -> Result<bool>,
     ) -> Result<usize> {
         let generation: i64 = self.db.query_row(
             "SELECT coalesce(max(generation),0)+1 FROM folder",
@@ -331,14 +356,19 @@ impl Catalog {
                 relative(&self.root, &folder)?
             };
             let started = stamp(&dir)?;
-            let entries = fs::read_dir(&dir)?.collect::<std::io::Result<Vec<_>>>()?;
+            let entries = fs::read_dir(&dir)?;
             let mut sides = HashMap::<String, Vec<String>>::new();
             let mut jpeg = HashMap::<String, String>::new();
             let mut photos = Vec::new();
             let folder_id:i64=self.db.query_row("INSERT INTO folder(path,parent_id,mtime,generation) VALUES(?,?,?,?)
                 ON CONFLICT(path) DO UPDATE SET parent_id=excluded.parent_id,mtime=excluded.mtime,generation=excluded.generation RETURNING id",
                 params![folder,parent,-1i64,generation],|r|r.get(0))?;
-            for entry in entries {
+            for (number, entry) in entries.enumerate() {
+                // Bound pause latency even in a single large directory.
+                if number % 4096 == 0 && !progress(self, count, true)? {
+                    anyhow::bail!("Indexing paused")
+                }
+                let entry = entry?;
                 let ty = entry.file_type()?;
                 let Ok(name) = entry.file_name().into_string() else {
                     continue;
@@ -360,7 +390,7 @@ impl Catalog {
                 if !ty.is_file() {
                     continue;
                 }
-                let file = entry.path();
+                let file = Path::new(&name);
                 let stem = file
                     .file_stem()
                     .unwrap_or_default()
@@ -378,8 +408,19 @@ impl Catalog {
                     photos.push((name, stem, kind));
                 }
             }
+            // Select only the first batch in the same order as SQLite's
+            // NOCASE name ordering. No full sort or metadata reads are
+            // needed to find the first 48 items in a large, cold folder.
+            if first_by_name && count == 0 && photos.len() > 100 {
+                photos.select_nth_unstable_by(100, |a, b| {
+                    a.0.bytes()
+                        .map(|v| v.to_ascii_lowercase())
+                        .cmp(b.0.bytes().map(|v| v.to_ascii_lowercase()))
+                        .then_with(|| a.0.cmp(&b.0))
+                });
+            }
             for batch in photos.chunks(100) {
-                if !progress(count) {
+                if !progress(self, count, true)? {
                     anyhow::bail!("Indexing paused")
                 }
                 // Every batch writes the generation even when nothing changed.
@@ -404,16 +445,22 @@ impl Catalog {
                     let old=tx.prepare_cached("SELECT mtime,size,sidecar_mtime,exif,document,sidecar,problem FROM file WHERE path=?")?.query_row([path],
                         |r|Ok((r.get::<_,i64>(0)?,r.get::<_,u64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,Option<String>>(6)?))).optional()?;
                     let ambiguous = choices.is_some_and(|v| v.len() > 1);
-                    if old.as_ref().is_some_and(|v| {
-                        v.0 == mtime && v.1 == size && v.2 == stime && v.5 == side && v.6.is_none()
-                    }) && !ambiguous
+                    if !rebuild
+                        && old.as_ref().is_some_and(|v| {
+                            v.0 == mtime
+                                && v.1 == size
+                                && v.2 == stime
+                                && v.5 == side
+                                && v.6.is_none()
+                        })
+                        && !ambiguous
                     {
                         tx.prepare_cached("UPDATE file SET generation=? WHERE path=?")?
                             .execute(params![generation, path])?;
                         continue;
                     }
                     let exif = match &old {
-                        Some(v) if v.0 == mtime && v.1 == size => {
+                        Some(v) if !rebuild && v.0 == mtime && v.1 == size => {
                             serde_json::from_str::<Value>(&v.3)?
                         }
                         _ => metadata(&src)?,
@@ -438,12 +485,13 @@ impl Catalog {
                         }
                     }
                     let name = src.file_name().unwrap_or_default().to_string_lossy();
-                    tx.prepare_cached("INSERT INTO file(folder_id,path,name,stem,size,mtime,format,exif,shot_at,width,height,sha1_head,camera,lens,iso,shutter,focal,sidecar,sidecar_mtime,document,generation,problem)
-                        VALUES(?,?,?,?,?,?,?,?,json_extract(?8,'$.shot_at'),json_extract(?8,'$.width'),json_extract(?8,'$.height'),json_extract(?8,'$.sha1_head'),json_extract(?8,'$.camera'),json_extract(?8,'$.lens'),json_extract(?8,'$.iso'),json_extract(?8,'$.shutter'),json_extract(?8,'$.focal'),?,?,?,?,?)
+                    tx.prepare_cached("INSERT INTO file(folder_id,path,name,stem,size,mtime,format,exif,shot_at,width,height,sha1_head,camera,lens,iso,shutter,focal,sidecar,sidecar_mtime,document,generation,problem,rating,label,protected,iptc)
+                        VALUES(?,?,?,?,?,?,?,?,json_extract(?8,'$.shot_at'),json_extract(?8,'$.width'),json_extract(?8,'$.height'),json_extract(?8,'$.sha1_head'),json_extract(?8,'$.camera'),json_extract(?8,'$.lens'),json_extract(?8,'$.iso'),json_extract(?8,'$.shutter'),json_extract(?8,'$.focal'),?,?,?,?,?,json_extract(?11,'$.rating'),json_extract(?11,'$.label'),coalesce(json_extract(?11,'$.protect'),0),?)
                         ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,exif=excluded.exif,shot_at=excluded.shot_at,width=excluded.width,height=excluded.height,
                         sha1_head=excluded.sha1_head,camera=excluded.camera,lens=excluded.lens,iso=excluded.iso,shutter=excluded.shutter,focal=excluded.focal,sidecar=excluded.sidecar,
-                        sidecar_mtime=excluded.sidecar_mtime,document=excluded.document,generation=excluded.generation,problem=excluded.problem")?.execute(
-                        params![folder_id,path,name.as_ref(),stem,size,mtime,kind,exif.to_string(),side,stime,doc.to_string(),generation,problem])?;
+                        sidecar_mtime=excluded.sidecar_mtime,document=excluded.document,generation=excluded.generation,problem=excluded.problem,
+                        rating=excluded.rating,label=excluded.label,protected=excluded.protected,iptc=excluded.iptc")?.execute(
+                        params![folder_id,path,name.as_ref(),stem,size,mtime,kind,exif.to_string(),side,stime,doc.to_string(),generation,problem,nx_core::iptc_keys().any(|key|doc.get(key).is_some())])?;
                 }
                 count += batch.len();
                 tx.commit()?;
@@ -462,7 +510,7 @@ impl Catalog {
                     params![started, folder_id],
                 )?;
                 tx.commit()?;
-                progress(count);
+                progress(self, count, false)?;
                 return Ok(count);
             }
         }
@@ -470,7 +518,7 @@ impl Catalog {
         Self::finalize(&tx, generation, None)?;
         tx.commit()?;
         self.load_albums()?;
-        progress(count);
+        progress(self, count, false)?;
         Ok(count)
     }
 
@@ -654,7 +702,8 @@ impl Catalog {
                 r.get::<_, usize>(0)
             })?;
         let offset = filter.offset.min(total.saturating_sub(1) / 48 * 48);
-        let sql=format!("SELECT f.path,f.name,f.size,f.format,f.document,f.exif,f.problem,EXISTS(SELECT 1 FROM relation WHERE kind='raw-jpeg' AND (a_id=f.id OR b_id=f.id)),
+        let sql=format!("SELECT f.path,f.name,f.size,f.format,f.document,f.exif,f.problem,EXISTS(SELECT 1 FROM file sibling WHERE sibling.folder_id=f.folder_id AND sibling.stem=f.stem
+            AND ((f.format='RAW' AND sibling.format='JPEG') OR (f.format='JPEG' AND sibling.format='RAW'))),
             (SELECT members FROM stack WHERE sidecar=f.sidecar),EXISTS(SELECT 1 FROM stack WHERE sidecar=f.sidecar AND cover=f.sidecar),
             (SELECT m.path FROM file m WHERE m.folder_id=f.folder_id AND m.stem=f.stem AND m.format='Audio' AND f.format NOT IN ('Video','Audio') ORDER BY m.path LIMIT 1),
             EXISTS(SELECT 1 FROM saved_version WHERE sidecar=f.sidecar)
@@ -1163,6 +1212,7 @@ impl Catalog {
             proof,
             relative_intent,
             Default::default(),
+            true,
         )
     }
     pub(crate) fn display_with_options(
@@ -1174,6 +1224,7 @@ impl Catalog {
         proof: &str,
         relative_intent: bool,
         simulation: crate::presentation::PrintOptions,
+        write_cache: bool,
     ) -> Result<Value> {
         ensure!([256, 2048, 0].contains(&edge), "Unknown preview size");
         let source = relative(&self.root, name)?;
@@ -1211,6 +1262,17 @@ impl Catalog {
             }
         }
         let mut digest = Sha1::new();
+        if let Some(epoch) = self
+            .db
+            .query_row(
+                "SELECT value FROM option WHERE name='image_epoch'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+        {
+            digest.update(epoch.to_le_bytes());
+        }
         digest.update(format!(
             "v4:{name}:{}:{}:{edge}:{space}:{proof}:{relative_intent}:{document}",
             stamp(&source)?,
@@ -1236,10 +1298,12 @@ impl Catalog {
         if !before && cached.as_ref() == Some(&key) && file.is_file() {
             let data = bounded(&file, 32 << 20)?;
             if let Ok(value) = serde_json::from_slice::<Value>(&data) {
-                self.db.execute(
-                    "UPDATE cache SET used=unixepoch() WHERE key=? AND used<unixepoch()-30",
-                    [key],
-                )?;
+                if write_cache {
+                    self.db.execute(
+                        "UPDATE cache SET used=unixepoch() WHERE key=? AND used<unixepoch()-30",
+                        [key],
+                    )?;
+                }
                 return Ok(value);
             }
         }
@@ -1289,7 +1353,7 @@ impl Catalog {
         if let Some(histogram) = histogram {
             result["histogram"] = histogram;
         }
-        if !before && edge != 0 {
+        if write_cache && !before && edge != 0 {
             let bytes = serde_json::to_vec(&result)?;
             let tx = rusqlite::Transaction::new_unchecked(
                 &self.db,

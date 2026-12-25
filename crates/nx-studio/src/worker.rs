@@ -23,6 +23,8 @@ use std::{
 mod activity;
 #[path = "edit_inbox.rs"]
 mod edit_inbox;
+#[path = "indexing.rs"]
+mod indexing;
 use activity::Activity;
 
 #[derive(Default, Deserialize)]
@@ -82,7 +84,7 @@ impl Worker {
         Ok(())
     }
 
-    fn execute(&mut self, mut request: Request) -> Result<()> {
+    fn execute(&mut self, mut request: Request, queue: &mut indexing::Queue) -> Result<()> {
         if let Some(ticket) = request.ticket.take() {
             ticket.wait()?;
             ensure!(
@@ -108,6 +110,7 @@ impl Worker {
             self.send(json!({"location":location}));
             return Ok(());
         }
+        let mut first = false;
         if request.action == "open" {
             ensure!(
                 request.root.is_absolute(),
@@ -116,7 +119,8 @@ impl Worker {
             let catalog = Catalog::open_with_cache(&request.root, &request.target)?;
             self.send(json!({"openedLibrary":request.root}));
             let initial = catalog.page(&request.filter)?;
-            if initial["total"] != 0 {
+            first = initial["total"] == 0;
+            if !first {
                 self.previews.show(&catalog, initial, "")?;
             }
             match catalog.preferences(){
@@ -156,7 +160,7 @@ impl Worker {
         let selected = || paths.first().context("Select an asset");
         let mut message = String::new();
         match request.action.as_str() {
-            "open" | "scan" | "synced" => {
+            "open" | "scan" | "synced" | "rebuild" => {
                 if request.action == "synced"
                     && session.root.join("settings/workstation.json").is_file()
                 {
@@ -164,8 +168,14 @@ impl Worker {
                         let _ = events.send(json!({"preferences":settings}).to_string());
                     }
                 }
-                let count = session.scan(|n| check("Indexing", n, 0))?;
-                message = format!("Indexed {count} files");
+                return queue.scan(
+                    session,
+                    &request,
+                    first,
+                    &mut self.previews,
+                    &events,
+                    &cancel,
+                );
             }
             "saveMemo" => {
                 ensure!(
@@ -932,62 +942,20 @@ impl Worker {
                 let _=events.send(json!({"ingest":{"paths":added,"errors":errors,"cancelled":report["cancelled"],"post":request.scope,"token":request.token}}).to_string());
             }
             "view" => {
-                ensure!(
-                    !paths.is_empty() && paths.len() <= 4,
-                    "Select one to four files"
-                );
-                ensure!(
-                    !request.compare || paths.len() <= 2,
-                    "Choose one or two files for before and after"
-                );
-                let mut images = vec![];
-                let multiple = paths.len() > 1 || request.compare;
-                let edge = if request.original && !(cfg!(target_os = "android") && multiple) {
-                    0
-                } else {
-                    2048
-                };
-                let space = if request.output.space == "Source" {
-                    "sRGB"
-                } else {
-                    &request.output.space
-                };
-                let modes: &[bool] = if request.compare {
-                    &[true, false]
-                } else {
-                    std::slice::from_ref(&request.before)
-                };
-                for name in paths {
-                    for before in modes {
-                        ensure!(!cancel.load(Ordering::Acquire), "Cancelled");
-                        let image = session.display_with_options(
-                            name,
-                            edge,
-                            *before,
-                            space,
-                            &request.output.proof,
-                            request.output.relative,
-                            request.sheet.simulation,
-                        )?;
-                        images.push(json!({"name":name,"frame":image,"before":before}));
-                    }
-                }
-                self.send(json!({"viewer":images,"token":request.token}));
+                let view = indexing::view(session, &request, &cancel)?;
+                self.send(view);
                 return Ok(());
             }
             _ => anyhow::bail!("Unknown command"),
         }
         let session = self.session.as_ref().unwrap();
-        let mut page = session.page(filter)?;
-        if request.action == "open" && !filter.addressed.is_empty() {
-            page["addressed"] = json!(filter.addressed);
-        }
-        self.previews.show(session, page, &message)
+        self.previews.show(session, session.page(filter)?, &message)
     }
 }
 
 /// Bounded queues provide backpressure when a large catalog is open in a hidden tab.
 pub struct Studio {
+    indexing: indexing::Control,
     activity: Activity,
     inbox: edit_inbox::Writer,
     requests: mpsc::SyncSender<Request>,
@@ -1016,9 +984,19 @@ impl Studio {
             cancel: cancel.clone(),
             previews,
         };
+        let indexing = indexing::Control::default();
+        let mut queue = indexing::Queue {
+            rx,
+            next: None,
+            control: indexing.clone(),
+        };
         std::thread::spawn(move || loop {
-            let request = if let Some(deadline) = worker.due {
-                match rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+            let request = if let Some(queued) = queue.next.take() {
+                queued
+            } else if let Some(deadline) = worker.due {
+                match queue
+                    .rx
+                    .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
                 {
                     Ok(request) => request,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -1033,7 +1011,7 @@ impl Studio {
                         break;
                     }
                 }
-            } else if let Ok(request) = rx.recv() {
+            } else if let Ok(request) = queue.rx.recv() {
                 request
             } else {
                 break;
@@ -1046,7 +1024,7 @@ impl Studio {
             worker.cancel.store(false, Ordering::Release);
             let op = Operation::start(Area::Library, &request.action);
             let staged = request.ticket.is_some();
-            let result = worker.execute(request);
+            let result = worker.execute(request, &mut queue);
             if staged {
                 worker.inbox.retire(task);
             }
@@ -1060,6 +1038,7 @@ impl Studio {
             worker.send(json!({"idle":true}));
         });
         Self {
+            indexing,
             inbox,
             activity,
             requests,
@@ -1080,6 +1059,10 @@ impl Studio {
             };
         }
         match text {
+            "pauseIndex" | "resumeIndex" => {
+                self.indexing.pause(text == "pauseIndex");
+                return String::new();
+            }
             "libraryTasks" => return self.activity.snapshot(),
             "clearLibraryTasks" => {
                 self.activity.clear();
@@ -1125,5 +1108,13 @@ impl Studio {
             stage();
         }
         String::new()
+    }
+}
+
+impl Drop for Studio {
+    fn drop(&mut self) {
+        // A deferred write may occupy the head of the queue when the shell
+        // closes. Let the worker leave the pause loop and release its handles.
+        self.indexing.pause(false);
     }
 }
