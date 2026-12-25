@@ -30,21 +30,28 @@ def create_library(folder):
 
 
 def visible_patches(display):
-    # Sample only the image area. The job runs on a 24-bit Xvfb display with
-    # little-endian BGRX pixels. Ignore labels and small icons in the grid.
-    for window in display.screen().root.query_tree().children:
+    # Sample only the image area on the Linux x86_64 Xvfb runner.
+    # Ignore labels and small icons in the grid.
+    root = display.screen().root
+    for window in root.query_tree().children:
         if window.get_attributes().map_state != X.IsViewable:
             continue
         size = window.get_geometry()
         if size.width < 1000 or size.height < 700:
             continue
-        image = window.get_image(240, 220, 730, 470, X.ZPixmap, 0xffffffff)
-        if image.depth != 24 or len(image.data) != 730 * 470 * 4:
-            raise RuntimeError("Expected 32 bits per pixel at depth 24")
+        # A GTK window may have its own ARGB visual even on a 24-bit
+        # screen. Sample the visible pixels of the root at its position.
+        image = root.get_image(size.x + 240, size.y + 220, 730, 470,
+                               X.ZPixmap, 0xffffffff)
+        stride, remainder = divmod(len(image.data), 470)
+        # X11 pads packed BGR scanlines to a multiple of four bytes.
+        pixel = {730 * 4: 4, (730 * 3 + 3) // 4 * 4: 3}.get(stride)
+        if image.depth not in (24, 32) or remainder or pixel is None:
+            raise RuntimeError(f"Unsupported X11 image depth {image.depth}, {len(image.data)} bytes")
         data = image.data
         bins = Counter((data[i + 2] >> 6, data[i + 1] >> 6, data[i] >> 6)
                        for y in range(0, 470, 8)
-                       for i in range(y * 730 * 4, (y + 1) * 730 * 4, 8 * 4))
+                       for i in range(y * stride, y * stride + 730 * pixel, 8 * pixel))
         return sum(bins[color] >= 64 for color in patches)
     return 0
 
