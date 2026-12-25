@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 from Xlib import X
 from Xlib.display import Display
@@ -131,8 +132,24 @@ def close_app(app, session_end):
 out = Path(os.environ["RUNNER_TEMP"]) / "display"
 out.mkdir(exist_ok=True)
 binary = Path.cwd() / "Imagingworkstation"
-report = []
-for scale, font in [(1, "1"), (1, "1.5"), (2, "1")]:
+
+
+def second_launch(app, binary, home, env, library):
+    library.mkdir()
+    path = library / "Opened from another process.jpg"
+    subprocess.run(["convert", "-size", "80x64", "gradient:red-blue", str(path)], check=True)
+    subprocess.run([str(binary), "--znsh-open", str(path)], env=env, cwd=home,
+                   timeout=10, check=True)
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline and app.poll() is None:
+        if (library / ".znsh/library.db").is_file():
+            print("The first window opened a file from the second launch", flush=True)
+            return
+        time.sleep(0.05)
+    raise RuntimeError("Second launch did not reach the running workstation")
+
+
+def measure(scale, font):
     with tempfile.TemporaryDirectory() as home:
         env = dict(os.environ, HOME=home, XDG_CACHE_HOME=home+"/cache", XDG_CONFIG_HOME=home+"/config",
                    XDG_DATA_HOME=home+"/data", GDK_SCALE=str(scale), GDK_DPI_SCALE=font,
@@ -155,8 +172,12 @@ for scale, font in [(1, "1"), (1, "1.5"), (2, "1")]:
                 grid = measure_grid(app, library, started)
                 print(json.dumps(grid), flush=True)
                 (out / "catalog-display.json").write_text(json.dumps(grid, indent=2))
-                subprocess.run([sys.executable, Path(__file__).with_name("linux-accessibility.py"),
-                                str(app.pid)], check=True, timeout=45)
+                try:
+                    subprocess.run([sys.executable, Path(__file__).with_name("linux-accessibility.py"),
+                                    str(app.pid)], check=True, timeout=45)
+                except subprocess.SubprocessError:
+                    traceback.print_exc()
+                    failures.append("AT-SPI activation")
             seen = None
             while not large and time.monotonic() - started < 12:
                 if app.poll() is not None:
@@ -188,10 +209,17 @@ for scale, font in [(1, "1"), (1, "1.5"), (2, "1")]:
             if colors < 32:
                 raise SystemExit("Blank workstation surface")
             timing = dict(grid=grid) if large else dict(windowMs=seen, targetMs=4000)
-            closed = close_app(app, session_end=large)
-            report.append(dict(**timing, close=closed, gdkScale=scale, gdkDpiScale=font,
-                               width=width, height=height, colors=colors))
-            print(json.dumps(report[-1]), flush=True)
+            entry = dict(**timing, gdkScale=scale, gdkDpiScale=font,
+                         width=width, height=height, colors=colors)
+            if scale == 1 and not large:
+                try:
+                    second_launch(app, binary, home, env, library)
+                    entry["secondLaunch"] = True
+                except (RuntimeError, subprocess.SubprocessError):
+                    traceback.print_exc()
+                    failures.append("second launch")
+            entry["close"] = close_app(app, session_end=large)
+            return entry
         finally:
             if app.poll() is None:
                 app.terminate()
@@ -200,8 +228,24 @@ for scale, font in [(1, "1"), (1, "1.5"), (2, "1")]:
                 except subprocess.TimeoutExpired:
                     app.kill()
                     app.wait()
-(out / "launch.json").write_text(json.dumps(report, indent=2))
-if report[0]["windowMs"] > 4000:
-    raise SystemExit("First Linux window exceeded the 4 s budget")
-if grid["twoRowsMs"] is None or grid["twoRowsMs"] > grid["targetMs"]:
-    raise SystemExit(f"First two rows of the new folder missed the one-second budget. {grid}")
+
+
+report = []
+failures = []
+for scale, font in [(1, "1"), (1, "1.5"), (2, "1")]:
+    try:
+        entry = measure(scale, font)
+        print(json.dumps(entry), flush=True)
+        if scale == 1 and font == "1" and entry["windowMs"] > entry["targetMs"]:
+            failures.append("first Linux window exceeded 4 seconds")
+        grid = entry.get("grid")
+        if grid and (grid["twoRowsMs"] is None or grid["twoRowsMs"] > grid["targetMs"]):
+            failures.append("first two rows exceeded one second")
+    except (Exception, SystemExit) as error:
+        traceback.print_exc()
+        entry = dict(gdkScale=scale, gdkDpiScale=font, error=str(error))
+        failures.append(f"display {scale}x, font {font}")
+    report.append(entry)
+    (out / "launch.json").write_text(json.dumps(report, indent=2))
+if failures:
+    raise SystemExit("Failed Linux checks — " + ", ".join(failures))
