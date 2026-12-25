@@ -205,7 +205,14 @@ function Studio() {
   const filters = signal<Fields>({...baseFilter});
   const fields = signal<Fields>({shortcut: "arrowright", tableColumns: "path,format,camera,lens,shot_at,iso,aperture,rating,label", rows: "3", columns: "2", margin: "10", gutter: "4", dpi: "300", fps: "30", seconds: "4", cache: "2048", folder: "{date}/{camera}", rename: "{stem}", exportName: "{stem}-{seq}", length: "2048"});
   const lookup = (name: string) => fields()[name] || "";
-  const change = (name: string, v: string) => fields.set({...fields(), [name]: v});
+  const calibration=signal<Fields|null>(null);
+  let calibrationRequest=0;
+  const change = (name: string, v: string) => {
+    if(name==="profileFile"){calibrationRequest++;calibration.set(null);}
+    fields.set({...fields(), [name]: v});
+  };
+  const calibrationDigest=()=>calibration()?.profiles.find((p:Fields)=>p.style===calibration()?.selected)?.profileSha256;
+  const calibrationError=(v:number)=>(v*100).toFixed(4)+"%";
   loadPrograms();
   const cacheBase=signal("");
   const cacheSizes=signal<number[]>([]);
@@ -616,7 +623,11 @@ function Studio() {
           }
         }
       }
-      if(event.importedProfile) change("style",event.importedProfile);
+      if(event.openedLibrary){calibrationRequest++;calibration.set(null);}
+      if(event.profileReport&&event.source===lookup("profileFile")&&event.root===page().root&&event.token===String(calibrationRequest)){
+        calibration.set(event.profileReport);
+      }
+      if(event.importedProfile)change("style",event.importedProfile);
       if (event.recipes) {recipes.set(event.recipes);recipe.set(null);}
       if (event.recipe) recipe.set(event.recipe);
       if (event.preferences) preferences(event.preferences);
@@ -1382,9 +1393,24 @@ function Studio() {
                 <Text style={small()}>{t("Profile targets at 65³ are neutral error ≤ 5 LSB, dominant RMSE ≤ 1.5%, median error ≤ 1% and PSNR ≥ 37 dB.")}</Text>
                 {field("profileFile","Profile JSON · absolute path")}
                 <View style={row}>
-                  <Button text="Import profile" press={()=>submit("importProfile",{target:lookup("profileFile")})}/>
+                  <Button text="Verify calibration set" press={()=>{
+                    calibration.set(null);
+                    submit("examineProfile",{target:lookup("profileFile"),token:String(++calibrationRequest)});
+                  }}/>
+                  {calibrationDigest()?<Button text="Import verified profile" press={()=>submit("importProfile",{target:lookup("profileFile"),token:calibrationDigest()})}/>:
+                    <Button text="Import profile" press={()=>submit("importProfile",{target:lookup("profileFile")})}/>}
                   <Button text="Export active profile" press={()=>submit("exportProfile",{target:lookup("profileFile")})}/>
                 </View>
+                <Text style={small()}>{t("Choose a JSON profile in color-profiles. Verification reads all four styles and their paired TIFFs. It does not change the files.")}</Text>
+                {calibration()?<View style={{gap:6}}>
+                  <Text style={title()}>{calibration()!.camera+" · "+calibration()!.version+" · "+calibration()!.shots+" "+t("exposures")}</Text>
+                  <Text style={small()}>{t("Measured on these files at 65³. Verify the source of the samples separately.")}</Text>
+                  {calibration()!.profiles.map((p:Fields)=><View style={{gap:3}}>
+                    <Text style={small()}>{p.style+(p.style===calibration()!.selected?" · "+t("Selected profile"):"")}</Text>
+                    <Text style={small()}>{t("Neutral error")+" "+p.neutralMaxLsb+" LSB · RMSE "+calibrationError(p.rmse)+" · p50 "+calibrationError(p.p50)+" · p99 "+calibrationError(p.p99)}</Text>
+                    <Text style={small()}>{t("Shadow / midtone / highlight RMSE")+" "+p.zoneRmse.map(calibrationError).join(" / ")+" · PSNR "+(p.psnrDb==="infinite"?"∞":p.psnrDb.toFixed(2))+" dB"}</Text>
+                  </View>)}
+                </View>:null}
                 {field("preset", "Adjustment set · .nxa name")}
                 <View style={row}>
                   <Button text="Save set" press={() => submit("savePreset", {name: lookup("preset")})} />

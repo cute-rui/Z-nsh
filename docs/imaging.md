@@ -87,7 +87,13 @@ A corpus directory contains one manifest each for `auto`, `standard`, `flat` and
 2. `nxcalib fit DIRECTORY standard` derives the tone and chromatic mapping and stores a 65³ lattice in `color-profiles/standard.json`.
 3. `nxcalib verify DIRECTORY standard` checks the frozen manifest, calculates the residuals and exits unsuccessfully if the gate fails. Repeat for the other styles.
 
+4. Run `nxcalib verify-suite DIRECTORY` to verify the four styles together. They must have one camera ID, one calibration version and the same set of original exposure hashes. Names and ordering may differ. The verifier checks shot parameters and coverage again and rebuilds the tone table, matrix and all 65³ lattice points from the paired files. A changed table fails verification even when it affects only colors absent from the samples. The command writes `suite-report.json` with a combined pass status. A failed run replaces an earlier pass.
+
+On the workstation open **Edit → Custom and camera profiles** and enter the absolute path to one of the four JSON profiles in `color-profiles/`. Choose **Verify calibration set**. The workstation reads the paired TIFFs and shows the error measurements for each style. It leaves the files and reports untouched. **Import verified profile** checks the selected profile's digest again before copying it. The measurements describe the files you supplied. They cannot establish the provenance of an image or predict results for other cameras.
+
 GitHub Actions verifies registered sets under `calibration/<camera>/` and uploads the residual reports. The workflow summary and prerelease notes show the worst measured error for registered profiles separately from the synthetic results. When the registry is empty, the notes state that camera accuracy is unverified. The synthetic CI set exercises all four mappings without a camera. Its numbers cannot certify a real camera style. Only cleared calibration material belongs in a repository. Never include a user's personal library, device secrets or provider credentials.
+
+The release-mode CI fixture fits the four styles on the same nine synthetic exposures, including one 6860 × 6600 uncompressed RGB16 TIFF. The 60-second fit budget includes reading, hashing, fitting and writing all four profiles. Verification has separate timing in `calibration-fit.json`. The style throughput measurement uses five applications to a 2048 × 1080 RGB16 gradient and records the median per pixel. Neither timing includes display output.
 
 ## Credit on delivered copies
 

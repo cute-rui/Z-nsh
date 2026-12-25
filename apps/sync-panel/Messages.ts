@@ -4,6 +4,20 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Verify calibration set":["验证标定样张集", "キャリブレーションセットを検証"],
+  "Verifying calibration set":["正在验证标定样张集", "キャリブレーションセットを検証中"],
+  "Import verified profile":["导入已验证的档案", "検証済みのプロファイルを読み込む"],
+  "Choose a JSON profile in color-profiles. Verification reads all four styles and their paired TIFFs. It does not change the files.":["选择 color-profiles 下的 JSON 档案。验证会读取四种风格及其配对 TIFF，不修改文件。", "color-profiles 内の JSON プロファイルを選択してください。検証では 4 スタイルと対応する TIFF を読み取ります。ファイルは変更しません。"],
+  "Measured on these files at 65³. Verify the source of the samples separately.":["以下数据用当前样张在 65³ 网格下测得，请另行确认样张来源。", "選択したファイルを 65³ 格子で測定した結果です。サンプルの出所は別途確認してください。"],
+  "Selected profile":["所选档案", "選択中のプロファイル"],
+  "exposures":["组曝光", "カット"],
+  "Neutral error":["中性轴误差", "無彩色軸の誤差"],
+  "Shadow / midtone / highlight RMSE":["暗部 / 中间调 / 高光 RMSE", "シャドウ / 中間調 / ハイライトの RMSE"],
+  "Profile changed. Verify the calibration set again.":["档案已更改，请重新验证样张集。", "プロファイルが変更されました。もう一度検証してください。"],
+  "Choose a profile in color-profiles":["请在 color-profiles 中选择档案", "color-profiles 内のプロファイルを選択してください"],
+  "Choose a calibration profile":["选择标定档案", "キャリブレーションプロファイルを選択してください"],
+  "Invalid video transfer size":["无效的视频传输大小", "映像転送サイズが無効です"],
+  "USB video negotiation failed":["USB 视频模式协商失败", "USB 映像モードの設定に失敗しました"],
   "Version name":["版本名称", "バージョン名"],
   "Portable versions":["跨设备版本", "デバイス間で共有するバージョン"],
   "Refresh versions":["刷新版本", "バージョンを再読み込み"],

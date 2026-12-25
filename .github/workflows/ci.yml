@@ -79,10 +79,10 @@ jobs:
           shopt -s nullglob
           failed=0
           for corpus in calibration/*/; do
+            cargo run --locked --release --bin nxcalib -- verify-suite "$corpus" || failed=1
             for style in auto standard flat vivid; do
-              cargo run --locked --bin nxcalib -- verify "$corpus" "$style" || failed=1
               if test -f "$corpus/$style-ab.json"; then
-                cargo run --locked --bin nxcalib -- compare-linear "$corpus" "$style" "$RUNNER_TEMP/nxlinear" || failed=1
+                cargo run --locked --release --bin nxcalib -- compare-linear "$corpus" "$style" "$RUNNER_TEMP/nxlinear" || failed=1
               fi
             done
           done
@@ -130,6 +130,10 @@ jobs:
         run: cargo test --locked --release -p nx-camera --test network -- --ignored --nocapture
       - name: Measure profile decoding, reuse and resident table storage
         run: cargo test --locked --release -p nx-studio --lib profile_load_budget -- --ignored --nocapture
+      - name: Fit one synthetic camera and replay its four RGB16 color profiles
+        env:
+          NX_FIT_REPORT: ${{ runner.temp }}/calibration-fit.json
+        run: cargo test --locked --release -p nx-studio --test calibration four_style_fit_budget -- --ignored --nocapture
       - name: Record 720p monitoring overlay and JPEG pipeline timings
         run: cargo test --locked --release -p nx-camera --lib monitor_latency_720p -- --ignored --nocapture
       - name: Edit and export 100 million pixels
@@ -145,6 +149,7 @@ jobs:
         with:
           name: editor-memory
           path: |
+            ${{ runner.temp }}/calibration-fit.json
             ${{ runner.temp }}/editor-memory.json
             ${{ runner.temp }}/raw-catalog.json
             ${{ runner.temp }}/transfer-rate.json

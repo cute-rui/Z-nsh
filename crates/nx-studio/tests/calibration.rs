@@ -1,19 +1,24 @@
 use anyhow::Result;
-use nx_studio::calibration::{fit, sample, verify, STYLES};
+use nx_studio::calibration::{fit, sample, verify, verify_suite, STYLES};
 use serde_json::json;
 use std::{fs, path::Path};
 use tiff::encoder::{colortype::RGB16, TiffEncoder};
 
-fn write(path: &Path, data: &[u16]) -> Result<()> {
+fn write(path: &Path, data: &[u16], repeat: usize, height: u32) -> Result<()> {
     let file = fs::File::create(path)?;
-    TiffEncoder::new(file)?.write_image::<RGB16>(data.len() as u32 / 3, 1, data)?;
+    let mut encoder = TiffEncoder::new(file)?;
+    let mut image = encoder.new_image::<RGB16>((repeat * data.len() / 3) as u32, height)?;
+    image.rows_per_strip(16)?;
+    let block = data.repeat(16 * repeat);
+    while image.next_strip_sample_count() != 0 {
+        let n = image.next_strip_sample_count() as usize;
+        image.write_strip(&block[..n])?;
+    }
+    image.finish()?;
     Ok(())
 }
 
-#[test]
-fn cli_calibration_replays_known_channel_transforms_and_rejects_changes() -> Result<()> {
-    let root = tempfile::tempdir()?;
-    let dir = root.path();
+fn collect(dir: &Path, large: bool) -> Result<()> {
     for (style, order) in STYLES
         .into_iter()
         .zip([[0, 1, 2], [1, 2, 0], [2, 0, 1], [0, 2, 1]])
@@ -32,8 +37,15 @@ fn cli_calibration_replays_known_channel_transforms_and_rejects_changes() -> Res
                 .chunks_exact(3)
                 .flat_map(|p| order.map(|i| p[i]))
                 .collect();
-            write(&dir.join(&input), &pixels)?;
-            write(&dir.join(&target), &output)?;
+            let (repeat, rows) = match (large, shot) {
+                (false, _) => (1, 1),
+                (true, 0) => (35, 6600),
+                (true, _) => (10, 1080),
+            };
+            if !dir.join(&input).exists() {
+                write(&dir.join(&input), &pixels, repeat, rows)?;
+            }
+            write(&dir.join(&target), &output, repeat, rows)?;
             pairs.push(
                 json!({"input":input,"target":target,"parameters":{"shot":shot,"style":style}}),
             );
@@ -44,9 +56,111 @@ fn cli_calibration_replays_known_channel_transforms_and_rejects_changes() -> Res
                 .to_string(),
         )?;
         sample(dir, style)?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Dedicated PR runner with large uncompressed TIFFs"]
+fn four_style_fit_budget() -> Result<()> {
+    use std::time::{Duration, Instant};
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    collect(dir, true)?;
+    let start = Instant::now();
+    for style in STYLES {
         fit(dir, style)?;
-        let result = verify(dir, style)?;
+    }
+    let elapsed = start.elapsed();
+    let suite = verify_suite(dir)?;
+    let report = json!({"fixture":"Generated RGB16 permutations","styles":4,"shotsPerStyle":9,
+        "largestPixels":6860*6600,"pixelsPerStyle":6860*6600+8*1960*1080,
+        "fitMs":elapsed.as_millis(),"budgetMs":60000,"verifyMs":(start.elapsed()-elapsed).as_millis(),
+        "profiles":suite["profiles"]});
+    println!("{report}");
+    fs::write(
+        std::env::var("NX_FIT_REPORT")?,
+        serde_json::to_vec_pretty(&report)?,
+    )?;
+    assert!(elapsed <= Duration::from_secs(60));
+    Ok(())
+}
+
+// Use the same worker as the desktop examiner. The selected files are
+// evidence supplied by the user. Reviewing them must leave them untouched.
+fn review(dir: &Path, expected: &serde_json::Value) -> Result<()> {
+    use std::time::{Duration, Instant};
+    let library = tempfile::tempdir()?;
+    let studio = nx_studio::Studio::start();
+    let source = dir.join("color-profiles/standard.json");
+    fs::remove_file(dir.join("suite-report.json"))?;
+    for id in STYLES {
+        fs::remove_file(dir.join(format!("{id}-report.json")))?;
+    }
+    let request = |action: &str, token: &str, key: &str| -> Result<serde_json::Value> {
+        let cmd = json!({"action":action,"root":library.path(),"token":token,"target":source});
+        assert_eq!(studio.command(&cmd.to_string()), "");
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(30), "Missing {key}");
+            let message = studio.command("poll");
+            if message.is_empty() {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            let event: serde_json::Value = serde_json::from_str(&message)?;
+            if let Some(value) = event.get(key) {
+                return Ok(value.clone());
+            }
+            assert!(event["error"].is_null(), "{event}");
+        }
+    };
+    request("open", "", "page")?;
+    let report = request("examineProfile", "review", "profileReport")?;
+    assert_eq!(report["selected"], "standard");
+    assert_eq!(report["profiles"], expected["profiles"]);
+    assert!(!dir.join("suite-report.json").exists());
+    for id in STYLES {
+        assert!(!dir.join(format!("{id}-report.json")).exists());
+    }
+    let digest = report["profiles"][1]["profileSha256"].as_str().unwrap();
+    assert_eq!(
+        request("importProfile", digest, "importedProfile")?,
+        "standard"
+    );
+    let installed = library.path().join("color-profiles/standard.json");
+    assert!(fs::read(&source)? == fs::read(&installed)?);
+    Ok(())
+}
+
+#[test]
+fn cli_calibration_replays_known_channel_transforms_and_rejects_changes() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let dir = root.path();
+    collect(dir, false)?;
+    for style in STYLES {
+        fit(dir, style)?;
+    }
+    let command = std::process::Command::new(env!("CARGO_BIN_EXE_nxcalib"))
+        .arg("verify-suite")
+        .arg(dir)
+        .output()?;
+    assert!(
+        command.status.success(),
+        "{}",
+        String::from_utf8_lossy(&command.stderr)
+    );
+    let suite: serde_json::Value = serde_json::from_slice(&command.stdout)?;
+    assert_eq!(suite["passed"], true);
+    assert_eq!(suite["shots"], 9);
+    assert_eq!(suite["profiles"].as_array().unwrap().len(), STYLES.len());
+    for (style, result) in STYLES
+        .into_iter()
+        .zip(suite["profiles"].as_array().unwrap())
+    {
+        assert_eq!(result["style"], style);
         assert_eq!(result["passed"], true);
+        assert_eq!(result["tablesReproduced"], true);
         assert!(result["neutralMaxLsb"].as_u64().unwrap() <= 1);
         assert!(result["rmse"].as_f64().unwrap() < 0.0001);
         if let Some(out) = std::env::var_os("NX_CALIB_REPORT_DIR") {
@@ -56,9 +170,47 @@ fn cli_calibration_replays_known_channel_transforms_and_rejects_changes() -> Res
                 Path::new(&out).join(format!("{style}.json")),
             )?;
         }
-        fs::write(dir.join(format!("0-{style}.tif")), b"modified")?;
-        assert!(verify(dir, style).is_err());
     }
+    review(dir, &suite)?;
+    let path = dir.join("standard.json");
+    let saved = fs::read(&path)?;
+    for field in ["camera", "version", "source"] {
+        let mut doc: serde_json::Value = serde_json::from_slice(&saved)?;
+        if field == "source" {
+            doc["samples"][0]["source_sha256"] = json!("different");
+        } else {
+            doc[field] = json!("another");
+        }
+        fs::write(&path, serde_json::to_vec(&doc)?)?;
+        let failure = verify_suite(dir).unwrap_err().to_string();
+        assert!(
+            failure.contains(if field == "source" {
+                "exposures differ"
+            } else {
+                "version differs"
+            }),
+            "{failure}"
+        );
+        let report: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("suite-report.json"))?)?;
+        assert_eq!(report["passed"], false);
+    }
+    fs::write(path, saved)?;
+    // The synthetic shots do not sample every node. Changing even one
+    // unsampled code must invalidate the frozen table during replay.
+    let file = dir.join("color-profiles/auto.json");
+    let mut profile: serde_json::Value = serde_json::from_slice(&fs::read(&file)?)?;
+    let mut data = profile["lut3d"]["data"].as_str().unwrap().to_owned();
+    data.replace_range(0..1, "1");
+    profile["lut3d"]["data"] = json!(data);
+    fs::write(file, serde_json::to_vec(&profile)?)?;
+    assert!(verify(dir, "auto").is_err());
+    let report: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("auto-report.json"))?)?;
+    assert_eq!(report["tablesReproduced"], false);
+    assert_eq!(report["passed"], false);
+    fs::write(dir.join("0-vivid.tif"), b"modified")?;
+    assert!(verify(dir, "vivid").is_err());
     Ok(())
 }
 

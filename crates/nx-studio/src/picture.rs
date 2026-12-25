@@ -178,12 +178,16 @@ fn create(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn import(root: &Path, source: &Path) -> Result<String> {
+pub(crate) fn import(root: &Path, source: &Path, reviewed: &str) -> Result<String> {
     ensure!(
         source.is_absolute() && source.is_file(),
         "Select a profile JSON file"
     );
     let (profile, data) = read(source)?;
+    ensure!(
+        reviewed.is_empty() || reviewed == format!("{:x}", Sha256::digest(&data)),
+        "Profile changed. Verify the calibration set again."
+    );
     if let Some(index) = STYLES.iter().position(|s| *s == profile.id) {
         ensure!(
             data == encoded(index)?,
@@ -327,6 +331,30 @@ mod tests {
         }
         cold.sort();
         assert!(cold[2] <= std::time::Duration::from_millis(100));
+        let profile = load(root.path(), id)?;
+        let input = (0..2048 * 1080u32)
+            .map(|i| {
+                let (x, y) = (i % 2048, i / 2048);
+                [(x * 32) as u16, (y * 60) as u16, ((x + y) * 20) as u16]
+            })
+            .collect::<Vec<_>>();
+        let mut times = Vec::new();
+        for _ in 0..5 {
+            let begin = std::time::Instant::now();
+            let mut sum = 0u64;
+            for &pixel in &input {
+                let [r, g, b] = profile.sample16(pixel);
+                sum += u64::from(r) + u64::from(g) + u64::from(b);
+            }
+            std::hint::black_box(sum);
+            times.push(begin.elapsed().as_nanos() as f64 / input.len() as f64);
+        }
+        times.sort_by(f64::total_cmp);
+        eprintln!(
+            "2048x1080 RGB16 style mapping, median {:.2} ns per pixel",
+            times[2]
+        );
+        assert!(times[2] <= 40.0);
         // A cached valid file cannot cover for a damaged replacement.
         let mut updated = fs::OpenOptions::new().write(true).open(&file)?;
         updated.write_all(b"!")?;
@@ -343,13 +371,15 @@ mod tests {
         let id = STYLES[2];
         export(root, id, &file)?;
         assert!(export(root, id, &file).is_err());
-        assert_eq!(import(root, &file)?, id);
+        assert_eq!(import(root, &file, "")?, id);
         let mut profile: Value = serde_json::from_slice(&fs::read(&file)?)?;
         profile["id"] = json!("camera-test");
         profile["camera"] = json!("Test Model");
         profile["calibrationVersion"] = json!("2026-a");
         fs::write(&file, serde_json::to_vec(&profile)?)?;
-        let custom = import(root, &file)?;
+        assert!(import(root, &file, "stale").is_err());
+        assert!(!path(root, "camera-test")?.exists());
+        let custom = import(root, &file, &crate::hash(&file)?)?;
         assert_eq!(camera(root, &custom)?, "Test Model");
         let rgb = [14000, 64000, 11000];
         assert_eq!(
@@ -358,11 +388,11 @@ mod tests {
         );
         profile["camera"] = json!("Other");
         fs::write(&file, serde_json::to_vec(&profile)?)?;
-        assert!(import(root, &file).is_err());
+        assert!(import(root, &file, "").is_err());
         assert_eq!(camera(root, &custom)?, "Test Model");
         profile["id"] = json!("../escape");
         fs::write(&file, serde_json::to_vec(&profile)?)?;
-        assert!(import(root, &file).is_err());
+        assert!(import(root, &file, "").is_err());
         Ok(())
     }
 }

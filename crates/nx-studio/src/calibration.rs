@@ -6,6 +6,7 @@ use nx_contract::{ColorProfile, LUT_SIZE};
 use nx_render::ProfileLut;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fs, path::Path};
 
 mod linear;
@@ -37,8 +38,10 @@ fn load(dir: &Path, style: &str) -> Result<Manifest> {
         STYLES.contains(&style),
         "Expected auto, standard, flat or vivid"
     );
-    let list: Manifest =
-        serde_json::from_slice(&bounded(&dir.join(format!("{style}.json")), 2 << 20)?)?;
+    let list: Manifest = serde_json::from_slice(&bounded(
+        &relative(dir, &format!("{style}.json"))?,
+        2 << 20,
+    )?)?;
     ensure!(
         !list.version.trim().is_empty() && !list.camera.trim().is_empty(),
         "Missing camera or version"
@@ -69,6 +72,14 @@ fn read16(path: &Path) -> Result<Frame> {
         w > 0 && h > 0 && w as u64 * h as u64 <= 100_000_000,
         "Invalid sample dimensions"
     );
+    // A 45 MP RGB16 sample is already larger than the decoder's default
+    // 256 MiB limit. Bound both buffers by the validated uncompressed frame.
+    let mut limits = tiff::decoder::Limits::default();
+    limits.decoding_buffer_size = w as usize * h as usize * 6;
+    limits.intermediate_buffer_size = limits
+        .intermediate_buffer_size
+        .max(limits.decoding_buffer_size);
+    reader = reader.with_limits(limits);
     let DecodingResult::U16(pixels) = reader.read_image()? else {
         anyhow::bail!("Invalid sample depth")
     };
@@ -78,9 +89,31 @@ fn read16(path: &Path) -> Result<Frame> {
 /// Freeze a manifest only after checking every pair, its parameters and scene coverage.
 pub fn sample(dir: &Path, style: &str) -> Result<()> {
     let mut manifest = load(dir, style)?;
+    let hashes = visit(dir, &manifest, false, |_| true, |_, _| {})?;
+    for (pair, [source, target]) in manifest.samples.iter_mut().zip(hashes) {
+        pair.source_sha256 = source;
+        pair.target_sha256 = target;
+    }
+    install(
+        &dir.join(format!("{style}.json")),
+        &serde_json::to_vec_pretty(&manifest)?,
+    )
+}
+
+// Recheck collection rules during fit and verification too. A hand-written
+// manifest with correct hashes must still represent distinct, documented shots.
+fn visit(
+    dir: &Path,
+    manifest: &Manifest,
+    frozen: bool,
+    progress: impl Fn(usize) -> bool,
+    mut consume: impl FnMut([u16; 3], [u16; 3]),
+) -> Result<Vec<[String; 2]>> {
     let mut sources = BTreeSet::new();
     let mut coverage = [false; 4];
-    for pair in &mut manifest.samples {
+    let mut hashes = vec![];
+    for (index, pair) in manifest.samples.iter().enumerate() {
+        ensure!(progress(index), "Cancelled");
         ensure!(
             pair.parameters.as_object().is_some_and(|m| !m.is_empty()),
             "Missing shot parameters"
@@ -88,56 +121,36 @@ pub fn sample(dir: &Path, style: &str) -> Result<()> {
         nx_core::guard_document(&pair.parameters)?;
         let a = relative(dir, &pair.input)?;
         let b = relative(dir, &pair.target)?;
-        let input = read16(&a)?;
+        ensure!(a.is_file() && b.is_file(), "Missing calibration image");
+        let source = hash(&a)?;
+        let target = hash(&b)?;
+        if frozen {
+            ensure!(
+                source == pair.source_sha256 && target == pair.target_sha256,
+                "Sample changed since collection"
+            );
+        }
         ensure!(
-            input.dimensions() == read16(&b)?.dimensions(),
-            "Mismatched sample dimensions"
-        );
-        pair.source_sha256 = hash(&a)?;
-        pair.target_sha256 = hash(&b)?;
-        ensure!(
-            sources.insert(pair.source_sha256.clone()),
+            sources.insert(source.clone()),
             "Repeated calibration source"
         );
-        for p in input.pixels() {
-            coverage[zone(p.0)] = true;
-            if spread(p.0) > 32767 {
-                coverage[3] = true;
-            }
-        }
-    }
-    ensure!(
-        coverage.iter().all(|x| *x),
-        "Missing dark, midtone, highlight or saturated pixels"
-    );
-    install(
-        &dir.join(format!("{style}.json")),
-        &serde_json::to_vec_pretty(&manifest)?,
-    )
-}
-
-fn visit(
-    dir: &Path,
-    manifest: &Manifest,
-    mut consume: impl FnMut([u16; 3], [u16; 3]),
-) -> Result<()> {
-    for pair in &manifest.samples {
-        let a = relative(dir, &pair.input)?;
-        let b = relative(dir, &pair.target)?;
-        ensure!(
-            hash(&a)? == pair.source_sha256 && hash(&b)? == pair.target_sha256,
-            "Sample changed since collection"
-        );
+        hashes.push([source, target]);
         let (input, target) = (read16(&a)?, read16(&b)?);
         ensure!(
             input.dimensions() == target.dimensions(),
             "Mismatched sample dimensions"
         );
         for (a, b) in input.pixels().zip(target.pixels()) {
+            coverage[zone(a.0)] = true;
+            coverage[3] |= spread(a.0) > 32767;
             consume(a.0, b.0)
         }
     }
-    Ok(())
+    ensure!(
+        coverage.iter().all(|x| *x),
+        "Missing dark, midtone, highlight or saturated pixels"
+    );
+    Ok(hashes)
 }
 
 fn spread(v: [u16; 3]) -> u16 {
@@ -277,20 +290,28 @@ fn tables(stats: &[Stats; BINS]) -> Result<(Vec<f64>, Vec<[f64; 4]>)> {
     Ok((tone, matrix))
 }
 
+fn accumulate(stats: &mut [Stats; BINS], source: [u16; 3], target: [u16; 3]) {
+    let i = (basis(source)[0] * (BINS - 1) as f64 / 65535.).round() as usize;
+    stats[i].add(source, target)
+}
+
 pub fn fit(dir: &Path, style: &str) -> Result<()> {
     let manifest = load(dir, style)?;
     let mut stats = [Stats::default(); BINS];
-    visit(dir, &manifest, |a, b| {
-        let i = (basis(a)[0] * (BINS - 1) as f64 / 65535.).round() as usize;
-        stats[i].add(a, b);
-    })?;
+    visit(
+        dir,
+        &manifest,
+        true,
+        |_| true,
+        |a, b| accumulate(&mut stats, a, b),
+    )?;
     let (tone, matrix) = tables(&stats)?;
     let samples = lattice(&tone, &matrix);
     let profile = json!({"schema":1,"id":style,"bins":BINS,"matrix":matrix,"tone":tone,
         "camera":manifest.camera,"calibrationVersion":manifest.version,
         "manifestSha256":hash(&dir.join(format!("{style}.json")))?,
         "lut3d":{"size":LUT_SIZE,"encoding":"srgb16","data":ProfileLut::data(&samples)}});
-    let profiles = dir.join("color-profiles");
+    let profiles = relative(dir, "color-profiles")?;
     fs::create_dir_all(&profiles)?;
     install(
         &profiles.join(format!("{style}.json")),
@@ -376,11 +397,23 @@ impl Errors {
 }
 pub fn verify(dir: &Path, style: &str) -> Result<Value> {
     let samples = load(dir, style)?;
-    let path = dir.join("color-profiles").join(format!("{style}.json"));
+    verify_manifest(dir, style, &samples, true, |_| true)
+}
+
+fn verify_manifest(
+    dir: &Path,
+    style: &str,
+    samples: &Manifest,
+    write: bool,
+    progress: impl Fn(usize) -> bool,
+) -> Result<Value> {
+    let path = relative(dir, &format!("color-profiles/{style}.json"))?;
     let text = String::from_utf8(bounded(&path, 12 << 20)?)?;
     let raw: Value = serde_json::from_str(&text)?;
     ensure!(
-        raw["manifestSha256"] == hash(&dir.join(format!("{style}.json")))?,
+        raw["manifestSha256"] == hash(&dir.join(format!("{style}.json")))?
+            && raw["camera"] == samples.camera
+            && raw["calibrationVersion"] == samples.version,
         "Profile and sample set differ"
     );
     let profile = ColorProfile::from_json(&text)?;
@@ -390,21 +423,136 @@ pub fn verify(dir: &Path, style: &str) -> Result<Value> {
     );
     let lut = crate::picture::Transform::custom(profile)?;
     let mut stats = Errors::default();
-    visit(dir, &samples, |a, b| stats.add(a, lut.sample16(a), b))?;
+    let mut buckets = [Stats::default(); BINS];
+    visit(dir, samples, true, progress, |a, b| {
+        accumulate(&mut buckets, a, b);
+        stats.add(a, lut.sample16(a), b)
+    })?;
+    let (tone, matrix) = tables(&buckets)?;
+    // Recreate all table entries, including unsampled colors. Compare
+    // floating point tables after the same JSON round trip as the file.
+    let roundtrip =
+        |v: Value| -> Result<Value> { Ok(serde_json::from_slice(&serde_json::to_vec(&v)?)?) };
+    let reproduced = raw["tone"] == roundtrip(json!(tone))?
+        && raw["matrix"] == roundtrip(json!(matrix))?
+        && raw["lut3d"]["data"] == ProfileLut::data(&lattice(&tone, &matrix));
     let mut report = stats.report()?;
+    report["tablesReproduced"] = json!(reproduced);
+    report["passed"] = json!(report["passed"] == true && reproduced);
+    report["manifestSha256"] = raw["manifestSha256"].clone();
+    report["shots"] = json!(samples.samples.len());
     report["version"] = json!(samples.version);
     report["camera"] = json!(samples.camera);
     report["style"] = json!(style);
-    report["profileSha256"] = json!(hash(&path)?);
-    install(
-        &dir.join(format!("{style}-report.json")),
-        &serde_json::to_vec_pretty(&report)?,
-    )?;
+    report["profileSha256"] = json!(format!("{:x}", Sha256::digest(text.as_bytes())));
+    if write {
+        install(
+            &relative(dir, &format!("{style}-report.json"))?,
+            &serde_json::to_vec_pretty(&report)?,
+        )?;
+    } else {
+        ensure!(
+            reproduced,
+            "The {style} profile differs from the fitted tables"
+        );
+        ensure!(
+            report["passed"] == true,
+            "Color accuracy gate failed for {style} (neutral {} LSB, RMSE {}, median {}, PSNR {} dB)",
+            report["neutralMaxLsb"], report["rmse"], report["p50"], report["psnrDb"]
+        );
+    }
     ensure!(
         report["passed"] == true,
         "Color accuracy gate failed, inspect {style}-report.json"
     );
     Ok(report)
+}
+
+/// One camera release must describe the same exposures in all four
+/// renderings. Compare content hashes so that file names and order can vary.
+fn check_suite(dir: &Path, write: bool, progress: impl Fn(usize, usize) -> bool) -> Result<Value> {
+    let manifests = STYLES
+        .iter()
+        .map(|style| load(dir, style))
+        .collect::<Result<Vec<_>>>()?;
+    let first = &manifests[0];
+    let shots = |manifest: &Manifest| {
+        manifest
+            .samples
+            .iter()
+            .map(|p| p.source_sha256.clone())
+            .collect::<BTreeSet<_>>()
+    };
+    let baseline = shots(first);
+    ensure!(
+        baseline.len() == first.samples.len(),
+        "Repeated calibration source"
+    );
+    for (style, m) in STYLES.iter().zip(&manifests) {
+        ensure!(
+            m.camera == first.camera && m.version == first.version,
+            "Camera or calibration version differs for {style}"
+        );
+        ensure!(
+            baseline == shots(m) && m.samples.len() == baseline.len(),
+            "Source exposures differ for {style}"
+        );
+    }
+    let mut profiles = Vec::new();
+    let mut failures = Vec::new();
+    let total = first.samples.len() * STYLES.len();
+    for (index, (style, m)) in STYLES.iter().zip(&manifests).enumerate() {
+        let check = |i| progress(index * first.samples.len() + i, total);
+        match verify_manifest(dir, style, m, write, check) {
+            Ok(report) => profiles.push(report),
+            Err(problem) if !write => return Err(problem),
+            Err(problem) => failures.push(format!("{style} - {problem}")),
+        }
+    }
+    ensure!(progress(total, total), "Cancelled");
+    ensure!(failures.is_empty(), "{}", failures.join("\n"));
+    let digest = Sha256::digest(serde_json::to_vec(&baseline)?);
+    Ok(
+        json!({"camera":first.camera,"version":first.version,"shots":baseline.len(),
+        "sourceSetSha256":format!("{digest:x}"),"profiles":profiles,"passed":true}),
+    )
+}
+
+/// The desktop examiner never modifies the selected corpus. Its result
+/// includes the exact digest the import action must match on a later click.
+pub(crate) fn examine(profile: &Path, progress: impl Fn(usize, usize) -> bool) -> Result<Value> {
+    let folder = profile.parent().context("Choose a calibration profile")?;
+    ensure!(
+        profile.is_absolute()
+            && folder.ends_with("color-profiles")
+            && !folder.is_symlink()
+            && !profile.is_symlink(),
+        "Choose a profile in color-profiles"
+    );
+    let style = STYLES
+        .iter()
+        .find(|id| profile.ends_with(format!("{id}.json")))
+        .context("Choose a calibration profile")?;
+    let mut report = check_suite(
+        folder.parent().context("Choose a calibration folder")?,
+        false,
+        progress,
+    )?;
+    report["selected"] = json!(style);
+    Ok(report)
+}
+
+pub fn verify_suite(dir: &Path) -> Result<Value> {
+    let result = check_suite(dir, true, |_, _| true);
+    // Replace an earlier pass even on incomplete input. The published
+    // report includes no source names, shot parameters or private paths.
+    let failure = json!({"passed":false});
+    let report = result.as_ref().unwrap_or(&failure);
+    install(
+        &relative(dir, "suite-report.json")?,
+        &serde_json::to_vec_pretty(report)?,
+    )?;
+    result
 }
 
 #[cfg(test)]

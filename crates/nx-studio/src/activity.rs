@@ -38,6 +38,7 @@ impl Activity {
             "edit" if patch.get("orientation").is_some() => "Rotate",
             "edit" if patch.get("adjust").is_some() => "Save adjustments",
             "edit" => "Update metadata",
+            "examineProfile" => "Verify calibration set",
             "savePortable" => "Save portable version",
             "restorePortable" => "Restore portable version",
             "portableVersions" => "Portable versions",

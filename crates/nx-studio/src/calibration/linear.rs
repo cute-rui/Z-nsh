@@ -94,11 +94,6 @@ fn transfer(encode: bool) -> Vec<u16> {
         .collect()
 }
 
-fn accumulate(stats: &mut [Stats; BINS], source: [u16; 3], target: [u16; 3]) {
-    let i = (basis(source)[0] * (BINS - 1) as f64 / 65535.).round() as usize;
-    stats[i].add(source, target)
-}
-
 pub fn compare_linear(dir: &Path, style: &str, decoder: &Path) -> Result<Value> {
     ensure!(
         decoder.is_absolute() && decoder.is_file(),

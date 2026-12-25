@@ -437,8 +437,19 @@ impl Worker {
                     message = format!("Saved {n} sidecars");
                 }
             }
+            "examineProfile" => {
+                let report = crate::calibration::examine(&request.target, |done, total| {
+                    check("Verifying calibration set", done, total)
+                })?;
+                let _ = events.send(
+                    json!({"profileReport":report,"token":request.token,
+                    "source":request.target,"root":session.root})
+                    .to_string(),
+                );
+                return Ok(());
+            }
             "importProfile" => {
-                let id = crate::picture::import(&session.root, &request.target)?;
+                let id = crate::picture::import(&session.root, &request.target, &request.token)?;
                 let _ = events.send(json!({"importedProfile":id}).to_string());
                 message = format!("Profile ready · {id}");
             }
