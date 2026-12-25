@@ -4,6 +4,7 @@ import { signal } from "nsh";
 // English is the fallback. Paths, account values and camera identifiers stay literal.
 export const language = signal("English");
 const strings: Record<string, [string, string]> = {
+  "Connect S3 or WebDAV to choose folders for original photos and videos.":["连接 S3 或 WebDAV 后，选择要同步原片和视频的文件夹。", "S3 または WebDAV に接続して、元の写真や動画を同期するフォルダーを選択します。"],
   "You can browse photos. Changes wait for indexing to finish or stop.":["可继续浏览照片。索引完成或停止后会处理修改。", "写真を閲覧できます。変更はインデックス作成の完了または停止後に処理されます。"],
   "Choose the original library":["请选择原来的图库", "元のライブラリを選択してください"],
   "Open a folder to begin":["请打开文件夹以开始", "フォルダーを開いてください"],

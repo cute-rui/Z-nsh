@@ -40,14 +40,32 @@ test("private sync exposes storage choices and the linked editing notice", async
   await app.press("text:Cloud sync");
   expect(app.texts()).toContain("Folder availability");
   expect(app.texts()).toContain("Same-name RAW and JPEG in one folder share ratings, labels and adjustments. Editing either changes both.");
-  await app.press("text:Disconnect storage");
-  expect(app.texts()).toContain("Remove saved credentials");
-  await app.press("text:Cancel");
-  expect(app.texts()).not.toContain("Remove saved credentials");
+  for (const hidden of ["Disconnect storage","Purge after 30 days","On demand"]) {
+    expect(app.texts()).not.toContain(hidden);
+  }
   await app.press("text:Connect storage");
   expect(app.texts()).toContain("Private Git · HTTPS");
   expect(app.texts()).toContain("S3");
   expect(app.texts()).toContain("WebDAV");
+});
+
+test("private sync forgets the displayed library only after confirmation", async () => {
+  const app = await open("./tests/PrivateLibrary.tsx", { platform:"linux" });
+  await app.press("text:Cloud sync");
+  for (const active of ["Sync now","On demand","Cloud only · Port.NEF","Move to trash"]) {
+    expect(app.texts()).toContain(active);
+  }
+  await app.press("text:Disconnect storage");
+  expect(app.texts()).toContain("Remove saved credentials");
+  await app.press("text:Cancel");
+  expect(app.texts()).not.toContain("Remove saved credentials");
+  expect(app.texts()).toContain("Cloud only · Port.NEF");
+  await app.press("text:Disconnect storage");
+  await app.press("text:Remove saved credentials");
+  for (const removed of ["Cloud only · Port.NEF","Disconnect storage","Move to trash","On demand"]) {
+    expect(app.texts()).not.toContain(removed);
+  }
+  expect(app.texts()).toContain("Connect storage");
 });
 
 test("shortcut editor loads the full default map and rejects a collision", async () => {

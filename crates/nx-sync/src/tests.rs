@@ -802,6 +802,10 @@ fn credential_service_round_trip() -> Result<()> {
         }
     };
     let mut first = SyncService::new("fixture-keyring");
+    let initial = service_command(&mut first, json!({"action":"poll"}));
+    assert_eq!(initial["state"], "CheckingStorage");
+    let empty = wait(&mut first, "NoProfile", &Value::Null);
+    assert_eq!(service_command(&mut first, json!({"action":"poll"})), empty);
     write(root.path(), json!({"schema":1,"editor":"CI","rating":2}));
     service_command(
         &mut first,
@@ -971,6 +975,15 @@ fn credential_service_round_trip() -> Result<()> {
             service_command(&mut second, json!({"action":"poll","wifi":true}));
         }
     }
+    // Removing a saved profile outside the app must also drop the cached Git
+    // connection. The next sync cannot keep presenting the previous report.
+    let credential = crate::service::keyring("fixture-keyring")?;
+    let saved = zeroize::Zeroizing::new(credential.get_password().unwrap());
+    credential.delete_credential().unwrap();
+    service_command(&mut second, json!({"action":"sync"}));
+    let gone = wait(&mut second, "NoProfile", &Value::Null);
+    assert!(gone.get("root").is_none() && gone.get("report").is_none());
+    credential.set_password(&saved).unwrap();
     service_command(&mut second, json!({"action":"disconnect"}));
     wait(&mut second, "Disconnected", &resumed);
     assert!(crate::service::keyring("fixture-keyring")?

@@ -32,10 +32,12 @@ const messages: Record<string, string> = {
   LinksUpdated:"Sharing updated",
   HostKey:"Host key changed or unconfirmed. Check the server fingerprint.",
   Idle: "Choose a library to start",
+  NoProfile: "Choose a library to start",
+  CheckingStorage: "Checking secure storage…",
   Connecting: "Connecting…", Syncing: "Checking edits and originals…",
   Synced: "Up to date", WaitingForWifi: "Edits synced · originals waiting for Wi-Fi",
   Paused: "Automatic sync paused", Deferred: "Edits synced · retry pending media", Locked: "Library is busy. Retry shortly.",
-  Keyring: "Connect a library or unlock your system keyring.",
+  Keyring: "Unlock your system keyring and try again.",
   WrongKey: "Check the recovery key or QR image.",
   VaultMismatch: "Check the sync branch. Create only on a new branch.",
   Network: "Connection interrupted. Retry to resume.", Auth: "Check account and access token.",
@@ -344,6 +346,10 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
   const keyringCheck = signal("");
   const current = signal<Status>({ state: "Idle" });
   const previous = signal<Status>({ state: "Idle" });
+  const hasLibrary = () => !!previous().root;
+  const hasMedia = () => hasLibrary() && ["S3","WebDAV"].includes(previous().media || "");
+  const canRetry = () => hasLibrary() ||
+    !["Idle","CheckingStorage","NoProfile","Disconnected","Connecting","WrongKey"].includes(current().state);
   const command = (action: string, args: Record<string, unknown> = {}): Status =>
     JSON.parse(props.bridge.command(JSON.stringify({ action, wifi: network().kind === "wifi", ...args })));
   function readRegion(choice:string){
@@ -463,8 +469,9 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
       }
     }
     current.set(status);
-    if (status.state === "Disconnected" && previous().root) {
+    if (["Disconnected","NoProfile"].includes(status.state) && previous().root) {
       cloudSource.set(null);previous.set({state:"Idle"}); remoteOnly.clear();search.set("");refreshList();
+      removing.set(false);group.set("All files");
       confirm.set(""); folder.set(""); item.set(""); adjust.set(""); document.set("");
       git.set(""); user.set(""); account.set(""); endpoint.set(""); bucket.set(""); prefix.set("");
       branch.set("znsh-sync"); region.set("us-east-1"); media.set("Git"); virtualHost.set(false);
@@ -550,6 +557,7 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
         <Action text={opened() ? "Back to library" : "Cloud sync"} active press={() => {
           privacy.set(false);
           keyringCheck.set("");
+          if(!opened())send("status");
           if (opened() && previous().root) libraryRevision.set(libraryRevision() + 1);
           clearSecrets(); removing.set(false); setup.set(false); opened.set(!opened());
         }} />
@@ -557,7 +565,7 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
           clearSecrets(); setup.set(false); removing.set(false); privacy.set(!privacy());
           if (privacy()) { inspect(); readNotice.set(true); }
         }} />
-        {opened() || previous().root || !["Idle", "Keyring"].includes(current().state) ?
+        {opened() || hasLibrary() || !["Idle", "CheckingStorage", "NoProfile", "Keyring"].includes(current().state) ?
           <Text style={{ ...note(), flexShrink: 1 }}>{t(messages[current().state] || current().state)}</Text> : null}
       </View>
       {!props.saveReport && loaded() && !readNotice() && !accepted() ?
@@ -638,10 +646,11 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
                 </View>
               ) : null}
               <View style={row}>
-                <Action text="Sync now" active press={() => send("sync")} />
-                <Action text={current().state === "Paused" ? "Resume" : "Pause"} press={() => send(current().state === "Paused" ? "resume" : "pause")} />
-                <Action text={setup() ? "Close setup" : "Connect storage"} press={() => { clearSecrets(); removing.set(false); setup.set(!setup()); }} />
-                {current().state !== "Disconnected" ? <Action text="Disconnect storage" danger press={() => {
+                {canRetry() ? <Action text="Sync now" active press={() => send("sync")} /> : null}
+                {hasLibrary() || current().state === "Paused" || current().state === "Syncing" ?
+                  <Action text={current().state === "Paused" ? "Resume" : "Pause"} press={() => send(current().state === "Paused" ? "resume" : "pause")} /> : null}
+                <Action text={setup() ? "Close setup" : "Connect storage"} active={!canRetry()} press={() => { clearSecrets(); removing.set(false); setup.set(!setup()); }} />
+                {canRetry() && current().state !== "Keyring" ? <Action text="Disconnect storage" danger press={() => {
                   clearSecrets(); setup.set(false); removing.set(true);
                 }} /> : null}
               </View>
@@ -707,88 +716,92 @@ export function SyncPanel(props: { android?:boolean, scanner?:boolean, bridge: B
             ) : null}
             <View style={card()}>
               <Text style={heading()}>{t("Folder availability")}</Text>
-              <Text style={note()}>{t("Choose a relative folder. A blank field selects the entire library. Enabling originals uploads existing files in this folder in plaintext.")}</Text>
-              <Field label="Folder" value={folder()} set={folder.set} />
-              <View style={row}>
-                {["Off", "OnDemand", "Offline"].map((policy) =>
-                  <Action text={policy === "OnDemand" ? "On demand" : policy === "Offline" ? "Always offline" : "Off"}
-                    active={(previous().folders?.[folder()] || "Off") === policy}
-                    press={() => send("policy", { path: folder(), policy })} />
+              {hasMedia() ? <View style={{gap:8}}>
+                <Text style={note()}>{t("Choose a relative folder. A blank field selects the entire library. Enabling originals uploads existing files in this folder in plaintext.")}</Text>
+                <Field label="Folder" value={folder()} set={folder.set} />
+                <View style={row}>
+                  {["Off", "OnDemand", "Offline"].map((policy) =>
+                    <Action text={policy === "OnDemand" ? "On demand" : policy === "Offline" ? "Always offline" : "Off"}
+                      active={(previous().folders?.[folder()] || "Off") === policy}
+                      press={() => send("policy", { path: folder(), policy })} />
+                  )}
+                </View>
+                {Object.entries(previous().folders || {}).map(([path, policy]) =>
+                  <Action text={(path || "All folders") + " · " + policy} press={() => folder.set(path)} />
                 )}
-              </View>
-              {Object.entries(previous().folders || {}).map(([path, policy]) =>
-                <Action text={(path || "All folders") + " · " + policy} press={() => folder.set(path)} />
-              )}
+              </View> : <Text style={note()}>{t("Connect S3 or WebDAV to choose folders for original photos and videos.")}</Text>}
             </View>
             <View style={card()}>
               <Text style={heading()}>{t("Library and trash")}</Text>
               <Text style={note()}>{t("Same-name RAW and JPEG in one folder share ratings, labels and adjustments. Editing either changes both.")}</Text>
-              <Field label="Relative file path" value={item()} set={select} />
-              <View style={row}>
-                <Action text="Download" press={() => onItem("download")} />
-                <Action text="Remove local copy" press={() => onItem("evict")} />
-                <Action text="Move to trash" danger press={() => onItem("trash")} />
-                <Action text="Restore" press={() => onItem("restore")} />
-                {previous().report?.conflicts.includes(item()) ? <Action text="Keep as separate copy" press={() => onItem("keep")} /> : null}
-                <Action text="Purge after 30 days" danger press={() => onItem("purge")} />
-              </View>
-              {confirm() ? (
-                <View style={{ gap: 8 }}>
-                  <Text style={note()}>{t(confirm() === "purge" ? "Permanently remove the managed object. Encrypted history remains in Git." : confirm() === "evict" ? "Remove only the verified local copy." : "Move to recoverable trash on all connected devices.")}</Text>
-                  <Action danger text={"Confirm " + confirm() + " · " + item()} press={() => onItem(confirm())} />
-                  <Action text="Cancel" press={() => confirm.set("")} />
-                </View>
-              ) : null}
-              {previous().media==="S3"?<View style={{gap:7}}>
-                <Text style={heading()}>{t("Read-only S3 links")}</Text>
-                <Text style={note()}>{t("Anyone with the link can download an unencrypted copy, including EXIF and GPS. Revoke it here on this device.")}</Text>
+              {hasLibrary() ? <View style={{gap:8}}>
+                <Field label="Relative file path" value={item()} set={select} />
                 <View style={row}>
-                  {[[900,"15 min"],[3600,"1 h"],[86400,"24 h"],[604800,"7 d"]].map(([seconds,label])=>
-                    <Action text={String(label)} active={shareTtl()===Number(seconds)} press={()=>{shareReview.set("");shareTtl.set(Number(seconds));}}/>)}
+                  {hasMedia() ? <Action text="Download" press={() => onItem("download")} /> : null}
+                  {hasMedia() ? <Action text="Remove local copy" press={() => onItem("evict")} /> : null}
+                  <Action text="Move to trash" danger press={() => onItem("trash")} />
+                  <Action text="Restore" press={() => onItem("restore")} />
+                  {previous().report?.conflicts.includes(item()) ? <Action text="Keep as separate copy" press={() => onItem("keep")} /> : null}
+                  <Action text="Purge after 30 days" danger press={() => onItem("purge")} />
                 </View>
-                {item()&&previous().report?.items.includes(item())&&!remoteOnly.has(item())?
-                  shareReview()===item()?<View style={{gap:5}}>
-                    <Text style={note()}>{item()}</Text>
-                    <View style={row}>
-                      <Action text="Upload sharing copy" danger press={()=>share("share",item())}/>
-                      <Action text="Cancel" press={()=>shareReview.set("")}/>
-                    </View>
-                  </View>:<Action text="Review link" press={()=>shareReview.set(item())}/>:null}
-                {visibleLink()?<View style={{gap:4}}>
-                  <Text selectable style={note()}>{visibleLink()}</Text>
-                  <Action text="Hide link" press={()=>visibleLink.set("")}/>
-                </View>:null}
-                {(previous().shares||[]).map(entry=><View style={{gap:4}}>
-                  <Text style={note()}>{entry.path+" · "+(entry.expires?t("Expires")+" "+dateTime(entry.expires):t("Cleanup pending"))}</Text>
-                  <View style={row}>
-                    {entry.expires*1000>Date.now()?<Action text="Show link" press={()=>share("revealShare",entry.id)}/>:null}
-                    <Action text="Revoke link" danger press={()=>share("revokeShare",entry.id)}/>
+                {confirm() ? (
+                  <View style={{ gap: 8 }}>
+                    <Text style={note()}>{t(confirm() === "purge" ? "Permanently remove the managed object. Encrypted history remains in Git." : confirm() === "evict" ? "Remove only the verified local copy." : "Move to recoverable trash on all connected devices.")}</Text>
+                    <Action danger text={"Confirm " + confirm() + " · " + item()} press={() => onItem(confirm())} />
+                    <Action text="Cancel" press={() => confirm.set("")} />
                   </View>
+                ) : null}
+                {previous().media==="S3"?<View style={{gap:7}}>
+                  <Text style={heading()}>{t("Read-only S3 links")}</Text>
+                  <Text style={note()}>{t("Anyone with the link can download an unencrypted copy, including EXIF and GPS. Revoke it here on this device.")}</Text>
+                  <View style={row}>
+                    {[[900,"15 min"],[3600,"1 h"],[86400,"24 h"],[604800,"7 d"]].map(([seconds,label])=>
+                      <Action text={String(label)} active={shareTtl()===Number(seconds)} press={()=>{shareReview.set("");shareTtl.set(Number(seconds));}}/>)}
+                  </View>
+                  {item()&&previous().report?.items.includes(item())&&!remoteOnly.has(item())?
+                    shareReview()===item()?<View style={{gap:5}}>
+                      <Text style={note()}>{item()}</Text>
+                      <View style={row}>
+                        <Action text="Upload sharing copy" danger press={()=>share("share",item())}/>
+                        <Action text="Cancel" press={()=>shareReview.set("")}/>
+                      </View>
+                    </View>:<Action text="Review link" press={()=>shareReview.set(item())}/>:null}
+                  {visibleLink()?<View style={{gap:4}}>
+                    <Text selectable style={note()}>{visibleLink()}</Text>
+                    <Action text="Hide link" press={()=>visibleLink.set("")}/>
+                  </View>:null}
+                  {(previous().shares||[]).map(entry=><View style={{gap:4}}>
+                    <Text style={note()}>{entry.path+" · "+(entry.expires?t("Expires")+" "+dateTime(entry.expires):t("Cleanup pending"))}</Text>
+                    <View style={row}>
+                      {entry.expires*1000>Date.now()?<Action text="Show link" press={()=>share("revealShare",entry.id)}/>:null}
+                      <Action text="Revoke link" danger press={()=>share("revokeShare",entry.id)}/>
+                    </View>
+                  </View>)}
+                </View>:null}
+                <Text style={note()}>{t("Rating")}</Text>
+                <View style={row}>{[0,1,2,3,4,5].map(n => <Action text={String(n) + " ★"} press={() => onItem("rating", n)} />)}</View>
+                <Text style={note()}>{t("Color label")}</Text>
+                <View style={row}>{[0,1,2,3,4,5,6,7,8,9].map(n => <Action text={String(n)} press={() => onItem("label", n)} />)}</View>
+                <Field label="Adjustment set · JSON" value={adjust()} set={adjust.set} />
+                <Action text="Apply adjustments" press={() => onItem("adjust")} />
+                <Text style={note()}>{t("Albums, presets and settings use relative paths such as albums/trip.json, presets/film.nxa and settings/editor.json. Leave passwords and device paths out.")}</Text>
+                <Field label="Library document · JSON" value={document()} set={document.set} />
+                <Action text="Save document at selected path" press={() => send("save", {path: item(), text: document()})} />
+                <View style={row}>
+                  {["All files","Cloud only","Conflicts","Cloud trash","Deferred transfers"].map(g=>
+                    <Action text={g} active={group()===g} press={()=>{group.set(g);refreshList();}}/>)}
+                </View>
+                <Field label="Search synced paths" value={search()} set={v=>{search.set(v);refreshList();}} />
+                <View style={row}>
+                  <Text style={note()}>{matches().length?(offset()+1)+"–"+Math.min(offset()+40,matches().length)+" / "+matches().length:"0"}</Text>
+                  {offset()>0?<Action text="Previous page" press={()=>offset.set(offset()-40)}/>:null}
+                  {offset()+40<matches().length?<Action text="Next page" press={()=>offset.set(offset()+40)}/>:null}
+                </View>
+                {matches().slice(offset(),offset()+40).map(path=><View style={{gap:4}}>
+                  <Action text={(remoteOnly.has(path)?t("Cloud only")+" · ":"")+path} active={item()===path} press={()=>select(path)} />
+                  {previous().report?.deferred[path]?<Text style={note()}>{t(messages[previous().report!.deferred[path]]||previous().report!.deferred[path])}</Text>:null}
                 </View>)}
-              </View>:null}
-              <Text style={note()}>{t("Rating")}</Text>
-              <View style={row}>{[0,1,2,3,4,5].map(n => <Action text={String(n) + " ★"} press={() => onItem("rating", n)} />)}</View>
-              <Text style={note()}>{t("Color label")}</Text>
-              <View style={row}>{[0,1,2,3,4,5,6,7,8,9].map(n => <Action text={String(n)} press={() => onItem("label", n)} />)}</View>
-              <Field label="Adjustment set · JSON" value={adjust()} set={adjust.set} />
-              <Action text="Apply adjustments" press={() => onItem("adjust")} />
-              <Text style={note()}>{t("Albums, presets and settings use relative paths such as albums/trip.json, presets/film.nxa and settings/editor.json. Leave passwords and device paths out.")}</Text>
-              <Field label="Library document · JSON" value={document()} set={document.set} />
-              <Action text="Save document at selected path" press={() => send("save", {path: item(), text: document()})} />
-              <View style={row}>
-                {["All files","Cloud only","Conflicts","Cloud trash","Deferred transfers"].map(g=>
-                  <Action text={g} active={group()===g} press={()=>{group.set(g);refreshList();}}/>)}
-              </View>
-              <Field label="Search synced paths" value={search()} set={v=>{search.set(v);refreshList();}} />
-              <View style={row}>
-                <Text style={note()}>{matches().length?(offset()+1)+"–"+Math.min(offset()+40,matches().length)+" / "+matches().length:"0"}</Text>
-                {offset()>0?<Action text="Previous page" press={()=>offset.set(offset()-40)}/>:null}
-                {offset()+40<matches().length?<Action text="Next page" press={()=>offset.set(offset()+40)}/>:null}
-              </View>
-              {matches().slice(offset(),offset()+40).map(path=><View style={{gap:4}}>
-                <Action text={(remoteOnly.has(path)?t("Cloud only")+" · ":"")+path} active={item()===path} press={()=>select(path)} />
-                {previous().report?.deferred[path]?<Text style={note()}>{t(messages[previous().report!.deferred[path]]||previous().report!.deferred[path])}</Text>:null}
-              </View>)}
+              </View> : null}
             </View>
           </View>
         </Scroll>

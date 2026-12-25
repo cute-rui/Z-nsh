@@ -79,9 +79,12 @@ struct Profile {
 }
 
 impl Profile {
-    fn load(app: &str) -> Result<Self> {
-        let stored = Zeroizing::new(keyring(app)?.get_password().map_err(|_| Error::Keyring)?);
-        Ok(serde_json::from_str(&stored)?)
+    fn load(app: &str) -> Result<Option<Self>> {
+        match keyring(app)?.get_password() {
+            Ok(stored) => Ok(Some(serde_json::from_str(&Zeroizing::new(stored))?)),
+            Err(KeyError::NoEntry) => Ok(None),
+            Err(_) => Err(Error::Keyring),
+        }
     }
     fn store(&self, app: &str) -> Result<()> {
         let data = Zeroizing::new(serde_json::to_string(self)?);
@@ -128,6 +131,18 @@ struct Request {
     report_region: String,
     value: i64,
     text: String,
+}
+impl Request {
+    fn pending_status(&self) -> Value {
+        if matches!(
+            self.action.as_str(),
+            "sync" | "pause" | "resume" | "disconnect"
+        ) {
+            json!({"state":"CheckingStorage"})
+        } else {
+            json!({"state":"Connecting"})
+        }
+    }
 }
 type Status = Arc<Mutex<Value>>;
 type Link = Arc<Mutex<Option<(String, Instant, Zeroizing<String>)>>>;
@@ -261,9 +276,10 @@ fn run(
 ) -> Result<Value> {
     if request.action == "disconnect" {
         *cache = None;
-        keyring(app)?
-            .delete_credential()
-            .map_err(|_| Error::Keyring)?;
+        match keyring(app)?.delete_credential() {
+            Ok(()) | Err(KeyError::NoEntry) => (),
+            Err(_) => return Err(Error::Keyring),
+        }
         return Ok(json!({"state":"Disconnected"}));
     }
     if request.action != "pause" {
@@ -273,7 +289,11 @@ fn run(
     let mut profile = if setup {
         request.profile.ok_or(Error::InvalidConfig)?
     } else {
-        Profile::load(app)?
+        let Some(saved) = Profile::load(app).inspect_err(|_| *cache = None)? else {
+            *cache = None;
+            return Ok(json!({"state":"NoProfile"}));
+        };
+        saved
     };
     if request.action == "pause" || request.action == "resume" {
         profile.paused = request.action == "pause";
@@ -501,7 +521,7 @@ impl SyncService {
                     }
                     request.action = "sync".into();
                 }
-                *shared.lock().unwrap() = json!({"state":"Connecting"});
+                *shared.lock().unwrap() = request.pending_status();
                 let op = Operation::start(Area::Sync, &request.action);
                 ready.lock().unwrap().take();
                 let response = run(app, request, &shared, &ready, &mut cache);
@@ -630,7 +650,15 @@ impl SyncService {
                 };
                 if matches!(
                     current["state"].as_str(),
-                    Some("Connecting" | "Syncing" | "Paused" | "Keyring" | "Disconnected")
+                    Some(
+                        "CheckingStorage"
+                            | "Connecting"
+                            | "Syncing"
+                            | "Paused"
+                            | "Keyring"
+                            | "Disconnected"
+                            | "NoProfile"
+                    )
                 ) {
                     return Ok(current);
                 }
@@ -649,11 +677,12 @@ impl SyncService {
         }
         self.next = Instant::now() + Duration::from_secs(300);
         let stop = matches!(request.action.as_str(), "pause" | "disconnect");
+        let pending = request.pending_status();
         self.tx.try_send(request).map_err(|_| Error::Locked)?;
         if stop {
             self.control.pause();
             self.control = Default::default();
         }
-        Ok(json!({"state":"Connecting"}))
+        Ok(pending)
     }
 }
