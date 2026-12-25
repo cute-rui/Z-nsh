@@ -679,17 +679,21 @@ function Companion() {
         </View> : null}
         {tab()==="Remote"&&platform.android&&!state().connected&&!state().external?<View style={card()}>
           <Text style={title()}>{t("External video")}</Text>
-          <Text style={note()}>{t("USB video uses external cameras listed by Android. Built-in cameras stay off.")}</Text>
+          <Text style={note()}>{t("Use an Android external camera or choose direct USB for an MJPEG or YUY2 capture device. Built-in cameras stay off.")}</Text>
           <View style={row}>
             {!state().videoSources?.allowed?<Button text="Allow camera access" press={()=>radio("permissions",{purpose:"external"})}/>:null}
             <Button text="Find external cameras" press={()=>radio("externalList")}/>
           </View>
-          {state().videoSources?.allowed&&!state().videoSources.devices.length?<Text style={note()}>{t("No external video source found")}</Text>:null}
-          {state().videoSources?.devices?.length?<View style={row}>
+          {state().videoSources?.status?<Text style={note()}>{t(state().videoSources.status)}</Text>:null}
+          {state().videoSources?.allowed&&!state().videoSources.devices.length&&!state().videoSources.usb?.length?<Text style={note()}>{t("No external video source found")}</Text>:null}
+          {state().videoSources?.devices?.length||state().videoSources?.usb?.length?<View style={row}>
             {[1280,1920].map(edge=><Button text={edge===1280?"720p":"1080p"} active={externalEdge()===edge} press={()=>externalEdge.set(edge)}/>)}
           </View>:null}
           {(state().videoSources?.devices||[]).map((id:string)=><Button literal text={t("Start external video")+" · "+id}
             press={()=>doCamera("external",{id,edge:externalEdge()})}/>)}
+          {(state().videoSources?.usb||[]).map((device:Data)=><Button literal
+            text={t(device.allowed?"Start direct USB video":"Allow USB access")+" · "+device.name}
+            press={()=>device.allowed?doCamera("external",{id:device.id,edge:externalEdge()}):radio("directAccess",{id:device.id})}/>)}
         </View>:null}
         {(tab() === "Card" || tab() === "Remote") && !state().connected && !state().external ? <View style={card()}>
           <Text style={title()}>{t("Connect a camera first")}</Text>

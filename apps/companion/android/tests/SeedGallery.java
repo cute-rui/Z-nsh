@@ -121,6 +121,26 @@ public final class SeedGallery extends Instrumentation {
         throw new IOException("Process records not removed");
     }
 
+    private void checkExternalIsolation() throws Exception {
+        Context app = getTargetContext();
+        java.lang.reflect.Method command = app.getClassLoader().loadClass("org.znsh.radio.CameraRadio")
+            .getMethod("command", Context.class, String.class);
+        JSONObject query = new JSONObject().put("operation", "externalList");
+        JSONObject list = new JSONObject((String) command.invoke(null, app, query.toString()));
+        // The emulator has built-in cameras but no physical VideoStreaming input.
+        if (list.getJSONArray("usb").length() != 0 || list.getJSONArray("devices").length() != 0)
+            throw new IOException("Unexpected external camera");
+        query.put("id", "uvc:99999:99999:99999");
+        for (String action : new String[]{"directOpen", "directAccess"}) {
+            query.put("operation", action);
+            JSONObject response = new JSONObject((String) command.invoke(null, app, query.toString()));
+            if (!response.has("error") || response.has("fd")) throw new IOException("Unexpected USB grant");
+        }
+        query.put("operation", "directRunning").put("ticket", 1);
+        if (new JSONObject((String) command.invoke(null, app, query.toString())).getBoolean("running"))
+            throw new IOException("Unexpected active video lease");
+    }
+
     private void checkNotificationLanguages() throws Exception {
         Context app = getTargetContext();
         java.lang.reflect.Method command = app.getClassLoader().loadClass("org.znsh.radio.CameraRadio")
@@ -340,6 +360,7 @@ public final class SeedGallery extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            checkExternalIsolation();
             verifySessionPrivacy();
             checkUpdateCandidates(result);
             verifyLargeStill(result);

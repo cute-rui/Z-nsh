@@ -147,6 +147,21 @@ public final class CameraRadio {
             ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
             switch (data.getString("operation")) {
                 case "sessionHealth":return SessionHealth.read(context,data.getBoolean("enabled"),data.getBoolean("clear"));
+                case "directAccess":
+                    try {
+                        DirectVideo.access(context, data.getString("id"));
+                        return ExternalVideo.devices(context).toString();
+                    } catch(Exception failure) {
+                        return new JSONObject().put("error","Check camera and USB access, then refresh").toString();
+                    }
+                case "directOpen":
+                    try { return DirectVideo.open(context, data.getString("id")); }
+                    catch(Exception failure) { return new JSONObject().put("error","Check camera and USB access, then refresh").toString(); }
+                case "directRunning":
+                    return new JSONObject().put("running", DirectVideo.streaming(data.getLong("ticket"))).toString();
+                case "directStop":
+                    DirectVideo.stop(data.getLong("ticket"));
+                    return "{}";
                 case "externalList":return ExternalVideo.devices(context).toString();
                 case "externalStart":
                     try { ExternalVideo.start(context,data.getString("id"),data.getInt("edge"));return "{}"; }

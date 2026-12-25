@@ -36,6 +36,8 @@ Choose a writable folder in **Settings**. On Android the initial location is the
 
 Exchange local camera addresses in **Nearby** with a [camera QR code or NFC tag](docs/device-entry.md#android). Verify the suggested values before connecting.
 
+For [USB video monitoring](docs/imaging.md#external-video-on-android), open **Remote → Find external cameras**. Use a system camera or grant access to an MJPEG or YUY2 USB capture device and choose **Start direct USB video**. Direct video also works on USB host phones without an external Camera2 provider.
+
 For a wired session, attach a camera in PTP mode to a USB host-capable phone. Choose **Nearby → Refresh USB**, grant access to the selected camera, refresh and choose **Connect USB**. After reattaching a cable, select the device again if its USB address changed. The **Wi-Fi only** rule excludes USB transfers. Switch it off for automatic downloads over USB.
 
 After connecting manually, **Auto-connect on Wi-Fi** can remember one camera for this device and library. It attempts the saved address when Wi-Fi becomes available while the app is running. Only enable it on trusted networks. **Settings → Automatic downloads** saves a rule per camera. Enabling a rule inspects existing files as well as newly added files. The date range uses the camera's local calendar. A minimum rating requires a readable MTP rating. **Pause** halts transfers. Turning a rule off stops new matches and keeps the existing queue.

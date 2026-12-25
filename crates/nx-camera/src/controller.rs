@@ -761,7 +761,7 @@ impl<P: Platform> Worker<P> {
                 if text("operation") == "updates" {
                     self.interactive = response["interactive"].as_bool().unwrap_or(true);
                     self.send(json!({"updates":response,"remaining":self.timer.as_ref().map_or(0,|timer|timer.left)}));
-                } else if text("operation") == "externalList" {
+                } else if matches!(text("operation"), "externalList" | "directAccess") {
                     self.send(json!({"videoSources":response}));
                 } else if text("operation") == "locate" {
                     self.send(json!({"location":response}));

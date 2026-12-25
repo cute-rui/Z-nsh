@@ -13,7 +13,7 @@ use nx_camera::{
 use serde_json::{Value, json};
 use std::{
     net::{SocketAddr, TcpStream},
-    os::fd::FromRawFd,
+    os::fd::{FromRawFd, OwnedFd},
 };
 
 pub struct Wifi;
@@ -74,6 +74,37 @@ fn invoke(request: &Value) -> Result<Value> {
         anyhow::bail!("{error}");
     }
     Ok(value)
+}
+
+struct VideoLease(u64);
+impl VideoLease {
+    fn allowed(&self) -> bool {
+        invoke(&json!({"operation":"directRunning","ticket":self.0}))
+            .is_ok_and(|response| response["running"] == true)
+    }
+}
+impl Drop for VideoLease {
+    fn drop(&mut self) {
+        let _ = invoke(&json!({"operation":"directStop","ticket":self.0}));
+    }
+}
+
+fn direct_video(id: &str, edge: u32) -> Result<super::direct_video::Direct> {
+    let response = invoke(&json!({"operation":"directOpen","id":id}))?;
+    let fd: i32 = response["fd"]
+        .as_u64()
+        .context("Missing video descriptor")?
+        .try_into()?;
+    // SAFETY: DirectVideo.open transfers a distinct descriptor through detachFd.
+    // The USB worker owns it for the entire libusb connection.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    let lease = VideoLease(response["ticket"].as_u64().context("Missing USB grant")?);
+    let descriptors = STANDARD.decode(
+        response["descriptors"]
+            .as_str()
+            .context("Missing USB descriptors")?,
+    )?;
+    super::direct_video::Direct::start(fd, descriptors, edge, move || lease.allowed())
 }
 
 struct External;
@@ -147,6 +178,9 @@ impl Platform for Wifi {
         id: &str,
         edge: u32,
     ) -> Result<Box<dyn nx_camera::live::FrameSource + Send>> {
+        if id.starts_with("uvc:") {
+            return Ok(Box::new(direct_video(id, edge)?));
+        }
         invoke(&json!({"operation":"externalStart","id":id,"edge":edge}))?;
         Ok(Box::new(External))
     }
@@ -192,6 +226,7 @@ impl Platform for Wifi {
                         | "usbAccess"
                         | "usbList"
                         | "externalList"
+                        | "directAccess"
                         | "transfer"
                         | "shooting"
                         | "finished"

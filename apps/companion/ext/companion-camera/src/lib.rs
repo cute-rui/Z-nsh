@@ -3,6 +3,9 @@ use nsh_core::prelude::*;
 #[cfg(target_os = "android")]
 mod android;
 
+#[cfg(any(target_os = "android", all(test, target_os = "linux")))]
+mod direct_video;
+
 /// Camera sessions use dedicated command and event sockets.
 #[class]
 pub struct CameraLink {

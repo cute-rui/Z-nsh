@@ -21,3 +21,10 @@ anyhow = "1"
 base64 = "0.22"
 ndk-context = "0.1"
 jni = "0.21"
+
+libc = "0.2"
+libusb1-sys = { version = "=0.7.0", features = ["vendored"] }
+
+[target.'cfg(target_os="linux")'.dev-dependencies]
+libc = "0.2"
+libusb1-sys = { version = "=0.7.0", features = ["vendored"] }

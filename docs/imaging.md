@@ -133,9 +133,16 @@ The renderer processes sharpening and noise reduction in overlapping strips. Adj
 
 ## External video on Android
 
-Disconnect PTP, connect a USB video source, then request camera permission in Remote. Only external cameras enumerated by [Android's camera provider](https://source.android.com/docs/core/camera/external-usb-cameras) are eligible. Phones without this provider need a separate USB implementation. HD and Full HD are upper bounds. The preview uses [the most recent available image](https://developer.android.com/reference/android/media/ImageReader#acquireLatestImage()), converts the YUV planes to a JPEG and shares the display pipeline with PTP. Preview tools and saving a still work independently of camera controls. No focus or recording command goes to a capture card. Stop preview before changing sources.
+Disconnect PTP and plug a video source into a USB host-capable phone. In **Remote**, allow camera access and choose **Find external cameras**. Built-in cameras are excluded. HD and Full HD limit the selected size to 1280 × 720 and 1920 × 1080 respectively on the direct path. A device can appear twice when both interfaces are available. Use only one at a time.
 
-CI covers chroma layout, frame validation, asynchronous preview, histogram and stop. Measure orientation, unplug behavior, frame loss, delay, power and thermal limits with each intended capture card and phone.
+- **Start external video** opens the selected camera through [Android's camera provider](https://source.android.com/docs/core/camera/external-usb-cameras). This path uses [the latest available image](https://developer.android.com/reference/android/media/ImageReader#acquireLatestImage()) and converts its YUV planes to a JPEG.
+- For direct capture select **Allow USB access**, approve the Android prompt for that device, then **Find external cameras** again. Select **Start direct USB video**. This path can operate without a Camera2 provider. The application uses [libusb on Android](https://github.com/libusb/libusb/blob/master/android/README) with a duplicate of the descriptor opened by Android. It claims only the selected VideoStreaming interface. If the interface is busy, close the other application or try the system camera entry. The app does not detach a kernel driver.
+
+Direct capture negotiates MJPEG or YUY2 over bulk or isochronous endpoints. It selects the largest compatible advertised frame within the chosen limit and prefers MJPEG on ties. It rejects unexpected format or size changes, discards incomplete frames, and keeps one complete frame for display. Raw YUY2 conversion assumes limited-range BT.601. Devices requiring another pixel format, nonstandard probe lengths or different colorimetry may need the system provider. The native dependency is [libusb1-sys 0.7.0](https://crates.io/crates/libusb1-sys/0.7.0) with its bundled [libusb source and license](https://github.com/libusb/libusb).
+
+Both paths share preview tools and still capture with PTP. No focus or recording command goes to a capture card. Stop preview before changing sources. Pausing the activity invalidates the direct capture session. Refresh after reconnecting or returning to the app.
+
+The PR fixtures exercise descriptor selection, probe and commit, malformed replies, bandwidth limits, packet loss and recovery, color layout, libusb transfer allocation, grant removal and absent-device handling. Measure actual enumeration, negotiation, orientation, unplug behavior, frame loss, delay, power and thermal limits with each intended capture card and phone.
 
 ## Copying, moving and renaming groups
 

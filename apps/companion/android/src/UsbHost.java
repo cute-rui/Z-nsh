@@ -13,6 +13,7 @@ import org.json.*;
 
 public final class UsbHost extends BroadcastReceiver {
     private static volatile String status = "";
+    private static volatile String videoStatus = "";
     private static final int BLOCK = 16384;
     private static UsbDeviceConnection connection;
     private static UsbInterface claimed;
@@ -24,15 +25,32 @@ public final class UsbHost extends BroadcastReceiver {
         if (!"org.znsh.radio.USB_ACCESS".equals(intent.getAction())) return;
         int id = intent.getIntExtra("device", -1);
         UsbManager manager = context.getSystemService(UsbManager.class);
-        status = "";
+        boolean video = intent.getBooleanExtra("video", false);
         if (manager == null) return;
         for (UsbDevice device : manager.getDeviceList().values()) {
             if (device.getDeviceId() == id) {
-                status = manager.hasPermission(device)
+                String message = manager.hasPermission(device)
                     ? "USB permission granted" : "USB permission denied. Allow access to retry.";
+                if (video) videoStatus = message; else status = message;
                 break;
             }
         }
+    }
+
+    static String videoStatus() {
+        String message = videoStatus;
+        videoStatus = "";
+        return message;
+    }
+
+    static void request(Context context, UsbManager manager, UsbDevice device, boolean video) {
+        Intent intent = new Intent(context, UsbHost.class).setAction("org.znsh.radio.USB_ACCESS")
+            .putExtra("device", device.getDeviceId()).putExtra("video", video);
+        PendingIntent answer = PendingIntent.getBroadcast(context, device.getDeviceId(), intent,
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        String message = "Check USB access, then refresh";
+        if (video) videoStatus = message; else status = message;
+        manager.requestPermission(device, answer);
     }
 
     private static UsbInterface ptp(UsbDevice device) {
@@ -138,12 +156,7 @@ public final class UsbHost extends BroadcastReceiver {
             }
             if (selected==null) throw new IOException();
             if (op.equals("usbAccess")) {
-                Intent intent=new Intent(context,UsbHost.class).setAction("org.znsh.radio.USB_ACCESS")
-                    .putExtra("device",selected.getDeviceId());
-                PendingIntent answer=PendingIntent.getBroadcast(context,selected.getDeviceId(),intent,
-                    PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-                status="Check USB access, then refresh";
-                manager.requestPermission(selected,answer);
+                request(context,manager,selected,false);
                 return new JSONObject().put("devices",devices).put("status",status).toString();
             }
             if (!op.equals("usbOpen")) throw new IOException();

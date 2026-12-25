@@ -30,6 +30,7 @@ mod monitor;
 pub mod ptp;
 pub mod ptpip;
 pub mod usb;
+pub mod uvc;
 
 mod card;
 pub mod controller;

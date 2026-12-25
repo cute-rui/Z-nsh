@@ -47,13 +47,16 @@ final class ExternalVideo extends CameraDevice.StateCallback implements Applicat
     static JSONObject devices(Context context)throws Exception{
         boolean allowed=context.checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED;
         JSONArray devices=new JSONArray();
-        if(allowed){
+        if(allowed)try{
             CameraManager manager=context.getSystemService(CameraManager.class);
             for(String id:manager.getCameraIdList()){
                 if(external(manager.getCameraCharacteristics(id)))devices.put(id);
             }
+        } catch (CameraAccessException | RuntimeException unavailable) {
+            // The system camera provider may be absent on USB host devices.
         }
-        return new JSONObject().put("allowed",allowed).put("devices",devices);
+        return new JSONObject().put("allowed",allowed).put("devices",devices)
+            .put("usb",DirectVideo.list(context)).put("status",UsbHost.videoStatus());
     }
     static synchronized void start(Context context,String id,int edge)throws Exception{
         if(context.checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)
