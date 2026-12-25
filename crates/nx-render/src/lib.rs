@@ -150,29 +150,44 @@ impl ProfileLut {
     }
 
     fn sample(&self, rgb: [u8; 3]) -> [u8; 3] {
-        self.interpolate(rgb.map(|v| v as u16 * 257))
-            .map(|v| round_code(v / 257.0))
+        // An 8-bit code is 257 units wide. Its rounding boundaries lie
+        // exactly halfway between adjacent 16-bit codes.
+        self.sample16(rgb.map(|v| v as u16 * 257))
+            .map(|v| ((u32::from(v) + 128) / 257) as u8)
     }
 
-    /// Interpolate directly on the 16-bit encoded lattice with one final rounding.
+    /// Exact trilinear interpolation. The eight corner weights sum to D³.
+    /// Even a full-white cell plus the rounding bias fits in a u64.
+    #[inline]
     pub fn sample16(&self, rgb: [u16; 3]) -> [u16; 3] {
-        self.interpolate(rgb).map(|x| x.round() as u16)
-    }
-
-    fn interpolate(&self, rgb: [u16; 3]) -> [f64; 3] {
+        const D: u64 = u16::MAX as u64;
+        const SCALE: u64 = D * D * D;
+        const _: () = assert!(D * SCALE + SCALE / 2 < u64::MAX);
         let edge = self.size;
-        let axis = |v: u16| {
-            let t = f64::from(v) * (edge - 1) as f64 / 65535.0;
-            let base = (t as usize).min(edge - 2);
-            (base, t - base as f64)
+        let axis = |code: u16| {
+            // All loaded grids have 2..=65 nodes per axis. Use the last
+            // cell with weight D at the upper endpoint.
+            let position = u32::from(code) * (edge as u32 - 1);
+            let base = (position / D as u32).min(edge as u32 - 2);
+            (base as usize, u64::from(position - base * D as u32))
         };
         let [(r, x), (g, y), (b, z)] = rgb.map(axis);
-        let index = (r * edge + g) * edge + b;
-        let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
+        let i = (r * edge + g) * edge + b;
+        let j = i + edge * edge;
+        let row = |k: usize| [self.samples[k], self.samples[k + 1]];
+        let [a0, a1] = row(i);
+        let [b0, b1] = row(i + edge);
+        let [c0, c1] = row(j);
+        let [d0, d1] = row(j + edge);
+        // Share each corner's weight between all three output channels.
+        let weights = |v: u64| [v * (D - z), v * z];
+        let [wa, wb, wc, wd] = [(D - x) * (D - y), (D - x) * y, x * (D - y), x * y].map(weights);
         std::array::from_fn(|c| {
-            let blue = |i: usize| lerp(self.samples[i][c] as f64, self.samples[i + 1][c] as f64, z);
-            let green = |i: usize| lerp(blue(i), blue(i + edge), y);
-            lerp(green(index), green(index + edge * edge), x)
+            let pair = |a: [u16; 3], b: [u16; 3], w: [u64; 2]| {
+                u64::from(a[c]) * w[0] + u64::from(b[c]) * w[1]
+            };
+            let sum = pair(a0, a1, wa) + pair(b0, b1, wb) + pair(c0, c1, wc) + pair(d0, d1, wd);
+            ((sum + SCALE / 2) / SCALE) as u16
         })
     }
 }
@@ -901,6 +916,61 @@ mod tests {
     };
 
     use super::{render, render_crop, render_nxa, Image, OutputSize};
+
+    #[test]
+    fn exact_lattice_matches_the_floating_point_reference() {
+        fn reference(lut: &super::ProfileLut, rgb: [u16; 3]) -> [f64; 3] {
+            let edge = lut.size;
+            let axis = |v: u16| {
+                let t = f64::from(v) * (edge - 1) as f64 / 65535.0;
+                let base = (t as usize).min(edge - 2);
+                (base, t - base as f64)
+            };
+            let [(r, x), (g, y), (b, z)] = rgb.map(axis);
+            let index = (r * edge + g) * edge + b;
+            let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
+            std::array::from_fn(|c| {
+                let blue =
+                    |i: usize| lerp(lut.samples[i][c] as f64, lut.samples[i + 1][c] as f64, z);
+                let green = |i: usize| lerp(blue(i), blue(i + edge), y);
+                lerp(green(index), green(index + edge * edge), x)
+            })
+        }
+        // Include a non-power-of-two cell count used by imported cubes.
+        for size in [2usize, 6, 33, 65] {
+            let samples = (0..size.pow(3))
+                .map(|i| {
+                    let n = i as u32;
+                    [
+                        n.wrapping_mul(31_337) as u16,
+                        (n ^ (n << 9)) as u16,
+                        u16::MAX,
+                    ]
+                })
+                .collect();
+            let lut = super::ProfileLut { size, samples };
+            for input in [
+                [0; 3],
+                [65535; 3],
+                [0, 65535, 0],
+                [1, 65534, 32768],
+                [1023, 1024, 1025],
+                [13107, 26214, 39321],
+                [32768, 1409, 51817],
+            ] {
+                assert_eq!(
+                    lut.sample16(input),
+                    reference(&lut, input).map(|v| v.round() as u16)
+                );
+                let rgb = input.map(|v| (v >> 8) as u8);
+                let source = rgb.map(|v| u16::from(v) * 257);
+                assert_eq!(
+                    lut.sample(rgb),
+                    reference(&lut, source).map(|v| super::round_code(v / 257.))
+                );
+            }
+        }
+    }
 
     fn frame() -> OutputSize {
         OutputSize {

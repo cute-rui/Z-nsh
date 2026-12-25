@@ -36,6 +36,8 @@ Choose **Edit → Presets**. Natural, Flat, Vivid and Portrait use versioned stu
 
 Import a version 1 profile at an absolute JSON path. **Set profile** selects it directly. **Match camera** requires the calibration version and checks the profile's camera name against the model tag of every selected file. **Export active profile** writes the current transform into a new file. Save additional adjustments separately in a preset. Custom profiles must be installed on each receiving device. Reusing an ID with different bytes is refused.
 
+Trilinear interpolation uses the exact fractions of each 16-bit input coordinate. The eight integer corner weights sum to 65535³. The renderer rounds once at the output.
+
 The profile grid defaults to 65³. Choose 33³ to sample every second node on all three axes while retaining both endpoints. This compact option can change chromatic output. The selection travels in `adjust.profileGrid` and applies equally to thumbnails, previews and final exports. The profile itself and its calibration report always use the full grid. The last custom profile is reused only after checking its ID, file digest and grid. CI measures five uncached decodes on a release runner and checks the median against 100 ms and the allocated transform tables against 5 MB. The allocation figure excludes temporary JSON and the operating system file cache.
 
 With the full grid selected, the preview, export and calibration report use the fitted equation at channel spreads through 16 codes, blend toward the trilinear 65³ LUT through 256 codes and use the LUT elsewhere. This keeps all three channels together on the neutral axis.
